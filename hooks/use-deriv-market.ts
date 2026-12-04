@@ -2,20 +2,13 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  calculateDigitStats,
-  DERIV_PUBLIC_WS,
-  normalizeMarkets,
-  normalizeTick,
-  TICK_WINDOW_SIZE,
-  type TickPoint,
-  type VolatilityMarket,
+  calculateDigitStats, DERIV_PUBLIC_WS, normalizeMarkets, normalizeTick,
+  TICK_WINDOW_SIZE, type TickPoint, type VolatilityMarket,
 } from "@/lib/deriv";
 
 type ConnectionState = "connecting" | "connected" | "disconnected" | "error";
-
 type DerivMessage = {
   msg_type?: string;
-  req_id?: number;
   error?: { message?: string; code?: string };
   active_symbols?: unknown;
   data?: { active_symbols?: unknown };
@@ -27,6 +20,7 @@ type DerivMessage = {
 export function useDerivMarket() {
   const socketRef = useRef<WebSocket | null>(null);
   const requestIdRef = useRef(1);
+  const marketRef = useRef<VolatilityMarket | null>(null);
   const [connection, setConnection] = useState<ConnectionState>("connecting");
   const [markets, setMarkets] = useState<VolatilityMarket[]>([]);
   const [selectedSymbol, setSelectedSymbol] = useState("");
@@ -38,36 +32,28 @@ export function useDerivMarket() {
     [markets, selectedSymbol],
   );
 
+  useEffect(() => { marketRef.current = selectedMarket; }, [selectedMarket]);
+
   const connect = useCallback(() => {
     if (typeof window === "undefined") return;
     socketRef.current?.close();
     setConnection("connecting");
     setError("");
-
     const socket = new WebSocket(DERIV_PUBLIC_WS);
     socketRef.current = socket;
 
     socket.onopen = () => {
       setConnection("connected");
-      socket.send(JSON.stringify({
-        active_symbols: "full",
-        req_id: requestIdRef.current++,
-      }));
+      socket.send(JSON.stringify({ active_symbols: "full", req_id: requestIdRef.current++ }));
     };
 
     socket.onmessage = (event) => {
       let message: DerivMessage;
-      try {
-        message = JSON.parse(String(event.data)) as DerivMessage;
-      } catch {
-        return;
-      }
-
+      try { message = JSON.parse(String(event.data)) as DerivMessage; } catch { return; }
       if (message.error) {
         setError(message.error.message ?? message.error.code ?? "Deriv API error");
         return;
       }
-
       if (message.msg_type === "active_symbols" || message.active_symbols || message.data?.active_symbols) {
         const found = normalizeMarkets(message);
         setMarkets(found);
@@ -75,33 +61,27 @@ export function useDerivMarket() {
           ? current
           : found.find((item) => /Volatility 75 \(1s\)/i.test(item.name))?.symbol ?? found[0]?.symbol ?? "");
       }
-
-      if (message.history && selectedMarket) {
+      const activeMarket = marketRef.current;
+      if (message.history && activeMarket) {
         const prices = message.history.prices ?? [];
         const times = message.history.times ?? [];
         const initial = prices.map((price, index) =>
-          normalizeTick(price, times[index], message.pip_size ?? selectedMarket.pipSize),
+          normalizeTick(price, times[index], message.pip_size ?? activeMarket.pipSize),
         ).filter((tick): tick is TickPoint => tick !== null).slice(-TICK_WINDOW_SIZE);
         setTicks(initial);
       }
-
-      if (message.msg_type === "tick" && message.tick && selectedMarket) {
-        const next = normalizeTick(
-          message.tick.quote,
-          message.tick.epoch,
-          message.tick.pip_size ?? selectedMarket.pipSize,
-        );
+      if (message.msg_type === "tick" && message.tick && activeMarket) {
+        const next = normalizeTick(message.tick.quote, message.tick.epoch,
+          message.tick.pip_size ?? activeMarket.pipSize);
         if (next) setTicks((current) => [...current, next].slice(-TICK_WINDOW_SIZE));
       }
     };
-
     socket.onerror = () => {
       setConnection("error");
       setError("Could not connect to the Deriv public market-data service.");
     };
-
     socket.onclose = () => setConnection("disconnected");
-  }, [selectedMarket]);
+  }, []);
 
   useEffect(() => {
     connect();
@@ -126,20 +106,9 @@ export function useDerivMarket() {
   const stats = useMemo(() => calculateDigitStats(ticks), [ticks]);
   const evenCount = ticks.filter((tick) => tick.digit % 2 === 0).length;
   const oddCount = ticks.length - evenCount;
-  const latestTick = ticks.at(-1) ?? null;
-
   return {
-    connection,
-    markets,
-    selectedSymbol,
-    setSelectedSymbol,
-    selectedMarket,
-    ticks,
-    stats,
-    evenCount,
-    oddCount,
-    latestTick,
-    error,
-    reconnect: connect,
+    connection, markets, selectedSymbol, setSelectedSymbol, selectedMarket,
+    ticks, stats, evenCount, oddCount, latestTick: ticks.at(-1) ?? null,
+    error, reconnect: connect,
   };
 }
