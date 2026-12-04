@@ -52,13 +52,23 @@ export function DerivAccountPanel() {
       socketRef.current?.close();
       const socket = new WebSocket(result.url);
       socketRef.current = socket;
-      socket.onopen = () => setWsStatus("connected");
+      socket.onopen = () => {
+        setWsStatus("connected");
+        socket.send(JSON.stringify({ balance: 1, subscribe: 1, req_id: 1 }));
+      };
       socket.onerror = () => { setWsStatus("error"); setMessage("Authenticated WebSocket connection failed."); };
       socket.onclose = () => setWsStatus("disconnected");
       socket.onmessage = (event) => {
         try {
           const data = JSON.parse(String(event.data));
           if (data.error) setMessage(data.error.message ?? "Deriv WebSocket error.");
+          if (data.msg_type === "balance" && data.balance) {
+            const currency = String(data.balance.currency ?? "");
+            const balance = Number(data.balance.balance);
+            setAccounts((current) => current.map((account) => account.account_id === accountId
+              ? { ...account, currency: currency || account.currency, balance: Number.isFinite(balance) ? balance : account.balance }
+              : account));
+          }
         } catch { /* Ignore non-JSON messages. */ }
       };
     } catch (error) {
@@ -114,7 +124,7 @@ export function DerivAccountPanel() {
       </label>
       <button onClick={connectAccountSocket} className="rounded-lg border border-emerald-400/40 px-4 py-3 text-sm font-semibold text-emerald-200">Connect account WebSocket</button>
     </div>}
-    {selected && <p className="mt-3 text-xs text-[var(--muted)]">Currency: <strong className="text-white">{selected.currency || "Not returned"}</strong> · Account type: {selected.account_type}</p>}
+    {selected && <p className="mt-3 text-xs text-[var(--muted)]">Currency: <strong className="text-white">{selected.currency || "Awaiting balance subscription"}</strong> · Account type: {selected.account_type}{selected.balance !== undefined ? ` · Balance: ${selected.balance.toFixed(2)} ${selected.currency}` : ""}</p>}
     <p className="mt-3 text-xs text-[var(--muted)]">Authenticated WebSocket: {wsStatus}. No purchase requests are sent in this stage.</p>
     {message && <p role="status" className="mt-3 text-sm text-[var(--muted)]">{message}</p>}
   </section>;
