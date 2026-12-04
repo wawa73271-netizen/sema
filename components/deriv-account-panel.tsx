@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { createClient as createSupabaseClient } from "@/lib/supabase/client";
 
 type Account = { account_id: string; account_type: string; currency: string; balance?: number };
 
@@ -9,6 +10,8 @@ export function DerivAccountPanel() {
   const [accountId, setAccountId] = useState("");
   const [authStatus, setAuthStatus] = useState("disconnected");
   const [wsStatus, setWsStatus] = useState("disconnected");
+  const [identityStatus, setIdentityStatus] = useState("not linked");
+  const [linking, setLinking] = useState(false);
   const [message, setMessage] = useState("");
   const socketRef = useRef<WebSocket | null>(null);
 
@@ -35,6 +38,39 @@ export function DerivAccountPanel() {
     } catch (error) {
       setAuthStatus("error");
       setMessage(error instanceof Error ? error.message : "Could not load accounts.");
+    }
+  }
+
+  async function linkSemaIdentity() {
+    if (!accountId || linking) return;
+    setLinking(true);
+    setMessage("");
+    try {
+      const response = await fetch("/api/deriv/identity-link", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ accountId }),
+        cache: "no-store",
+      });
+      const result = await response.json();
+      if (!response.ok || !result.email || !result.token_hash) {
+        throw new Error(result.error ?? "Could not link your SEMA identity.");
+      }
+
+      const supabase = createSupabaseClient();
+      const { error } = await supabase.auth.verifyOtp({
+        email: result.email,
+        token_hash: result.token_hash,
+        type: "magiclink",
+      });
+      if (error) throw error;
+      setIdentityStatus("linked");
+      setMessage(`SEMA identity linked to Deriv account ${result.account_id}.`);
+    } catch (error) {
+      setIdentityStatus("error");
+      setMessage(error instanceof Error ? error.message : "SEMA identity linking failed.");
+    } finally {
+      setLinking(false);
     }
   }
 
@@ -81,11 +117,15 @@ export function DerivAccountPanel() {
     socketRef.current?.close();
     socketRef.current = null;
     await fetch("/api/deriv/auth/logout", { method: "POST" });
+    try {
+      await createSupabaseClient().auth.signOut();
+    } catch { /* Supabase identity may not have been configured. */ }
     setAccounts([]);
     setAccountId("");
     setAuthStatus("disconnected");
     setWsStatus("disconnected");
-    setMessage("Deriv session disconnected.");
+    setIdentityStatus("not linked");
+    setMessage("Deriv session and SEMA sign-in disconnected.");
   }
 
   useEffect(() => {
@@ -108,24 +148,27 @@ export function DerivAccountPanel() {
 
   return <section className="rounded-xl border border-[var(--border)] bg-[var(--panel)] p-5 xl:col-span-2">
     <div className="flex flex-wrap items-start justify-between gap-4">
-      <div><h3 className="font-semibold">Deriv account connection</h3><p className="mt-1 text-sm text-[var(--muted)]">OAuth sign-in, account discovery and authenticated WebSocket setup.</p></div>
+      <div><h3 className="font-semibold">Deriv authorization</h3><p className="mt-1 text-sm text-[var(--muted)]">Use your Deriv authorization for both account access and your SEMA sign-in.</p></div>
       <span className="rounded-full border border-[var(--border)] px-3 py-1.5 text-xs">{authStatus.toUpperCase()}</span>
     </div>
     <div className="mt-5 flex flex-wrap gap-3">
-      <a href="/api/deriv/auth/start" className="rounded-lg bg-emerald-400 px-4 py-3 text-sm font-semibold text-slate-950">Connect Deriv account</a>
+      <a href="/api/deriv/auth/start" className="rounded-lg bg-emerald-400 px-4 py-3 text-sm font-semibold text-slate-950">Authorize with Deriv</a>
       <button onClick={loadAccounts} className="rounded-lg border border-[var(--border)] px-4 py-3 text-sm">Refresh accounts</button>
       <button onClick={disconnect} className="rounded-lg border border-[var(--border)] px-4 py-3 text-sm">Disconnect</button>
     </div>
     {accounts.length > 0 && <div className="mt-5 grid gap-3 sm:grid-cols-[1fr_auto] sm:items-end">
       <label className="flex flex-col gap-2 text-xs text-[var(--muted)]">DERIV OPTIONS ACCOUNT
-        <select value={accountId} onChange={(event) => setAccountId(event.target.value)} className="rounded-lg border border-[var(--border)] bg-[var(--panel-soft)] px-3 py-3 text-sm text-white">
+        <select value={accountId} onChange={(event) => { setAccountId(event.target.value); setIdentityStatus("not linked"); }} className="rounded-lg border border-[var(--border)] bg-[var(--panel-soft)] px-3 py-3 text-sm text-white">
           {accounts.map((account) => <option key={account.account_id} value={account.account_id}>{account.account_id} · {account.account_type} · {account.currency || "Currency unavailable"}</option>)}
         </select>
       </label>
-      <button onClick={connectAccountSocket} className="rounded-lg border border-emerald-400/40 px-4 py-3 text-sm font-semibold text-emerald-200">Connect account WebSocket</button>
+      <div className="flex flex-wrap gap-2">
+        <button onClick={linkSemaIdentity} disabled={linking} className="rounded-lg border border-emerald-400/40 px-4 py-3 text-sm font-semibold text-emerald-200 disabled:opacity-50">{linking ? "Linking…" : "Sign in to SEMA"}</button>
+        <button onClick={connectAccountSocket} className="rounded-lg border border-[var(--border)] px-4 py-3 text-sm">Connect balance</button>
+      </div>
     </div>}
     {selected && <p className="mt-3 text-xs text-[var(--muted)]">Currency: <strong className="text-white">{selected.currency || "Awaiting balance subscription"}</strong> · Account type: {selected.account_type}{selected.balance !== undefined ? ` · Balance: ${selected.balance.toFixed(2)} ${selected.currency}` : ""}</p>}
-    <p className="mt-3 text-xs text-[var(--muted)]">Authenticated WebSocket: {wsStatus}. No purchase requests are sent in this stage.</p>
+    <p className="mt-2 text-xs text-[var(--muted)]">SEMA identity: {identityStatus}. Each selected Deriv account currently has its own SEMA identity. Authenticated WebSocket: {wsStatus}. No purchase requests are sent in this stage.</p>
     {message && <p role="status" className="mt-3 text-sm text-[var(--muted)]">{message}</p>}
   </section>;
 }
