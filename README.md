@@ -12,7 +12,8 @@ SEMA is a browser-based Deriv Volatility Indices analyzer and bot-builder worksp
 - Digit frequency and Even/Odd statistics.
 - RUN and Strategy mode selection in the Bot Builder interface.
 - Deriv OAuth 2.0 Authorization Code + PKCE routes, encrypted HttpOnly session cookies, account discovery, OTP generation and authenticated balance subscription.
-- Supabase browser/server client foundations using the project URL and publishable key.
+- Supabase browser/server client foundations.
+- Supabase database schema deployed for profiles, bot configurations, bot sessions, trading contracts, trade transactions, strategy events and session performance reporting; all six application tables have RLS enabled.
 
 ## Trading configuration
 
@@ -21,7 +22,7 @@ SEMA is a browser-based Deriv Volatility Indices analyzer and bot-builder worksp
 - Default/minimum configured stake: 0.35 (account currency is read from the connected Deriv account).
 - Strategy confirmation trigger: undecided.
 
-The interface and operating modes remain available. The authenticated Deriv trading workflow (OAuth, account selection, contract verification, proposal, buy, monitoring, and reconciliation) is a separate implementation milestone; the current RUN/Strategy controls select the operating mode but do not yet submit orders.
+The interface and operating modes remain available. The authenticated Deriv trading workflow (contract verification, proposal, buy, monitoring, and reconciliation) is a separate implementation milestone; the current RUN/Strategy controls select the operating mode but do not yet submit orders.
 
 ## Development
 
@@ -37,7 +38,7 @@ Copy `.env.example` to `.env.local` and configure:
 - `NEXT_PUBLIC_SUPABASE_URL`: the Supabase project URL.
 - `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`: the project's publishable key (starts with `sb_publishable_`).
 
-The publishable key is intended for public application code. Never put a Supabase secret key or legacy service-role key in a `NEXT_PUBLIC_*` variable or browser bundle. Private tables must have appropriate Row Level Security (RLS) policies. Supabase clients are wired, but SEMA's application tables and persistence workflows still need to be defined and migrated.
+The publishable key is intended for public application code. Never put a Supabase secret key or legacy service-role key in a `NEXT_PUBLIC_*` variable or browser bundle. The database schema snapshot is in `supabase/schema.sql`. The live project has RLS enabled on every application table. Supabase Auth sign-in still needs to be connected to the app before authenticated users can use these tables.
 
 ### Deriv
 
