@@ -12,7 +12,7 @@ SEMA is a browser-based Deriv Volatility Indices analyzer and bot-builder worksp
 - Digit frequency and Even/Odd statistics.
 - RUN and Strategy mode selection in the Bot Builder interface.
 - Deriv OAuth 2.0 Authorization Code + PKCE routes, encrypted HttpOnly session cookies, account discovery, OTP generation and authenticated balance subscription.
-- Supabase browser/server client foundations.
+- Deriv-to-Supabase identity bridge: the server verifies the selected account against the active Deriv OAuth session, provisions a private Supabase Auth identity, and issues a one-time magic-link token to establish the browser session.
 - Supabase database schema deployed for profiles, bot configurations, bot sessions, trading contracts, trade transactions, strategy events and session performance reporting; all six application tables have RLS enabled.
 
 ## Trading configuration
@@ -37,8 +37,9 @@ Copy `.env.example` to `.env.local` and configure:
 
 - `NEXT_PUBLIC_SUPABASE_URL`: the Supabase project URL.
 - `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`: the project's publishable key (starts with `sb_publishable_`).
+- `SUPABASE_SECRET_KEY`: server-only Supabase secret key (starts with `sb_secret_`). This is used only by the server-side Deriv identity bridge to provision Auth users and issue one-time sign-in tokens. Never put it in a `NEXT_PUBLIC_*` variable or browser bundle.
 
-The publishable key is intended for public application code. Never put a Supabase secret key or legacy service-role key in a `NEXT_PUBLIC_*` variable or browser bundle. The database schema snapshot is in `supabase/schema.sql`. The live project has RLS enabled on every application table. Supabase Auth sign-in still needs to be connected to the app before authenticated users can use these tables.
+The publishable key is intended for public application code. Never expose the secret key in browser code. The database schema snapshot is in `supabase/schema.sql`. All six application tables have RLS enabled. Deriv OAuth is the only intended sign-in flow; the server verifies the chosen account against the active Deriv authorization before issuing a Supabase Auth session. A selected Deriv account maps to its own SEMA identity.
 
 ### Deriv
 
@@ -47,6 +48,6 @@ The publishable key is intended for public application code. Never put a Supabas
 - `DERIV_SESSION_SECRET`: a random secret of at least 32 characters; generate one with `openssl rand -base64 48`.
 - `NEXT_PUBLIC_APP_URL`: local or deployed app origin.
 
-Set the matching environment variables in Vercel for production. The OAuth callback exchanges the authorization code server-side and stores the access token in an encrypted, HttpOnly cookie. Deriv OAuth tokens are not exposed to client JavaScript. Deriv does not issue refresh tokens, so users must reconnect after token expiry. Never expose OAuth secrets or Supabase secret/service-role credentials in browser code.
+Set the matching environment variables in Vercel for production. The OAuth callback exchanges the authorization code server-side and stores the access token in an encrypted, HttpOnly cookie. Deriv OAuth tokens are not exposed to client JavaScript. Deriv does not issue refresh tokens, so users must reconnect after token expiry. Never expose OAuth secrets or Supabase secret credentials in browser code.
 
 The authenticated account WebSocket currently subscribes to balance updates only. No proposal or buy requests are sent by this milestone.
