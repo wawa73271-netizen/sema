@@ -15,11 +15,13 @@ type DerivMessage = {
   history?: { prices?: unknown[]; times?: unknown[] };
   tick?: { quote?: unknown; epoch?: unknown; pip_size?: number };
   pip_size?: number;
+  subscription?: { id?: string };
 };
 
 export function useDerivMarket() {
   const socketRef = useRef<WebSocket | null>(null);
   const requestIdRef = useRef(1);
+  const subscriptionIdRef = useRef<string | null>(null);
   const marketRef = useRef<VolatilityMarket | null>(null);
   const [connection, setConnection] = useState<ConnectionState>("connecting");
   const [markets, setMarkets] = useState<VolatilityMarket[]>([]);
@@ -63,6 +65,7 @@ export function useDerivMarket() {
       }
       const activeMarket = marketRef.current;
       if (message.history && activeMarket) {
+        if (message.subscription?.id) subscriptionIdRef.current = message.subscription.id;
         const prices = message.history.prices ?? [];
         const times = message.history.times ?? [];
         const initial = prices.map((price, index) =>
@@ -91,6 +94,10 @@ export function useDerivMarket() {
   useEffect(() => {
     const socket = socketRef.current;
     if (!socket || socket.readyState !== WebSocket.OPEN || !selectedMarket) return;
+    if (subscriptionIdRef.current) {
+      socket.send(JSON.stringify({ forget: subscriptionIdRef.current, req_id: requestIdRef.current++ }));
+      subscriptionIdRef.current = null;
+    }
     setTicks([]);
     socket.send(JSON.stringify({
       ticks_history: selectedMarket.symbol,
