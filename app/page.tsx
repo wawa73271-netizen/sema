@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { useDerivMarket } from "@/hooks/use-deriv-market";
+import { DerivAccountPanel } from "@/components/deriv-account-panel";
 
 type Tab = "analyzer" | "bot-builder";
 type Mode = "run" | "strategy";
@@ -109,6 +110,7 @@ export default function Home() {
         <div className="mt-4 flex flex-wrap gap-2">{market.ticks.slice(-40).map((tick, index) => <span key={`${tick.epoch}-${index}`} className={`grid size-8 place-items-center rounded-full text-xs font-semibold ${tick.digit % 2 === 0 ? "bg-emerald-400/15 text-emerald-200" : "bg-sky-400/15 text-sky-200"}`}>{tick.digit}</span>)}</div>
       </section>
     </> : <div className="mt-6 grid gap-4 xl:grid-cols-[1.1fr_1fr]">
+      <DerivAccountPanel />
       <section className="rounded-xl border border-[var(--border)] bg-[var(--panel)] p-5">
         <h3 className="font-semibold">Execution settings</h3><p className="mt-1 text-sm text-[var(--muted)]">Your current contract defaults.</p>
         <label className="mt-5 flex flex-col gap-2 text-xs text-[var(--muted)]">DEFAULT STAKE
