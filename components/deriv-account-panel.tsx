@@ -1,0 +1,121 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+
+type Account = { account_id: string; account_type: string; currency: string; balance?: number };
+
+export function DerivAccountPanel() {
+  const [accounts, setAccounts] = useState<Account[]>([]);
+  const [accountId, setAccountId] = useState("");
+  const [authStatus, setAuthStatus] = useState("disconnected");
+  const [wsStatus, setWsStatus] = useState("disconnected");
+  const [message, setMessage] = useState("");
+  const socketRef = useRef<WebSocket | null>(null);
+
+  async function loadAccounts() {
+    setAuthStatus("loading");
+    setMessage("");
+    try {
+      const response = await fetch("/api/deriv/accounts", { cache: "no-store" });
+      const payload = await response.json();
+      if (!response.ok) throw new Error(payload.error ?? "Unable to retrieve Deriv accounts.");
+      const root = payload.data ?? payload;
+      const rows = Array.isArray(root) ? root : Array.isArray(root.accounts) ? root.accounts : [];
+      const parsed = rows.map((item: Record<string, unknown>) => ({
+        account_id: String(item.account_id ?? item.accountId ?? item.id ?? ""),
+        account_type: String(item.account_type ?? item.type ?? "unknown"),
+        currency: String(item.currency ?? ""),
+        balance: typeof item.balance === "number" ? item.balance : undefined,
+      })).filter((item: Account) => item.account_id);
+      if (!parsed.length) throw new Error("No Options accounts were returned. Check the Deriv app permissions.");
+      setAccounts(parsed);
+      setAccountId((current) => parsed.some((item: Account) => item.account_id === current) ? current : parsed[0].account_id);
+      setAuthStatus("connected");
+      setMessage("Account list retrieved from Deriv.");
+    } catch (error) {
+      setAuthStatus("error");
+      setMessage(error instanceof Error ? error.message : "Could not load accounts.");
+    }
+  }
+
+  async function connectAccountSocket() {
+    if (!accountId) return;
+    setWsStatus("connecting");
+    try {
+      const response = await fetch("/api/deriv/otp", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ accountId }),
+      });
+      const result = await response.json();
+      if (!response.ok || !result.url) throw new Error(result.error ?? "Unable to get authenticated WebSocket URL.");
+      socketRef.current?.close();
+      const socket = new WebSocket(result.url);
+      socketRef.current = socket;
+      socket.onopen = () => setWsStatus("connected");
+      socket.onerror = () => { setWsStatus("error"); setMessage("Authenticated WebSocket connection failed."); };
+      socket.onclose = () => setWsStatus("disconnected");
+      socket.onmessage = (event) => {
+        try {
+          const data = JSON.parse(String(event.data));
+          if (data.error) setMessage(data.error.message ?? "Deriv WebSocket error.");
+        } catch { /* Ignore non-JSON messages. */ }
+      };
+    } catch (error) {
+      setWsStatus("error");
+      setMessage(error instanceof Error ? error.message : "Could not connect account WebSocket.");
+    }
+  }
+
+  async function disconnect() {
+    socketRef.current?.close();
+    socketRef.current = null;
+    await fetch("/api/deriv/auth/logout", { method: "POST" });
+    setAccounts([]);
+    setAccountId("");
+    setAuthStatus("disconnected");
+    setWsStatus("disconnected");
+    setMessage("Deriv session disconnected.");
+  }
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("deriv_connected") === "1") {
+      void loadAccounts();
+      window.history.replaceState({}, "", window.location.pathname);
+    }
+    const error = params.get("deriv_error");
+    if (error) {
+      setAuthStatus("error");
+      setMessage(error);
+      window.history.replaceState({}, "", window.location.pathname);
+    }
+  }, []);
+
+  useEffect(() => () => socketRef.current?.close(), []);
+
+  const selected = accounts.find((account) => account.account_id === accountId);
+
+  return <section className="rounded-xl border border-[var(--border)] bg-[var(--panel)] p-5 xl:col-span-2">
+    <div className="flex flex-wrap items-start justify-between gap-4">
+      <div><h3 className="font-semibold">Deriv account connection</h3><p className="mt-1 text-sm text-[var(--muted)]">OAuth sign-in, account discovery and authenticated WebSocket setup.</p></div>
+      <span className="rounded-full border border-[var(--border)] px-3 py-1.5 text-xs">{authStatus.toUpperCase()}</span>
+    </div>
+    <div className="mt-5 flex flex-wrap gap-3">
+      <a href="/api/deriv/auth/start" className="rounded-lg bg-emerald-400 px-4 py-3 text-sm font-semibold text-slate-950">Connect Deriv account</a>
+      <button onClick={loadAccounts} className="rounded-lg border border-[var(--border)] px-4 py-3 text-sm">Refresh accounts</button>
+      <button onClick={disconnect} className="rounded-lg border border-[var(--border)] px-4 py-3 text-sm">Disconnect</button>
+    </div>
+    {accounts.length > 0 && <div className="mt-5 grid gap-3 sm:grid-cols-[1fr_auto] sm:items-end">
+      <label className="flex flex-col gap-2 text-xs text-[var(--muted)]">DERIV OPTIONS ACCOUNT
+        <select value={accountId} onChange={(event) => setAccountId(event.target.value)} className="rounded-lg border border-[var(--border)] bg-[var(--panel-soft)] px-3 py-3 text-sm text-white">
+          {accounts.map((account) => <option key={account.account_id} value={account.account_id}>{account.account_id} · {account.account_type} · {account.currency || "Currency unavailable"}</option>)}
+        </select>
+      </label>
+      <button onClick={connectAccountSocket} className="rounded-lg border border-emerald-400/40 px-4 py-3 text-sm font-semibold text-emerald-200">Connect account WebSocket</button>
+    </div>}
+    {selected && <p className="mt-3 text-xs text-[var(--muted)]">Currency: <strong className="text-white">{selected.currency || "Not returned"}</strong> · Account type: {selected.account_type}</p>}
+    <p className="mt-3 text-xs text-[var(--muted)]">Authenticated WebSocket: {wsStatus}. No purchase requests are sent in this stage.</p>
+    {message && <p role="status" className="mt-3 text-sm text-[var(--muted)]">{message}</p>}
+  </section>;
+}
