@@ -94,7 +94,6 @@ export function useDerivMarket() {
     setTicks([]);
     socket.send(JSON.stringify({
       ticks_history: selectedMarket.symbol,
-      underlying_symbol: selectedMarket.symbol,
       count: TICK_WINDOW_SIZE,
       end: "latest",
       style: "ticks",
