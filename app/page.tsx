@@ -1,214 +1,140 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
+import { useDerivMarket } from "@/hooks/use-deriv-market";
 
 type Tab = "analyzer" | "bot-builder";
+type Mode = "run" | "strategy";
 
-const markets = [
-  "Volatility 75 (1s) Index",
-  "Volatility 10 Index",
-  "Volatility 25 Index",
-  "Volatility 50 Index",
-  "Volatility 75 Index",
-  "Volatility 100 Index",
-  "Volatility 10 (1s) Index",
-  "Volatility 25 (1s) Index",
-  "Volatility 50 (1s) Index",
-  "Volatility 100 (1s) Index",
-];
-
-function Metric({
-  label,
-  value,
-  note,
-}: {
-  label: string;
-  value: string;
-  note: string;
-}) {
-  return (
-    <div className="rounded-xl border border-[var(--border)] bg-[var(--panel)] p-4">
-      <p className="text-xs text-[var(--muted)]">{label}</p>
-      <p className="mt-2 text-2xl font-semibold tracking-tight">{value}</p>
-      <p className="mt-1 text-xs text-[var(--muted)]">{note}</p>
-    </div>
-  );
+function Metric({ label, value, note }: { label: string; value: string; note: string }) {
+  return <div className="rounded-xl border border-[var(--border)] bg-[var(--panel)] p-4">
+    <p className="text-xs text-[var(--muted)]">{label}</p>
+    <p className="mt-2 text-2xl font-semibold tracking-tight">{value}</p>
+    <p className="mt-1 text-xs text-[var(--muted)]">{note}</p>
+  </div>;
 }
 
 export default function Home() {
   const [activeTab, setActiveTab] = useState<Tab>("analyzer");
-  const [market, setMarket] = useState(markets[0]);
   const [stake, setStake] = useState("0.35");
+  const [mode, setMode] = useState<Mode>("strategy");
+  const market = useDerivMarket();
+  const total = market.ticks.length;
+  const evenPercent = total ? (market.evenCount / total * 100).toFixed(1) : "—";
+  const oddPercent = total ? (market.oddCount / total * 100).toFixed(1) : "—";
+  const ranked = useMemo(() => [...market.stats].sort((a, b) => b.count - a.count), [market.stats]);
+  const greenDigit = total ? ranked[0]?.digit : undefined;
+  const blueDigit = total ? ranked[1]?.digit : undefined;
+  const redDigit = total ? ranked[9]?.digit : undefined;
+  const yellowDigit = total ? ranked[8]?.digit : undefined;
+  const strongEven = market.stats.filter((x) => x.digit % 2 === 0 && x.percent >= 10).length;
+  const strongOdd = market.stats.filter((x) => x.digit % 2 === 1 && x.percent >= 10).length;
+  const connectionLabel = market.connection === "connected" ? "CONNECTED" :
+    market.connection === "connecting" ? "CONNECTING" :
+    market.connection === "error" ? "CONNECTION ERROR" : "DISCONNECTED";
 
-  return (
-    <main className="mx-auto min-h-screen w-full max-w-[1440px] px-4 py-6 sm:px-6 lg:px-8">
-      <header className="flex flex-col justify-between gap-5 border-b border-[var(--border)] pb-6 sm:flex-row sm:items-center">
-        <div>
-          <div className="flex items-center gap-3">
-            <div className="grid size-10 place-items-center rounded-xl bg-emerald-400/15 text-lg font-black text-emerald-300">
-              S
-            </div>
-            <div>
-              <h1 className="text-xl font-bold tracking-[0.18em]">SEMA</h1>
-              <p className="text-xs text-[var(--muted)]">
-                DERIV VOLATILITY SYSTEM
-              </p>
-            </div>
+  return <main className="mx-auto min-h-screen w-full max-w-[1440px] px-4 py-6 sm:px-6 lg:px-8">
+    <header className="flex flex-col justify-between gap-5 border-b border-[var(--border)] pb-6 sm:flex-row sm:items-center">
+      <div className="flex items-center gap-3">
+        <div className="grid size-10 place-items-center rounded-xl bg-emerald-400/15 text-lg font-black text-emerald-300">S</div>
+        <div><h1 className="text-xl font-bold tracking-[0.18em]">SEMA</h1><p className="text-xs text-[var(--muted)]">DERIV VOLATILITY SYSTEM</p></div>
+      </div>
+      <div className="flex flex-wrap items-center gap-3 text-xs">
+        <span className={`rounded-full border px-3 py-1.5 ${market.connection === "connected" ? "border-emerald-400/25 bg-emerald-400/10 text-emerald-200" : "border-amber-400/25 bg-amber-400/10 text-amber-200"}`}>{connectionLabel}</span>
+        <span className="rounded-full border border-[var(--border)] px-3 py-1.5 text-[var(--muted)]">PUBLIC MARKET DATA</span>
+      </div>
+    </header>
+
+    <nav aria-label="Main navigation" className="mt-6 flex w-full gap-2 rounded-xl border border-[var(--border)] bg-[var(--panel)] p-1 sm:w-fit">
+      {(["analyzer", "bot-builder"] as const).map((tab) => <button key={tab} type="button" onClick={() => setActiveTab(tab)}
+        aria-current={activeTab === tab ? "page" : undefined}
+        className={`rounded-lg px-5 py-3 text-sm font-semibold transition ${activeTab === tab ? "bg-emerald-400 text-slate-950" : "text-[var(--muted)] hover:bg-white/5 hover:text-white"}`}>
+        {tab === "analyzer" ? "Analyzer" : "Bot Builder"}
+      </button>)}
+    </nav>
+
+    <section className="mt-7 flex flex-col justify-between gap-4 lg:flex-row lg:items-end">
+      <div><p className="text-xs font-semibold uppercase tracking-[0.2em] text-emerald-300">{activeTab === "analyzer" ? "Market intelligence" : "Automation workspace"}</p>
+        <h2 className="mt-2 text-2xl font-semibold sm:text-3xl">{activeTab === "analyzer" ? "Volatility Analyzer" : "Bot Builder"}</h2>
+        <p className="mt-2 max-w-2xl text-sm text-[var(--muted)]">{activeTab === "analyzer" ? "Live digit distribution, Even/Odd balance and recent tick behaviour." : "Configure your Even/Odd execution mode, stake and strategy settings."}</p>
+      </div>
+      <label className="flex flex-col gap-2 text-xs text-[var(--muted)]">ACTIVE VOLATILITY MARKET
+        <select value={market.selectedSymbol} onChange={(e) => market.setSelectedSymbol(e.target.value)} disabled={!market.markets.length}
+          className="min-w-64 rounded-lg border border-[var(--border)] bg-[var(--panel)] px-3 py-3 text-sm text-white outline-none focus:border-emerald-400">
+          {market.markets.length ? market.markets.map((item) => <option key={item.symbol} value={item.symbol}>{item.name}</option>) : <option value="">Discovering available markets…</option>}
+        </select>
+      </label>
+    </section>
+
+    {market.error && <div role="alert" className="mt-4 rounded-lg border border-rose-400/25 bg-rose-400/10 px-4 py-3 text-sm text-rose-200">{market.error}
+      <button className="ml-3 underline" onClick={market.reconnect}>Reconnect</button></div>}
+
+    {activeTab === "analyzer" ? <>
+      <div className="mt-6 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <Metric label="OBSERVATION WINDOW" value={total.toLocaleString()} note="Of 1,000 target ticks" />
+        <Metric label="LATEST QUOTE" value={market.latestTick?.quote ?? "—"} note={market.selectedMarket?.name ?? "Waiting for market discovery"} />
+        <Metric label="EVEN / ODD" value={total ? `${market.evenCount} / ${market.oddCount}` : "— / —"} note={total ? `${evenPercent}% Even · ${oddPercent}% Odd` : "Waiting for tick history"} />
+        <Metric label="ANALYSIS STATUS" value={total >= 1000 ? "1,000 ready" : total ? "Collecting" : "Standby"} note={market.connection === "connected" ? "Market data connection open" : "Market connection unavailable"} />
+      </div>
+      <div className="mt-5 grid gap-4 xl:grid-cols-[1.4fr_1fr]">
+        <section className="rounded-xl border border-[var(--border)] bg-[var(--panel)] p-5">
+          <div className="flex items-center justify-between gap-3"><h3 className="font-semibold">Last 1,000 ticks · digit distribution</h3><span className="text-xs text-[var(--muted)]">{total}/1,000 ticks</span></div>
+          <div className="mt-6 grid grid-cols-5 gap-3 sm:grid-cols-10">
+            {market.stats.map((item) => {
+              const rankColor = item.digit === greenDigit ? "border-emerald-400/60 bg-emerald-400/10" : item.digit === blueDigit ? "border-sky-400/60 bg-sky-400/10" : item.digit === redDigit ? "border-rose-400/60 bg-rose-400/10" : item.digit === yellowDigit ? "border-yellow-300/60 bg-yellow-300/10" : "border-[var(--border)] bg-[var(--panel-soft)]";
+              return <div key={item.digit} className={`rounded-lg border px-2 py-3 text-center ${rankColor}`}>
+                <p className="text-lg font-semibold">{item.digit}</p><p className="mt-1 text-xs text-[var(--muted)]">{item.percent.toFixed(1)}%</p><p className="text-[10px] text-[var(--muted)]">{item.count}</p>
+              </div>;
+            })}
           </div>
-        </div>
-        <div className="flex flex-wrap items-center gap-3 text-xs">
-          <span className="rounded-full border border-amber-400/25 bg-amber-400/10 px-3 py-1.5 text-amber-200">
-            API NOT CONNECTED
-          </span>
-          <span className="rounded-full border border-[var(--border)] px-3 py-1.5 text-[var(--muted)]">
-            READ-ONLY FOUNDATION
-          </span>
-        </div>
-      </header>
-
-      <nav
-        aria-label="Main navigation"
-        className="mt-6 flex w-full gap-2 rounded-xl border border-[var(--border)] bg-[var(--panel)] p-1 sm:w-fit"
-      >
-        <button
-          type="button"
-          onClick={() => setActiveTab("analyzer")}
-          aria-current={activeTab === "analyzer" ? "page" : undefined}
-          className={`rounded-lg px-5 py-3 text-sm font-semibold transition ${activeTab === "analyzer" ? "bg-emerald-400 text-slate-950" : "text-[var(--muted)] hover:bg-white/5 hover:text-white"}`}
-        >
-          Analyzer
-        </button>
-        <button
-          type="button"
-          onClick={() => setActiveTab("bot-builder")}
-          aria-current={activeTab === "bot-builder" ? "page" : undefined}
-          className={`rounded-lg px-5 py-3 text-sm font-semibold transition ${activeTab === "bot-builder" ? "bg-emerald-400 text-slate-950" : "text-[var(--muted)] hover:bg-white/5 hover:text-white"}`}
-        >
-          Bot Builder
-        </button>
-      </nav>
-
-      <section className="mt-7 flex flex-col justify-between gap-4 lg:flex-row lg:items-end">
-        <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-emerald-300">
-            {activeTab === "analyzer" ? "Market intelligence" : "Automation workspace"}
-          </p>
-          <h2 className="mt-2 text-2xl font-semibold sm:text-3xl">
-            {activeTab === "analyzer" ? "Volatility Analyzer" : "Bot Builder"}
-          </h2>
-          <p className="mt-2 max-w-2xl text-sm text-[var(--muted)]">
-            {activeTab === "analyzer"
-              ? "Monitor tick behaviour and inspect digit statistics. Live analysis will be enabled after the Deriv connection is implemented."
-              : "Configure strategies and execution settings. Trading is intentionally disabled in this initial foundation."}
-          </p>
-        </div>
-
-        <label className="flex flex-col gap-2 text-xs text-[var(--muted)]">
-          ACTIVE VOLATILITY MARKET
-          <select
-            value={market}
-            onChange={(event) => setMarket(event.target.value)}
-            className="min-w-64 rounded-lg border border-[var(--border)] bg-[var(--panel)] px-3 py-3 text-sm text-white outline-none focus:border-emerald-400"
-          >
-            {markets.map((item) => (
-              <option key={item} value={item}>
-                {item}
-              </option>
-            ))}
-          </select>
-        </label>
+          <div className="mt-4 flex flex-wrap gap-3 text-xs text-[var(--muted)]">
+            <span className="text-emerald-300">Green · most frequent</span><span className="text-sky-300">Blue · second</span><span className="text-rose-300">Red · least</span><span className="text-yellow-200">Yellow · second least</span>
+          </div>
+        </section>
+        <section className="rounded-xl border border-[var(--border)] bg-[var(--panel)] p-5">
+          <h3 className="font-semibold">Even/Odd analysis</h3>
+          <div className="mt-4 space-y-4">
+            <div><div className="flex justify-between text-sm"><span>Even</span><strong>{total ? `${evenPercent}%` : "—"}</strong></div><div className="mt-2 h-2 overflow-hidden rounded-full bg-slate-700"><div className="h-full rounded-full bg-emerald-400" style={{ width: total ? `${evenPercent}%` : "0%" }} /></div></div>
+            <div><div className="flex justify-between text-sm"><span>Odd</span><strong>{total ? `${oddPercent}%` : "—"}</strong></div><div className="mt-2 h-2 overflow-hidden rounded-full bg-slate-700"><div className="h-full rounded-full bg-sky-400" style={{ width: total ? `${oddPercent}%` : "0%" }} /></div></div>
+          </div>
+          <div className="mt-5 grid grid-cols-2 gap-3">
+            <div className="rounded-lg bg-[var(--panel-soft)] p-3"><p className="text-xs text-[var(--muted)]">Strong Even digits</p><p className="mt-1 text-xl font-semibold">{strongEven}</p></div>
+            <div className="rounded-lg bg-[var(--panel-soft)] p-3"><p className="text-xs text-[var(--muted)]">Strong Odd digits</p><p className="mt-1 text-xl font-semibold">{strongOdd}</p></div>
+          </div>
+          <p className="mt-4 text-xs text-[var(--muted)]">Strong digit threshold: 10% of the current observation window.</p>
+        </section>
+      </div>
+      <section className="mt-4 rounded-xl border border-[var(--border)] bg-[var(--panel)] p-5">
+        <div className="flex items-center justify-between"><h3 className="font-semibold">Recent tick history</h3><span className="text-xs text-[var(--muted)]">Latest 40 digits</span></div>
+        <div className="mt-4 flex flex-wrap gap-2">{market.ticks.slice(-40).map((tick, index) => <span key={`${tick.epoch}-${index}`} className={`grid size-8 place-items-center rounded-full text-xs font-semibold ${tick.digit % 2 === 0 ? "bg-emerald-400/15 text-emerald-200" : "bg-sky-400/15 text-sky-200"}`}>{tick.digit}</span>)}</div>
       </section>
-
-      {activeTab === "analyzer" ? (
-        <>
-          <div className="mt-6 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-            <Metric label="OBSERVATION WINDOW" value="1,000" note="Ticks · configured target" />
-            <Metric label="LATEST QUOTE" value="—" note="Waiting for Deriv connection" />
-            <Metric label="EVEN / ODD" value="— / —" note="No live tick data yet" />
-            <Metric label="ANALYSIS STATUS" value="Standby" note="No market subscription" />
-          </div>
-
-          <div className="mt-5 grid gap-4 xl:grid-cols-[1.4fr_1fr]">
-            <section className="rounded-xl border border-[var(--border)] bg-[var(--panel)] p-5">
-              <div className="flex items-center justify-between gap-3">
-                <h3 className="font-semibold">Last 1,000 ticks · digit distribution</h3>
-                <span className="text-xs text-[var(--muted)]">0–9</span>
-              </div>
-              <div className="mt-6 grid grid-cols-5 gap-3 sm:grid-cols-10">
-                {Array.from({ length: 10 }, (_, digit) => (
-                  <div key={digit} className="rounded-lg border border-[var(--border)] bg-[var(--panel-soft)] px-2 py-3 text-center">
-                    <p className="text-lg font-semibold">{digit}</p>
-                    <p className="mt-1 text-xs text-[var(--muted)]">—%</p>
-                  </div>
-                ))}
-              </div>
-              <p className="mt-5 text-xs text-[var(--muted)]">
-                Frequency rankings and strong-digit markers will populate from actual tick data.
-              </p>
-            </section>
-
-            <section className="rounded-xl border border-[var(--border)] bg-[var(--panel)] p-5">
-              <h3 className="font-semibold">Signal checklist</h3>
-              <div className="mt-4 space-y-3 text-sm">
-                {["Even/Odd dominance", "Green and Blue digit ranks", "Strong digits (≥10%)", "Consecutive-side runs", "Digit movement speed"].map((item) => (
-                  <div key={item} className="flex items-center justify-between border-b border-[var(--border)] pb-3 last:border-0">
-                    <span className="text-[var(--muted)]">{item}</span>
-                    <span className="text-xs text-slate-500">Awaiting data</span>
-                  </div>
-                ))}
-              </div>
-            </section>
-          </div>
-        </>
-      ) : (
-        <div className="mt-6 grid gap-4 xl:grid-cols-[1.1fr_1fr]">
-          <section className="rounded-xl border border-[var(--border)] bg-[var(--panel)] p-5">
-            <h3 className="font-semibold">Execution settings</h3>
-            <p className="mt-1 text-sm text-[var(--muted)]">Initial defaults for the bot builder.</p>
-            <label className="mt-5 flex flex-col gap-2 text-xs text-[var(--muted)]">
-              DEFAULT STAKE
-              <input
-                type="number"
-                min="0.35"
-                step="0.01"
-                value={stake}
-                onChange={(event) => setStake(event.target.value)}
-                className="rounded-lg border border-[var(--border)] bg-[var(--panel-soft)] px-3 py-3 text-base text-white outline-none focus:border-emerald-400"
-              />
-              <span>Minimum permitted stake: 0.35 · account currency not yet selected</span>
-            </label>
-            <div className="mt-5 grid gap-3 sm:grid-cols-2">
-              <div className="rounded-lg border border-[var(--border)] bg-[var(--panel-soft)] p-4">
-                <p className="text-sm font-semibold">RUN mode</p>
-                <p className="mt-1 text-xs text-[var(--muted)]">Continuous immediate buying. Not enabled yet.</p>
-              </div>
-              <div className="rounded-lg border border-[var(--border)] bg-[var(--panel-soft)] p-4">
-                <p className="text-sm font-semibold">Strategy mode</p>
-                <p className="mt-1 text-xs text-[var(--muted)]">Signal-based buying. Not enabled yet.</p>
-              </div>
-            </div>
-            <button type="button" disabled className="mt-5 w-full cursor-not-allowed rounded-lg bg-slate-700 px-4 py-3 text-sm font-semibold text-slate-300">
-              Trading disabled · API not connected
-            </button>
-          </section>
-
-          <section className="rounded-xl border border-[var(--border)] bg-[var(--panel)] p-5">
-            <h3 className="font-semibold">Bot workspace</h3>
-            <div className="mt-4 space-y-3">
-              {["Strategy configuration", "Risk controls", "Transactions", "Trading journal", "Performance summary"].map((item) => (
-                <div key={item} className="flex items-center justify-between rounded-lg border border-[var(--border)] bg-[var(--panel-soft)] px-4 py-3">
-                  <span className="text-sm">{item}</span>
-                  <span className="text-xs text-[var(--muted)]">Planned</span>
-                </div>
-              ))}
-            </div>
-          </section>
+    </> : <div className="mt-6 grid gap-4 xl:grid-cols-[1.1fr_1fr]">
+      <section className="rounded-xl border border-[var(--border)] bg-[var(--panel)] p-5">
+        <h3 className="font-semibold">Execution settings</h3><p className="mt-1 text-sm text-[var(--muted)]">Your current contract defaults.</p>
+        <label className="mt-5 flex flex-col gap-2 text-xs text-[var(--muted)]">DEFAULT STAKE
+          <input type="number" min="0.35" step="0.01" value={stake} onChange={(e) => setStake(e.target.value)} className="rounded-lg border border-[var(--border)] bg-[var(--panel-soft)] px-3 py-3 text-base text-white outline-none focus:border-emerald-400" />
+          <span>Configured minimum: 0.35 · account currency will come from Deriv</span>
+        </label>
+        <div className="mt-4 grid grid-cols-2 gap-3">
+          <div className="rounded-lg border border-[var(--border)] bg-[var(--panel-soft)] p-4"><p className="text-xs text-[var(--muted)]">Duration</p><p className="mt-1 font-semibold">1 tick</p></div>
+          <div className="rounded-lg border border-[var(--border)] bg-[var(--panel-soft)] p-4"><p className="text-xs text-[var(--muted)]">Amount basis</p><p className="mt-1 font-semibold">Stake</p></div>
         </div>
-      )}
+        <p className="mt-4 text-xs text-[var(--muted)]">Strategy confirmation trigger: undecided.</p>
+      </section>
+      <section className="rounded-xl border border-[var(--border)] bg-[var(--panel)] p-5">
+        <h3 className="font-semibold">Execution mode</h3><p className="mt-1 text-sm text-[var(--muted)]">Select the intended operating mode.</p>
+        <div className="mt-5 grid grid-cols-2 gap-3">
+          <button onClick={() => setMode("run")} className={`rounded-lg border p-4 text-left ${mode === "run" ? "border-emerald-400 bg-emerald-400/10" : "border-[var(--border)] bg-[var(--panel-soft)]"}`}><strong>RUN</strong><p className="mt-1 text-xs text-[var(--muted)]">Continuous immediate-buy mode</p></button>
+          <button onClick={() => setMode("strategy")} className={`rounded-lg border p-4 text-left ${mode === "strategy" ? "border-emerald-400 bg-emerald-400/10" : "border-[var(--border)] bg-[var(--panel-soft)]"}`}><strong>Strategy</strong><p className="mt-1 text-xs text-[var(--muted)]">Signal-confirmed mode</p></button>
+        </div>
+        <p className="mt-4 text-xs text-[var(--muted)]">Selected: {mode === "run" ? "RUN — immediate continuous purchases" : "Strategy — wait for approved signal"}. The Deriv authenticated trading connection and order lifecycle are the next integration stage.</p>
+        <div className="mt-5 flex gap-3"><button onClick={() => setMode("run")} className="rounded-lg bg-emerald-400 px-5 py-3 text-sm font-semibold text-slate-950">RUN</button><button onClick={() => setMode("strategy")} className="rounded-lg border border-[var(--border)] px-5 py-3 text-sm font-semibold">Strategy</button></div>
+      </section>
+      <section className="rounded-xl border border-[var(--border)] bg-[var(--panel)] p-5 xl:col-span-2">
+        <h3 className="font-semibold">Bot workspace</h3><div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">{["Strategy configuration", "Risk controls", "Transactions", "Trading journal", "Performance summary"].map((item) => <div key={item} className="rounded-lg border border-[var(--border)] bg-[var(--panel-soft)] px-4 py-3 text-sm">{item}</div>)}</div>
+      </section>
+    </div>}
 
-      <footer className="mt-10 border-t border-[var(--border)] py-5 text-xs text-[var(--muted)]">
-        SEMA · Volatility indices only · No live trading is enabled in this build.
-      </footer>
-    </main>
-  );
+    <footer className="mt-10 border-t border-[var(--border)] py-5 text-xs text-[var(--muted)]">SEMA · Volatility indices only · Analyzer uses public market data.</footer>
+  </main>;
 }
