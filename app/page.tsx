@@ -88,7 +88,7 @@ export default function Home() {
         <Metric label="EVEN / ODD" value={total ? `${market.evenCount} / ${market.oddCount}` : "— / —"} note={total ? `${evenPercent}% Even · ${oddPercent}% Odd` : "Waiting for tick history"} />
         <Metric label="ANALYSIS STATUS" value={total >= 1000 ? "1,000 ready" : total ? "Collecting" : "Standby"} note={market.connection === "connected" ? "Market data connection open" : "Market connection unavailable"} />
       </div>
-      <div className="mt-5 grid gap-4 xl:grid-cols-[1.4fr_1fr]">     <div className="mt-5 grid gap-4 xl:grid-cols-[1.4fr_1fr]">
+      <div className="mt-5 grid gap-4 xl:grid-cols-[1.4fr_1fr]">
         <section className="rounded-xl border border-[var(--border)] bg-[var(--panel)] p-5">
           <div className="flex items-center justify-between gap-3"><h3 className="font-semibold">Last 1,000 ticks · digit distribution</h3><span className="text-xs text-[var(--muted)]">{total}/1,000 ticks</span></div>
           <div className="mt-6 grid grid-cols-5 gap-3 sm:grid-cols-10">
