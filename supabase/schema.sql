@@ -34,7 +34,7 @@ create table public.bot_configs (
   contract_type text check (contract_type in ('DIGITEVEN', 'DIGITODD')),
   stake numeric(18, 8) not null default 0.35 check (stake >= 0.35),
   currency text,
-  duration integer not null default 1 check (duration = 1),
+  duration integer not null default 1 check (duration between 1 and 100),
   duration_unit text not null default 't' check (duration_unit = 't'),
   amount_basis text not null default 'stake' check (amount_basis = 'stake'),
   operating_mode text not null default 'strategy' check (operating_mode in ('run', 'strategy')),

@@ -13,22 +13,25 @@ SEMA is a browser-based Deriv Volatility Indices analyzer and bot-builder worksp
 - RUN and Strategy mode selection in the Bot Builder interface.
 - Deriv OAuth 2.0 Authorization Code + PKCE routes, encrypted HttpOnly session cookies, account discovery, OTP generation and authenticated balance subscription.
 - Read-only contract availability checks for `DIGITEVEN` and `DIGITODD` on the selected market.
-- Manual authenticated Even/Odd purchases using a fresh proposal ID and its ask price as the maximum buy price; only one unresolved/open contract is allowed at a time.
+- Authenticated manual Even/Odd purchases and automatic RUN/Strategy execution using fresh proposals; only one unresolved/open contract is allowed at a time.
 - Uncertain-buy recovery through the Deriv account statement, including recovery of pending and open contract records after reconnect.
 - Open-contract streaming through settlement, followed by subscription cleanup and Supabase persistence of contract outcomes, buy/settlement transactions, and balance snapshots.
 - Deriv-to-Supabase identity bridge: the server verifies the selected account against the active Deriv OAuth session, provisions a private Supabase Auth identity, and issues a one-time magic-link token to establish the browser session.
 - Selecting a Deriv account establishes the matching SEMA identity and authenticated connection automatically; a separate SEMA sign-in or connect action is not required. If only one account is available, SEMA selects and connects it automatically.
 - The selected account's live balance and account ID stay visible in the application header across Analyzer and Bot Builder tabs while the authenticated connection remains active.
-- Supabase database schema deployed for profiles, bot configurations, bot sessions, trading contracts, trade transactions, strategy events and session performance reporting; all six application tables have RLS enabled.
+- Supabase schema for profiles, bot configurations, bot sessions, trading contracts, trade transactions, strategy events and session performance reporting; all six application tables have RLS enabled.
 
 ## Trading configuration
 
-- Contract duration: 1 tick.
+- Contract duration: configurable from 1 to 100 ticks, subject to the selected market's reported contract-duration range.
 - Amount basis: stake.
 - Default/minimum configured stake: 0.35 (account currency is read from the connected Deriv account).
-- Strategy confirmation trigger: undecided.
+- RUN repeatedly trades the selected Even/Odd side.
+- Strategy waits for a complete 1,000-tick window. The most frequent digit selects the candidate parity; that parity must have more strong digits (at least 10% frequency each) than the opposite parity. Ties wait, and an eligible signal is entered on the next tick.
+- Martingale doubles the stake after a loss, resets to the base stake after a win, and stops after two consecutive losses.
+- Target profit and stop loss are optional. Automation also stops if the next stake exceeds the live balance.
 
-The interface and operating modes remain available. Contract purchases currently require a manual Buy Even or Buy Odd action after a fresh quote. RUN and Strategy are saved as operating-mode settings, but automatic continuous RUN and signal-triggered Strategy scheduling are not yet connected. The Strategy confirmation trigger remains undecided.
+Starting automation requires one explicit confirmation; real accounts clearly identify that real money will be traded. No per-trade confirmation is requested after start. Runs are browser-session only and stop when the authenticated connection is lost; they do not resume after reload or reconnect.
 
 ## Development
 
@@ -70,15 +73,17 @@ Set `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` in the
 
 For local Worker-runtime testing, put local credentials in an ignored `.dev.vars` file and run `npm run cf:preview`. Wrangler loads those values as Worker bindings; shell environment variables alone are not supplied to the local Worker runtime.
 
-The authenticated WebSocket subscribes to balance and requests the current market's `contracts_for` list. The app checks whether Even and Odd contracts are listed and reports whether the response metadata confirms 1-tick support. If duration metadata is absent, SEMA reports that support is unconfirmed. The Bot Builder can request fresh Even and Odd proposal quotes using the selected account currency and configured stake. A user can manually confirm a purchase; real-account purchases require an additional browser confirmation. SEMA buys by proposal ID and passes the quoted ask price as the maximum price. Quotes older than 10 seconds are rejected, and only one unresolved or open contract is allowed at a time. If the buy response is uncertain, SEMA checks the account `statement`, matching the authorized app ID, stake, side description and transaction time, and blocks another purchase until the outcome is reconciled. Pending and open contract rows are checked after reconnect. Confirmed contracts are monitored with `proposal_open_contract`; on settlement SEMA saves the outcome, profit/payout, transaction and balance snapshot through the user's RLS-scoped Supabase session, then forgets the stream. The RUN and Strategy controls still select the operating mode; automatic continuous RUN and signal-triggered Strategy scheduling are not yet connected. No purchase is made merely by connecting or previewing quotes.
+The authenticated WebSocket subscribes to balance and requests the current market's `contracts_for` list. SEMA verifies that the chosen duration is in the market's reported range before requesting a proposal. Manual purchases require a fresh proposal; automated runs request a new proposal before each trade. SEMA buys by proposal ID and passes the quoted ask price as the maximum price. Quotes older than 10 seconds are rejected, and only one unresolved or open contract is allowed at a time. If the buy response is uncertain, SEMA checks the account `statement`, matching the authorized app ID, stake, side description and transaction time, and blocks another purchase until the outcome is reconciled. Pending and open contract rows are checked after reconnect; automatic trading itself is never resumed. Confirmed contracts are monitored with `proposal_open_contract`; on settlement SEMA saves the outcome, profit/payout and transactions through the user's RLS-scoped Supabase session. A bot session is created when automation starts or a manual purchase is made.
+
+Existing Supabase deployments must apply `supabase/migrations/20261205130000_allow_tick_durations.sql` to permit saved durations from 1 to 100 ticks. Fresh databases should use `supabase/schema.sql`.
 
 ## Saved configurations and account history
 
 Once signed in through Deriv, the Bot Builder can:
 - Save multiple named Even/Odd bot configurations to `bot_configs`.
-- Restore a saved configuration's stake, operating mode and selected Volatility market.
+- Restore a saved configuration's stake, risk limits, duration, operating mode, contract side and selected Volatility market.
 - Create the user's profile row on first authenticated access.
 - Read the latest bot session records from `bot_sessions`.
 
-These reads and writes use the browser's Supabase Auth session and the existing owner-scoped RLS policies. The UI does not use a server secret key for database access. A bot session is created when the user confirms a purchase. Contract, buy transaction, settlement and balance-snapshot records are written through the signed-in user session and owner-scoped RLS policies. Pending purchases, open contracts and missing settlement ledger entries are reconciled after reconnect.
+These reads and writes use the browser's Supabase Auth session and the existing owner-scoped RLS policies. The UI does not use a server secret key for database access. Bot sessions and contract, buy transaction, settlement and balance-snapshot records are written through the signed-in user session and owner-scoped RLS policies. Pending purchases, open contracts and missing settlement ledger entries are reconciled after reconnect.
 

@@ -12,13 +12,13 @@ type SessionRow = {
   id: string; underlying_symbol: string; operating_mode: Mode; status: string;
   started_at: string | null; ended_at: string | null; currency: string | null;
 };
-type Props = { stake: string; setStake: (value: string) => void; stake2: string; setStake2: (value: string) => void; targetProfit: string; setTargetProfit: (value: string) => void; stopLoss: string; setStopLoss: (value: string) => void; durationTicks: string; setDurationTicks: (value: string) => void; candleInterval: string; setCandleInterval: (value: string) => void; contractType: "DIGITEVEN" | "DIGITODD"; setContractType: (value: "DIGITEVEN" | "DIGITODD") => void; symbol: string; setSymbol: (value: string) => void; mode: Mode; setMode: (value: Mode) => void };
+type Props = { disabled: boolean; stake: string; setStake: (value: string) => void; targetProfit: string; setTargetProfit: (value: string) => void; stopLoss: string; setStopLoss: (value: string) => void; durationTicks: string; setDurationTicks: (value: string) => void; contractType: "DIGITEVEN" | "DIGITODD"; setContractType: (value: "DIGITEVEN" | "DIGITODD") => void; symbol: string; setSymbol: (value: string) => void; mode: Mode; setMode: (value: Mode) => void };
 
 function formatDate(value: string | null) {
   return value ? new Date(value).toLocaleString() : "Not started";
 }
 
-export function BotPersistencePanel({ stake, setStake, stake2, setStake2, targetProfit, setTargetProfit, stopLoss, setStopLoss, durationTicks, setDurationTicks, candleInterval, setCandleInterval, contractType, setContractType, symbol, setSymbol, mode, setMode }: Props) {
+export function BotPersistencePanel({ disabled, stake, setStake, targetProfit, setTargetProfit, stopLoss, setStopLoss, durationTicks, setDurationTicks, contractType, setContractType, symbol, setSymbol, mode, setMode }: Props) {
   const [userId, setUserId] = useState<string | null>(null);
   const [configs, setConfigs] = useState<SavedConfig[]>([]);
   const [sessions, setSessions] = useState<SessionRow[]>([]);
@@ -81,8 +81,9 @@ export function BotPersistencePanel({ stake, setStake, stake2, setStake2, target
         user_id: userId, name: configName.trim() || "My Even/Odd bot", underlying_symbol: symbol,
         stake: parsedStake, contract_type: contractType, operating_mode: mode, duration: Number(durationTicks), duration_unit: "t", amount_basis: "stake",
         strategy_settings: { strategy: "even_odd", observation_window: 1000, strong_digit_percent: 10,
-          strong_digit_minimum_count: 100, green_digit_required: true, tie_behavior: "wait", stake_2: Number(stake2),
-          target_profit: targetProfit === "" ? null : Number(targetProfit), stop_loss: stopLoss === "" ? null : Number(stopLoss), candle_interval: Number(candleInterval) },
+          strong_digit_minimum_count: 100, green_digit_required: true, tie_behavior: "wait", martingale: "double_after_loss_reset_after_win",
+          max_consecutive_losses: 2, target_profit: targetProfit === "" ? null : Number(targetProfit),
+          stop_loss: stopLoss === "" ? null : Number(stopLoss) },
       });
       if (error) throw error;
       setMessage("Bot configuration saved to your SEMA account.");
@@ -97,11 +98,9 @@ export function BotPersistencePanel({ stake, setStake, stake2, setStake2, target
     if (!config) return;
     setStake(String(config.stake)); setMode(config.operating_mode); if (config.underlying_symbol) setSymbol(config.underlying_symbol);
     const settings = config.strategy_settings ?? {};
-    setStake2(String(settings.stake_2 ?? "0.35"));
     setTargetProfit(settings.target_profit == null ? "" : String(settings.target_profit));
     setStopLoss(settings.stop_loss == null ? "" : String(settings.stop_loss));
     setDurationTicks(String(config.duration ?? 1));
-    setCandleInterval(String(settings.candle_interval ?? 1));
     if (config.contract_type) setContractType(config.contract_type);
     setMessage(`Loaded “${config.name}”. Save again to store your changes as a new configuration.`);
   }
@@ -113,17 +112,17 @@ export function BotPersistencePanel({ stake, setStake, stake2, setStake2, target
     </div>
     <div className="mt-5 grid gap-3 md:grid-cols-[1fr_1fr_auto] md:items-end">
       <label className="flex flex-col gap-2 text-xs text-[var(--muted)]">CONFIGURATION NAME
-        <input value={configName} onChange={(event) => setConfigName(event.target.value)} maxLength={60} className="rounded-lg border border-[var(--border)] bg-[var(--panel-soft)] px-3 py-3 text-sm text-white" />
+        <input value={configName} onChange={(event) => setConfigName(event.target.value)} maxLength={60} disabled={disabled} className="rounded-lg border border-[var(--border)] bg-[var(--panel-soft)] px-3 py-3 text-sm text-white" />
       </label>
       <label className="flex flex-col gap-2 text-xs text-[var(--muted)]">SAVED CONFIGURATIONS
-        <select value={selectedConfigId} onChange={(event) => setSelectedConfigId(event.target.value)} className="rounded-lg border border-[var(--border)] bg-[var(--panel-soft)] px-3 py-3 text-sm text-white">
+        <select value={selectedConfigId} onChange={(event) => setSelectedConfigId(event.target.value)} disabled={disabled} className="rounded-lg border border-[var(--border)] bg-[var(--panel-soft)] px-3 py-3 text-sm text-white">
           <option value="">Choose a saved configuration…</option>
           {configs.map((config) => <option key={config.id} value={config.id}>{config.name} · {config.stake} · {config.operating_mode}</option>)}
         </select>
       </label>
       <div className="flex gap-2">
-        <button onClick={loadConfig} disabled={!selectedConfigId} className="rounded-lg border border-[var(--border)] px-4 py-3 text-sm disabled:opacity-40">Load</button>
-        <button onClick={saveConfig} disabled={!userId || saving} className="rounded-lg bg-emerald-400 px-4 py-3 text-sm font-semibold text-slate-950 disabled:opacity-40">{saving ? "Saving…" : "Save config"}</button>
+        <button onClick={loadConfig} disabled={disabled || !selectedConfigId} className="rounded-lg border border-[var(--border)] px-4 py-3 text-sm disabled:opacity-40">Load</button>
+        <button onClick={saveConfig} disabled={disabled || !userId || saving} className="rounded-lg bg-emerald-400 px-4 py-3 text-sm font-semibold text-slate-950 disabled:opacity-40">{saving ? "Saving…" : "Save config"}</button>
       </div>
     </div>
     <div className="mt-5 grid gap-3 sm:grid-cols-3">

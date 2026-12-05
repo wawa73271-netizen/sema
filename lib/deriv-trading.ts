@@ -5,6 +5,7 @@ export type ProposalInput = {
   currency: string;
   contractType: DigitContractType;
   underlyingSymbol: string;
+  duration: number;
 };
 
 export type ProposalRequest = {
@@ -13,7 +14,7 @@ export type ProposalRequest = {
   basis: "stake";
   contract_type: DigitContractType;
   currency: string;
-  duration: 1;
+  duration: number;
   duration_unit: "t";
   underlying_symbol: string;
 };
@@ -31,6 +32,9 @@ export function buildDigitProposal(input: ProposalInput): ProposalRequest {
   if (input.contractType !== "DIGITEVEN" && input.contractType !== "DIGITODD") {
     throw new Error("Only Even and Odd digit contracts are supported.");
   }
+  if (!Number.isSafeInteger(input.duration) || input.duration < 1 || input.duration > 100) {
+    throw new Error("Duration must be between 1 and 100 ticks.");
+  }
 
   return {
     proposal: 1,
@@ -38,7 +42,7 @@ export function buildDigitProposal(input: ProposalInput): ProposalRequest {
     basis: "stake",
     contract_type: input.contractType,
     currency: input.currency,
-    duration: 1,
+    duration: input.duration,
     duration_unit: "t",
     underlying_symbol: input.underlyingSymbol,
   };
@@ -71,6 +75,8 @@ export type AvailableDigitContracts = {
   odd: boolean;
   evenOneTick: boolean | null;
   oddOneTick: boolean | null;
+  evenDurationRange: { min: number; max: number } | null;
+  oddDurationRange: { min: number; max: number } | null;
 };
 
 function durationInTicks(value: unknown): number | null {
@@ -79,11 +85,10 @@ function durationInTicks(value: unknown): number | null {
   return match ? Number(match[1]) : null;
 }
 
-function supportsOneTick(contract: Record<string, unknown>): boolean | null {
+function durationRange(contract: Record<string, unknown>): { min: number; max: number } | null {
   const min = durationInTicks(contract.min_contract_duration);
   const max = durationInTicks(contract.max_contract_duration);
-  if (min === null || max === null) return null;
-  return min <= 1 && max >= 1;
+  return min !== null && max !== null ? { min, max } : null;
 }
 
 export function parseAvailableDigitContracts(payload: unknown): AvailableDigitContracts {
@@ -102,13 +107,26 @@ export function parseAvailableDigitContracts(payload: unknown): AvailableDigitCo
   );
   const even = contracts.find((item) => item.contract_type === "DIGITEVEN");
   const odd = contracts.find((item) => item.contract_type === "DIGITODD");
+  const evenDurationRange = even ? durationRange(even) : null;
+  const oddDurationRange = odd ? durationRange(odd) : null;
 
   return {
     even: Boolean(even),
     odd: Boolean(odd),
-    evenOneTick: even ? supportsOneTick(even) : false,
-    oddOneTick: odd ? supportsOneTick(odd) : false,
+    evenOneTick: even ? (evenDurationRange ? evenDurationRange.min <= 1 && evenDurationRange.max >= 1 : null) : false,
+    oddOneTick: odd ? (oddDurationRange ? oddDurationRange.min <= 1 && oddDurationRange.max >= 1 : null) : false,
+    evenDurationRange,
+    oddDurationRange,
   };
+}
+
+export function supportsContractDuration(
+  contracts: AvailableDigitContracts,
+  contractType: DigitContractType,
+  duration: number,
+): boolean {
+  const range = contractType === "DIGITEVEN" ? contracts.evenDurationRange : contracts.oddDurationRange;
+  return Boolean(range && Number.isSafeInteger(duration) && duration >= range.min && duration <= range.max);
 }
 
 export type BuyAttemptState = "idle" | "pending" | "confirmed" | "uncertain";

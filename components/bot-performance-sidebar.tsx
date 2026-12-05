@@ -41,6 +41,8 @@ const EMPTY_PERFORMANCE: Performance = {
   currency: null,
 };
 
+type Props = { running: boolean; onToggleRun: () => void };
+
 function amount(value: number, currency: string | null) {
   return `${Number(value ?? 0).toFixed(2)} ${currency ?? ""}`.trim();
 }
@@ -49,7 +51,7 @@ function dateTime(value: string) {
   return new Date(value).toLocaleString();
 }
 
-export function BotPerformanceSidebar() {
+export function BotPerformanceSidebar({ running, onToggleRun }: Props) {
   const [collapsed, setCollapsed] = useState(false);
   const [tab, setTab] = useState<Tab>("summary");
   const [performance, setPerformance] = useState(EMPTY_PERFORMANCE);
@@ -127,9 +129,11 @@ export function BotPerformanceSidebar() {
     return () => subscription?.unsubscribe();
   }, [refresh]);
 
-  function goToManualExecution() {
-    document.getElementById("manual-execution")?.scrollIntoView({ behavior: "smooth", block: "center" });
-  }
+  useEffect(() => {
+    if (!running) return;
+    const timer = window.setInterval(() => { void refresh(); }, 10_000);
+    return () => window.clearInterval(timer);
+  }, [refresh, running]);
 
   if (collapsed) {
     return <aside className="bot-performance-sidebar bot-performance-collapsed">
@@ -139,14 +143,11 @@ export function BotPerformanceSidebar() {
 
   return <aside className="bot-performance-sidebar">
     <div className="bot-performance-topbar">
-      <button type="button" className="bot-performance-run" onClick={goToManualExecution} title="Go to manual quote and purchase controls">
-        <span aria-hidden="true">▶</span> Run
+      <button type="button" className="bot-performance-run" onClick={onToggleRun} title={running ? "Stop the automated run" : "Start the configured bot"}>
+        <span aria-hidden="true">{running ? "■" : "▶"}</span> {running ? "Stop" : "Run"}
       </button>
       <div className="bot-performance-speed">
-        <span><small>Execution</small><strong>FAST</strong></span>
-        <button type="button" disabled aria-label="Fast execution unavailable" title="Automatic execution is not enabled; purchases require manual confirmation.">
-          <span />
-        </button>
+        <span><small>Automation</small><strong>{running ? "RUNNING" : "STOPPED"}</strong></span>
       </div>
       <button type="button" className="bot-performance-collapse" onClick={() => setCollapsed(true)} aria-label="Collapse bot performance panel" title="Collapse panel">›</button>
     </div>
@@ -159,8 +160,8 @@ export function BotPerformanceSidebar() {
     <div className="bot-performance-content">
       {tab === "summary" && <>
         <div className="bot-performance-empty">
-          <p>When you’re ready to trade, click Run.</p>
-          <p>Purchases still require a fresh quote and manual confirmation.</p>
+          <p>{running ? "Automatic trading is active." : "Configure the bot, then click Run to start."}</p>
+          <p>Run makes repeated trades; Strategy waits for a qualifying 1,000-tick signal.</p>
         </div>
         <div className="bot-performance-metrics">
           <div><strong>Total stake</strong><span>{amount(performance.total_stake, performance.currency)}</span></div>
