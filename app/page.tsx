@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import { useDerivMarket } from "@/hooks/use-deriv-market";
 import { DerivAccountPanel } from "@/components/deriv-account-panel";
 import { BotPersistencePanel } from "@/components/bot-persistence-panel";
+import { BotBuilderWorkspace, BotWidget } from "@/components/bot-builder-workspace";
 
 type Tab = "analyzer" | "bot-builder";
 type Mode = "run" | "strategy";
@@ -145,31 +146,59 @@ export default function Home() {
           return <span key={`${tick.epoch}-${index}`} title={`Digit ${tick.digit} · ${isEven ? "Even" : "Odd"}`} className={`grid size-8 place-items-center rounded-full text-xs font-bold shadow-sm ${isEven ? "bg-emerald-500 text-white" : "bg-rose-500 text-white"}`}>{isEven ? "E" : "O"}</span>;
         })}</div>
       </section>
-    </> : <div className="mt-6 grid gap-4 xl:grid-cols-[1.1fr_1fr]">
-      <DerivAccountPanel symbol={market.selectedSymbol} stake={stake} mode={mode} />
-      <section className="rounded-xl border border-[var(--border)] bg-[var(--panel)] p-5">
-        <h3 className="font-semibold">Execution settings</h3><p className="mt-1 text-sm text-[var(--muted)]">Your current contract defaults.</p>
-        <label className="mt-5 flex flex-col gap-2 text-xs text-[var(--muted)]">DEFAULT STAKE
-          <input type="number" min="0.35" step="0.01" value={stake} onChange={(e) => setStake(e.target.value)} className="rounded-lg border border-[var(--border)] bg-[var(--panel-soft)] px-3 py-3 text-base text-white outline-none focus:border-emerald-400" />
-          <span>Configured minimum: 0.35 · account currency will come from Deriv</span>
-        </label>
-        <div className="mt-4 grid grid-cols-2 gap-3">
-          <div className="rounded-lg border border-[var(--border)] bg-[var(--panel-soft)] p-4"><p className="text-xs text-[var(--muted)]">Duration</p><p className="mt-1 font-semibold">1 tick</p></div>
-          <div className="rounded-lg border border-[var(--border)] bg-[var(--panel-soft)] p-4"><p className="text-xs text-[var(--muted)]">Amount basis</p><p className="mt-1 font-semibold">Stake</p></div>
-        </div>
-        <p className="mt-4 text-xs text-[var(--muted)]">Strategy confirmation trigger: undecided.</p>
-      </section>
-      <section className="rounded-xl border border-[var(--border)] bg-[var(--panel)] p-5">
-        <h3 className="font-semibold">Execution mode</h3><p className="mt-1 text-sm text-[var(--muted)]">Select the intended operating mode.</p>
-        <div className="mt-5 grid grid-cols-2 gap-3">
-          <button onClick={() => setMode("run")} className={`rounded-lg border p-4 text-left ${mode === "run" ? "border-emerald-400 bg-emerald-400/10" : "border-[var(--border)] bg-[var(--panel-soft)]"}`}><strong>RUN</strong><p className="mt-1 text-xs text-[var(--muted)]">Continuous immediate-buy mode</p></button>
-          <button onClick={() => setMode("strategy")} className={`rounded-lg border p-4 text-left ${mode === "strategy" ? "border-emerald-400 bg-emerald-400/10" : "border-[var(--border)] bg-[var(--panel-soft)]"}`}><strong>Strategy</strong><p className="mt-1 text-xs text-[var(--muted)]">Signal-confirmed mode</p></button>
-        </div>
-        <p className="mt-4 text-xs text-[var(--muted)]">Selected: {mode === "run" ? "RUN — immediate continuous purchases" : "Strategy — wait for approved signal"}. The Deriv authenticated trading connection and order lifecycle are the next integration stage.</p>
-        <div className="mt-5 flex gap-3"><button onClick={() => setMode("run")} className="rounded-lg bg-emerald-400 px-5 py-3 text-sm font-semibold text-slate-950">RUN</button><button onClick={() => setMode("strategy")} className="rounded-lg border border-[var(--border)] px-5 py-3 text-sm font-semibold">Strategy</button></div>
-      </section>
-      <BotPersistencePanel stake={stake} setStake={setStake} symbol={market.selectedSymbol} setSymbol={market.setSelectedSymbol} mode={mode} setMode={setMode} />
-    </div>}
+    </> : <BotBuilderWorkspace>
+      <BotWidget id="account" title="Deriv Account"><DerivAccountPanel symbol={market.selectedSymbol} stake={stake} mode={mode} /></BotWidget>
+      <BotWidget id="trading" title="Trading Configuration">
+        <section className="rounded-xl border border-[var(--border)] bg-[var(--panel)] p-5">
+          <h3 className="font-semibold text-slate-900">Trading configuration</h3><p className="mt-1 text-sm text-slate-600">Configure your contract defaults.</p>
+          <label className="mt-5 flex flex-col gap-2 text-xs font-semibold text-slate-700">DEFAULT STAKE
+            <input type="number" min="0.35" step="0.01" value={stake} onChange={(e) => setStake(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-3 text-base text-slate-900 outline-none focus:border-emerald-600" />
+            <span>Minimum: 0.35 · Account currency comes from Deriv.</span>
+          </label>
+          <div className="mt-4 grid grid-cols-2 gap-3">
+            <div className="rounded-lg border border-slate-200 bg-slate-50 p-4"><p className="text-xs text-slate-600">Duration</p><p className="mt-1 font-semibold text-slate-900">1 tick</p></div>
+            <div className="rounded-lg border border-slate-200 bg-slate-50 p-4"><p className="text-xs text-slate-600">Amount basis</p><p className="mt-1 font-semibold text-slate-900">Stake</p></div>
+          </div>
+          <p className="mt-4 text-xs text-slate-600">Strategy confirmation trigger remains undecided.</p>
+        </section>
+      </BotWidget>
+      <BotWidget id="mode" title="Execution Mode">
+        <section className="rounded-xl border border-[var(--border)] bg-[var(--panel)] p-5">
+          <h3 className="font-semibold text-slate-900">Execution mode</h3><p className="mt-1 text-sm text-slate-600">Choose how the bot should operate.</p>
+          <div className="mt-5 grid grid-cols-2 gap-3">
+            <button onClick={() => setMode("run")} className={`rounded-lg border p-4 text-left ${mode === "run" ? "border-emerald-600 bg-emerald-50 text-emerald-900" : "border-slate-200 bg-white text-slate-700"}`}><strong>RUN</strong><p className="mt-1 text-xs">Continuous immediate-buy mode</p></button>
+            <button onClick={() => setMode("strategy")} className={`rounded-lg border p-4 text-left ${mode === "strategy" ? "border-emerald-600 bg-emerald-50 text-emerald-900" : "border-slate-200 bg-white text-slate-700"}`}><strong>Strategy</strong><p className="mt-1 text-xs">Signal-confirmed mode</p></button>
+          </div>
+          <p className="mt-4 text-sm text-slate-600">Selected: {mode === "run" ? "RUN" : "Strategy"}. Automatic scheduling is a separate implementation step; manual contract controls remain in Deriv Account.</p>
+        </section>
+      </BotWidget>
+      <BotWidget id="strategy" title="Even/Odd Strategy Builder">
+        <section className="rounded-xl border border-[var(--border)] bg-[var(--panel)] p-5">
+          <h3 className="font-semibold text-slate-900">Even/Odd strategy rules</h3><p className="mt-1 text-sm text-slate-600">Current agreed rule set · 1,000-tick observation window.</p>
+          <ul className="mt-4 list-disc space-y-2 pl-5 text-sm text-slate-700">
+            <li>Strong digit: at least 10% of the observation window (100 occurrences at 1,000 ticks).</li>
+            <li>Candidate side must contain the Green-ranked most frequent digit.</li>
+            <li>Candidate side must have more strong digits than the opposite side.</li>
+            <li>If strong-digit counts tie, WAIT.</li>
+            <li>Run-length observations (0–3 normal, 4–6 reversal watch, 7+ reversal hypothesis) remain informational hypotheses.</li>
+          </ul>
+          <p className="mt-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">Entry confirmation trigger is still undecided. No trigger has been selected or enabled here.</p>
+        </section>
+      </BotWidget>
+      <BotWidget id="risk" title="Risk Management">
+        <section className="rounded-xl border border-[var(--border)] bg-[var(--panel)] p-5">
+          <h3 className="font-semibold text-slate-900">Risk management</h3>
+          <div className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-4">
+            <p className="font-semibold text-amber-900">Consecutive-loss protection</p>
+            <p className="mt-1 text-sm text-amber-800">Stop initiating new purchases after 2 consecutive losses. This is a planned independent safety override.</p>
+          </div>
+          <p className="mt-3 text-xs text-slate-600">The rule is displayed for visibility; automated enforcement must be verified as part of the execution scheduler.</p>
+        </section>
+      </BotWidget>
+      <BotWidget id="saved" title="Saved Bots & Performance">
+        <BotPersistencePanel stake={stake} setStake={setStake} symbol={market.selectedSymbol} setSymbol={market.setSelectedSymbol} mode={mode} setMode={setMode} />
+      </BotWidget>
+    </BotBuilderWorkspace>}
 
     <footer className="mt-10 border-t border-[var(--border)] py-5 text-xs text-[var(--muted)]">SEMA · Volatility indices only · Analyzer uses public market data.</footer>
   </main>;
