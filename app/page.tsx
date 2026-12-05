@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import { useDerivMarket } from "@/hooks/use-deriv-market";
 import { DerivAccountPanel } from "@/components/deriv-account-panel";
+import { BotPersistencePanel } from "@/components/bot-persistence-panel";
 
 type Tab = "analyzer" | "bot-builder";
 type Mode = "run" | "strategy";
@@ -132,9 +133,7 @@ export default function Home() {
         <p className="mt-4 text-xs text-[var(--muted)]">Selected: {mode === "run" ? "RUN — immediate continuous purchases" : "Strategy — wait for approved signal"}. The Deriv authenticated trading connection and order lifecycle are the next integration stage.</p>
         <div className="mt-5 flex gap-3"><button onClick={() => setMode("run")} className="rounded-lg bg-emerald-400 px-5 py-3 text-sm font-semibold text-slate-950">RUN</button><button onClick={() => setMode("strategy")} className="rounded-lg border border-[var(--border)] px-5 py-3 text-sm font-semibold">Strategy</button></div>
       </section>
-      <section className="rounded-xl border border-[var(--border)] bg-[var(--panel)] p-5 xl:col-span-2">
-        <h3 className="font-semibold">Bot workspace</h3><div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">{["Strategy configuration", "Risk controls", "Transactions", "Trading journal", "Performance summary"].map((item) => <div key={item} className="rounded-lg border border-[var(--border)] bg-[var(--panel-soft)] px-4 py-3 text-sm">{item}</div>)}</div>
-      </section>
+      <BotPersistencePanel stake={stake} setStake={setStake} symbol={market.selectedSymbol} mode={mode} setMode={setMode} />
     </div>}
 
     <footer className="mt-10 border-t border-[var(--border)] py-5 text-xs text-[var(--muted)]">SEMA · Volatility indices only · Analyzer uses public market data.</footer>
