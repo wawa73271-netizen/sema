@@ -147,58 +147,72 @@ export default function Home() {
         })}</div>
       </section>
     </> : <BotBuilderWorkspace>
-      <BotWidget id="account" title="Deriv Account"><DerivAccountPanel symbol={market.selectedSymbol} stake={stake} mode={mode} /></BotWidget>
-      <BotWidget id="trading" title="Trading Configuration">
-        <section className="rounded-xl border border-[var(--border)] bg-[var(--panel)] p-5">
-          <h3 className="font-semibold text-slate-900">Trading configuration</h3><p className="mt-1 text-sm text-slate-600">Configure your contract defaults.</p>
-          <label className="mt-5 flex flex-col gap-2 text-xs font-semibold text-slate-700">DEFAULT STAKE
-            <input type="number" min="0.35" step="0.01" value={stake} onChange={(e) => setStake(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-3 text-base text-slate-900 outline-none focus:border-emerald-600" />
-            <span>Minimum: 0.35 · Account currency comes from Deriv.</span>
-          </label>
-          <div className="mt-4 grid grid-cols-2 gap-3">
-            <div className="rounded-lg border border-slate-200 bg-slate-50 p-4"><p className="text-xs text-slate-600">Duration</p><p className="mt-1 font-semibold text-slate-900">1 tick</p></div>
-            <div className="rounded-lg border border-slate-200 bg-slate-50 p-4"><p className="text-xs text-slate-600">Amount basis</p><p className="mt-1 font-semibold text-slate-900">Stake</p></div>
+      <BotWidget id="parameters" title="Trade parameters">
+        <section className="space-y-4 rounded-xl border border-[var(--border)] bg-[var(--panel)] p-5">
+          <div>
+            <h3 className="font-semibold text-slate-900">Trade parameters</h3>
+            <p className="mt-1 text-sm text-slate-600">Set the market, stake and contract defaults for this bot.</p>
           </div>
-          <p className="mt-4 text-xs text-slate-600">Strategy confirmation trigger remains undecided.</p>
+          <DerivAccountPanel symbol={market.selectedSymbol} stake={stake} mode={mode} />
+          <div className="border-t border-slate-200 pt-4">
+            <label className="flex flex-col gap-2 text-xs font-semibold text-slate-700">DEFAULT STAKE
+              <input type="number" min="0.35" step="0.01" value={stake} onChange={(e) => setStake(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-3 text-base text-slate-900 outline-none focus:border-emerald-600" />
+              <span>Minimum: 0.35 · Account currency comes from Deriv.</span>
+            </label>
+            <div className="mt-4 grid grid-cols-2 gap-3">
+              <div className="rounded-lg border border-slate-200 bg-slate-50 p-4"><p className="text-xs text-slate-600">Duration</p><p className="mt-1 font-semibold text-slate-900">1 tick</p></div>
+              <div className="rounded-lg border border-slate-200 bg-slate-50 p-4"><p className="text-xs text-slate-600">Amount basis</p><p className="mt-1 font-semibold text-slate-900">Stake</p></div>
+            </div>
+          </div>
         </section>
       </BotWidget>
-      <BotWidget id="mode" title="Execution Mode">
+      <BotWidget id="run-once" title="Run once at start">
         <section className="rounded-xl border border-[var(--border)] bg-[var(--panel)] p-5">
-          <h3 className="font-semibold text-slate-900">Execution mode</h3><p className="mt-1 text-sm text-slate-600">Choose how the bot should operate.</p>
+          <div>
+            <h3 className="font-semibold text-slate-900">Run once at start</h3>
+            <p className="mt-1 text-sm text-slate-600">Choose the bot's operating mode when it starts.</p>
+          </div>
           <div className="mt-5 grid grid-cols-2 gap-3">
-            <button onClick={() => setMode("run")} className={`rounded-lg border p-4 text-left ${mode === "run" ? "border-emerald-600 bg-emerald-50 text-emerald-900" : "border-slate-200 bg-white text-slate-700"}`}><strong>RUN</strong><p className="mt-1 text-xs">Continuous immediate-buy mode</p></button>
-            <button onClick={() => setMode("strategy")} className={`rounded-lg border p-4 text-left ${mode === "strategy" ? "border-emerald-600 bg-emerald-50 text-emerald-900" : "border-slate-200 bg-white text-slate-700"}`}><strong>Strategy</strong><p className="mt-1 text-xs">Signal-confirmed mode</p></button>
+            <button type="button" onClick={() => setMode("run")} className={`rounded-lg border p-4 text-left ${mode === "run" ? "border-emerald-600 bg-emerald-50 text-emerald-900" : "border-slate-200 bg-white text-slate-700"}`}><strong>RUN</strong><p className="mt-1 text-xs">Continuous immediate-buy mode</p></button>
+            <button type="button" onClick={() => setMode("strategy")} className={`rounded-lg border p-4 text-left ${mode === "strategy" ? "border-emerald-600 bg-emerald-50 text-emerald-900" : "border-slate-200 bg-white text-slate-700"}`}><strong>Strategy</strong><p className="mt-1 text-xs">Signal-confirmed mode</p></button>
           </div>
-          <p className="mt-4 text-sm text-slate-600">Selected: {mode === "run" ? "RUN" : "Strategy"}. Automatic scheduling is a separate implementation step; manual contract controls remain in Deriv Account.</p>
+          <p className="mt-4 text-sm text-slate-600">Selected: {mode === "run" ? "RUN" : "Strategy"}. Automatic scheduling is a separate implementation step; manual contract controls remain available above.</p>
         </section>
       </BotWidget>
-      <BotWidget id="strategy" title="Even/Odd Strategy Builder">
-        <section className="rounded-xl border border-[var(--border)] bg-[var(--panel)] p-5">
-          <h3 className="font-semibold text-slate-900">Even/Odd strategy rules</h3><p className="mt-1 text-sm text-slate-600">Current agreed rule set · 1,000-tick observation window.</p>
-          <ul className="mt-4 list-disc space-y-2 pl-5 text-sm text-slate-700">
-            <li>Strong digit: at least 10% of the observation window (100 occurrences at 1,000 ticks).</li>
-            <li>Candidate side must contain the Green-ranked most frequent digit.</li>
-            <li>Candidate side must have more strong digits than the opposite side.</li>
-            <li>If strong-digit counts tie, WAIT.</li>
-            <li>Run-length observations (0–3 normal, 4–6 reversal watch, 7+ reversal hypothesis) remain informational hypotheses.</li>
-          </ul>
-          <p className="mt-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">Entry confirmation trigger is still undecided. No trigger has been selected or enabled here.</p>
-        </section>
-      </BotWidget>
-      <BotWidget id="risk" title="Risk Management">
-        <section className="rounded-xl border border-[var(--border)] bg-[var(--panel)] p-5">
-          <h3 className="font-semibold text-slate-900">Risk management</h3>
-          <div className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-4">
-            <p className="font-semibold text-amber-900">Consecutive-loss protection</p>
-            <p className="mt-1 text-sm text-amber-800">Stop initiating new purchases after 2 consecutive losses. This is a planned independent safety override.</p>
+      <BotWidget id="trade-options" title="Trade options">
+        <section className="space-y-5 rounded-xl border border-[var(--border)] bg-[var(--panel)] p-5">
+          <div>
+            <h3 className="font-semibold text-slate-900">Trade options</h3>
+            <p className="mt-1 text-sm text-slate-600">Strategy rules, independent risk protection and saved configurations.</p>
           </div>
-          <p className="mt-3 text-xs text-slate-600">The rule is displayed for visibility; automated enforcement must be verified as part of the execution scheduler.</p>
+          <div>
+            <h4 className="text-sm font-semibold text-slate-900">Even/Odd strategy</h4>
+            <p className="mt-1 text-xs text-slate-600">Current agreed rules · 1,000-tick observation window.</p>
+            <ul className="mt-3 list-disc space-y-2 pl-5 text-sm text-slate-700">
+              <li>Strong digit: at least 10% of the observation window (100 occurrences at 1,000 ticks).</li>
+              <li>Candidate side must contain the Green-ranked most frequent digit.</li>
+              <li>Candidate side must have more strong digits than the opposite side.</li>
+              <li>If strong-digit counts tie, WAIT.</li>
+              <li>Run-length observations (0–3 normal, 4–6 reversal watch, 7+ reversal hypothesis) remain informational hypotheses.</li>
+            </ul>
+            <p className="mt-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">Entry confirmation trigger remains undecided. No trigger has been selected here.</p>
+          </div>
+          <div className="border-t border-slate-200 pt-4">
+            <h4 className="text-sm font-semibold text-slate-900">Risk management</h4>
+            <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-4">
+              <p className="font-semibold text-amber-900">Consecutive-loss protection</p>
+              <p className="mt-1 text-sm text-amber-800">Stop initiating new purchases after 2 consecutive losses. This remains an independent safety override.</p>
+            </div>
+            <p className="mt-2 text-xs text-slate-600">Automated enforcement is to be verified as part of the execution scheduler.</p>
+          </div>
+          <div className="border-t border-slate-200 pt-4">
+            <h4 className="mb-3 text-sm font-semibold text-slate-900">Saved bots & performance</h4>
+            <BotPersistencePanel stake={stake} setStake={setStake} symbol={market.selectedSymbol} setSymbol={market.setSelectedSymbol} mode={mode} setMode={setMode} />
+          </div>
         </section>
-      </BotWidget>
-      <BotWidget id="saved" title="Saved Bots & Performance">
-        <BotPersistencePanel stake={stake} setStake={setStake} symbol={market.selectedSymbol} setSymbol={market.setSelectedSymbol} mode={mode} setMode={setMode} />
       </BotWidget>
     </BotBuilderWorkspace>}
+
 
     <footer className="mt-10 border-t border-[var(--border)] py-5 text-xs text-[var(--muted)]">SEMA · Volatility indices only · Analyzer uses public market data.</footer>
   </main>;
