@@ -12,6 +12,8 @@ SEMA is a browser-based Deriv Volatility Indices analyzer and bot-builder worksp
 - Digit frequency and Even/Odd statistics.
 - RUN and Strategy mode selection in the Bot Builder interface.
 - Deriv OAuth 2.0 Authorization Code + PKCE routes, encrypted HttpOnly session cookies, account discovery, OTP generation and authenticated balance subscription.
+- Read-only contract availability checks for `DIGITEVEN` and `DIGITODD` on the selected market.
+- Typed Even/Odd proposal, proposal-buy and open-contract request builders, plus a guard that prevents a second purchase while a previous buy is pending or uncertain.
 - Deriv-to-Supabase identity bridge: the server verifies the selected account against the active Deriv OAuth session, provisions a private Supabase Auth identity, and issues a one-time magic-link token to establish the browser session.
 - Supabase database schema deployed for profiles, bot configurations, bot sessions, trading contracts, trade transactions, strategy events and session performance reporting; all six application tables have RLS enabled.
 
@@ -50,7 +52,7 @@ The publishable key is intended for public application code. Never expose the se
 
 Set the matching environment variables in Vercel for production. The OAuth callback exchanges the authorization code server-side and stores the access token in an encrypted, HttpOnly cookie. Deriv OAuth tokens are not exposed to client JavaScript. Deriv does not issue refresh tokens, so users must reconnect after token expiry. Never expose OAuth secrets or Supabase secret credentials in browser code.
 
-The authenticated account WebSocket currently subscribes to balance updates only. No proposal or buy requests are sent by this milestone.
+The authenticated WebSocket subscribes to balance and requests the current market's `contracts_for` list. The app checks whether Even and Odd contracts are listed and reports whether the response metadata confirms 1-tick support. If duration metadata is absent, SEMA reports that support is unconfirmed. Typed proposal/buy/open-contract request builders are foundations only; the live proposal/buy/settlement workflow is not connected and no purchase requests are sent.
 
 ## Saved configurations and account history
 
