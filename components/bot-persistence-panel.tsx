@@ -12,13 +12,13 @@ type SessionRow = {
   id: string; underlying_symbol: string; operating_mode: Mode; status: string;
   started_at: string | null; ended_at: string | null; currency: string | null;
 };
-type Props = { stake: string; setStake: (value: string) => void; symbol: string; mode: Mode; setMode: (value: Mode) => void };
+type Props = { stake: string; setStake: (value: string) => void; symbol: string; setSymbol: (value: string) => void; mode: Mode; setMode: (value: Mode) => void };
 
 function formatDate(value: string | null) {
   return value ? new Date(value).toLocaleString() : "Not started";
 }
 
-export function BotPersistencePanel({ stake, setStake, symbol, mode, setMode }: Props) {
+export function BotPersistencePanel({ stake, setStake, symbol, setSymbol, mode, setMode }: Props) {
   const [userId, setUserId] = useState<string | null>(null);
   const [configs, setConfigs] = useState<SavedConfig[]>([]);
   const [sessions, setSessions] = useState<SessionRow[]>([]);
@@ -64,7 +64,7 @@ export function BotPersistencePanel({ stake, setStake, symbol, mode, setMode }: 
     void refresh();
     let subscription: { unsubscribe: () => void } | undefined;
     try {
-      const { data } = createClient().auth.onAuthStateChange(() => { void refresh(); });
+      const { data } = createClient().auth.onAuthStateChange(() => { window.setTimeout(() => { void refresh(); }, 0); });
       subscription = data.subscription;
     } catch { /* Supabase environment variables may not be configured locally yet. */ }
     return () => subscription?.unsubscribe();
@@ -94,7 +94,7 @@ export function BotPersistencePanel({ stake, setStake, symbol, mode, setMode }: 
   function loadConfig() {
     const config = configs.find((item) => item.id === selectedConfigId);
     if (!config) return;
-    setStake(String(config.stake)); setMode(config.operating_mode);
+    setStake(String(config.stake)); setMode(config.operating_mode); if (config.underlying_symbol) setSymbol(config.underlying_symbol);
     setMessage(`Loaded “${config.name}”. Save again to store your changes as a new configuration.`);
   }
 
