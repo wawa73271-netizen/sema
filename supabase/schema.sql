@@ -118,6 +118,9 @@ create index trading_contracts_session_idx
 create index trading_contracts_deriv_contract_idx
   on public.trading_contracts (deriv_contract_id)
   where deriv_contract_id is not null;
+create unique index trading_contracts_deriv_contract_uidx
+  on public.trading_contracts (deriv_contract_id)
+  where deriv_contract_id is not null;
 
 create table public.trade_transactions (
   id uuid primary key default gen_random_uuid(),
@@ -149,6 +152,9 @@ create index trade_transactions_contract_idx
 create index trade_transactions_session_owner_idx
   on public.trade_transactions (user_id, session_id)
   where session_id is not null;
+create unique index trade_transactions_deriv_tx_type_uidx
+  on public.trade_transactions (deriv_transaction_id, transaction_type)
+  where deriv_transaction_id is not null;
 
 create table public.strategy_events (
   id uuid primary key default gen_random_uuid(),
