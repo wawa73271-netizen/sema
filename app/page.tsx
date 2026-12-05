@@ -133,7 +133,7 @@ export default function Home() {
         <p className="mt-4 text-xs text-[var(--muted)]">Selected: {mode === "run" ? "RUN — immediate continuous purchases" : "Strategy — wait for approved signal"}. The Deriv authenticated trading connection and order lifecycle are the next integration stage.</p>
         <div className="mt-5 flex gap-3"><button onClick={() => setMode("run")} className="rounded-lg bg-emerald-400 px-5 py-3 text-sm font-semibold text-slate-950">RUN</button><button onClick={() => setMode("strategy")} className="rounded-lg border border-[var(--border)] px-5 py-3 text-sm font-semibold">Strategy</button></div>
       </section>
-      <BotPersistencePanel stake={stake} setStake={setStake} symbol={market.selectedSymbol} mode={mode} setMode={setMode} />
+      <BotPersistencePanel stake={stake} setStake={setStake} symbol={market.selectedSymbol} setSymbol={market.setSelectedSymbol} mode={mode} setMode={setMode} />
     </div>}
 
     <footer className="mt-10 border-t border-[var(--border)] py-5 text-xs text-[var(--muted)]">SEMA · Volatility indices only · Analyzer uses public market data.</footer>
