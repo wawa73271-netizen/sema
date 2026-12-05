@@ -25,5 +25,5 @@ export async function POST(request: NextRequest) {
   if (!response.ok || !result.data?.url) {
     return NextResponse.json({ error: result.errors?.[0]?.message ?? "Could not create an authenticated WebSocket session." }, { status: response.status || 502 });
   }
-  return NextResponse.json({ url: result.data.url });
+  return NextResponse.json({ url: result.data.url, app_id: process.env.DERIV_CLIENT_ID ?? "" });
 }
