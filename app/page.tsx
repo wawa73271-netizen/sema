@@ -99,24 +99,24 @@ export default function Home() {
               const isSecond = item.digit === blueDigit;
               const isLeast = item.digit === redDigit;
               const isSecondLeast = item.digit === yellowDigit;
-              const rankColor = isMost ? "border-emerald-300 bg-emerald-400 text-slate-950" : isSecond ? "border-sky-300 bg-sky-400 text-slate-950" : isLeast ? "border-rose-300 bg-rose-500 text-white" : isSecondLeast ? "border-yellow-200 bg-yellow-300 text-slate-950" : "border-[var(--border)] bg-[var(--panel-soft)] text-white";
+              const rankColor = isMost ? "border-emerald-600 bg-emerald-500 text-white shadow-sm" : isSecond ? "border-sky-600 bg-sky-500 text-white shadow-sm" : isLeast ? "border-rose-600 bg-rose-500 text-white shadow-sm" : isSecondLeast ? "border-amber-500 bg-amber-400 text-slate-900 shadow-sm" : "border-slate-300 bg-slate-100 text-slate-700";
               return <div key={item.digit} className="relative flex min-w-0 flex-col items-center pt-4 text-center">
-                {isCurrent && <span aria-label="Current digit" title="Current digit" className="absolute top-0 left-1/2 -translate-x-1/2 border-x-[9px] border-t-[14px] border-x-transparent border-t-sky-400 drop-shadow-sm" />}
+                {isCurrent && <span aria-label="Current digit" title="Current digit" className="absolute top-0 left-1/2 z-10 -translate-x-1/2 border-x-[9px] border-t-[14px] border-x-transparent border-t-sky-500 drop-shadow-sm" />}
                 <div className={`grid size-11 place-items-center rounded-full border-2 text-base font-bold tabular-nums ${rankColor} ${isCurrent ? "ring-2 ring-sky-300/70 ring-offset-2 ring-offset-[var(--panel)]" : ""}`}>{item.digit}</div>
                 <p className="mt-2 text-xs font-semibold tabular-nums">{item.percent.toFixed(1)}%</p>
                 <p className="text-[10px] text-[var(--muted)] tabular-nums">{item.count}</p>
-                <div className="mt-1 min-h-8 text-[9px] font-semibold leading-3">
-                  {isCurrent && <span className="block text-white">Current</span>}
-                  {isMost && <span className="block text-emerald-300">Most</span>}
-                  {isSecond && <span className="block text-sky-300">2nd</span>}
-                  {isLeast && <span className="block text-rose-300">Least</span>}
-                  {isSecondLeast && <span className="block text-yellow-200">2nd least</span>}
+                <div className="mt-1 min-h-8 text-[10px] font-semibold leading-3">
+                  {isCurrent && <span className="block text-sky-700">Current digit</span>}
+                  {isMost && <span className="block text-emerald-700">Most frequent</span>}
+                  {isSecond && <span className="block text-sky-700">2nd</span>}
+                  {isLeast && <span className="block text-rose-700">Least</span>}
+                  {isSecondLeast && <span className="block text-amber-700">2nd least</span>}
                 </div>
               </div>;
             })}
           </div>
-          <div className="mt-3 flex flex-wrap gap-x-4 gap-y-2 text-xs text-[var(--muted)]">
-            <span className="text-emerald-300">Green · most frequent</span><span className="text-sky-300">Blue · second</span><span className="text-rose-300">Red · least</span><span className="text-yellow-200">Yellow · second least</span><span className="text-sky-300">Blue downward triangle · current digit</span>
+          <div className="mt-4 flex flex-wrap gap-x-4 gap-y-2 border-t border-[var(--border)] pt-3 text-xs font-medium">
+            <span className="text-emerald-700">Green · most frequent</span><span className="text-sky-700">Blue · second</span><span className="text-rose-700">Red · least</span><span className="text-amber-700">Yellow · second least</span><span className="text-sky-700">Blue triangle · current digit</span>
           </div>
         </section>
         <section className="rounded-xl border border-[var(--border)] bg-[var(--panel)] p-5">
@@ -124,7 +124,7 @@ export default function Home() {
           <div className="mt-4 space-y-4">
             <div>
               <div className="flex items-center justify-between text-sm"><span>Even <span className="ml-1 text-xs text-[var(--muted)]">({market.evenCount})</span></span><strong className="tabular-nums">{total ? `${evenPercent}%` : "—"}</strong></div>
-              <div className="mt-2 h-2 overflow-hidden rounded-full bg-slate-700"><div className="h-full rounded-full bg-emerald-400 transition-all" style={{ width: total ? `${evenPercent}%` : "0%" }} /></div>
+              <div className="mt-2 h-2 overflow-hidden rounded-full bg-slate-200"><div className="h-full rounded-full bg-emerald-400 transition-all" style={{ width: total ? `${evenPercent}%` : "0%" }} /></div>
             </div>
             <div>
               <div className="flex items-center justify-between text-sm"><span>Odd <span className="ml-1 text-xs text-[var(--muted)]">({market.oddCount})</span></span><strong className="tabular-nums">{total ? `${oddPercent}%` : "—"}</strong></div>
@@ -140,9 +140,9 @@ export default function Home() {
       </div>
       <section className="mt-4 rounded-xl border border-[var(--border)] bg-[var(--panel)] p-5">
         <div className="flex items-center justify-between"><h3 className="font-semibold">Recent E/O history</h3><span className="text-xs text-[var(--muted)]">Latest 10 outcomes</span></div>
-        <div className="mt-4 flex flex-wrap gap-2">{market.ticks.slice(-10).map((tick, index) => {
+        <div className="mt-4 grid grid-cols-5 justify-items-center gap-3 sm:grid-cols-10 sm:gap-2">{market.ticks.slice(-10).map((tick, index) => {
           const isEven = tick.digit % 2 === 0;
-          return <span key={`${tick.epoch}-${index}`} title={`Digit ${tick.digit} · ${isEven ? "Even" : "Odd"}`} className={`grid size-8 place-items-center rounded-full text-xs font-bold ${isEven ? "bg-emerald-400 text-slate-950" : "bg-rose-500 text-white"}`}>{isEven ? "E" : "O"}</span>;
+          return <span key={`${tick.epoch}-${index}`} title={`Digit ${tick.digit} · ${isEven ? "Even" : "Odd"}`} className={`grid size-9 place-items-center rounded-full text-xs font-bold shadow-sm ${isEven ? "bg-emerald-500 text-white" : "bg-rose-500 text-white"}`}>{isEven ? "E" : "O"}</span>;
         })}</div>
       </section>
     </> : <div className="mt-6 grid gap-4 xl:grid-cols-[1.1fr_1fr]">
