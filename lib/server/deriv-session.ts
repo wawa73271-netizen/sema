@@ -5,6 +5,14 @@ const OAUTH_COOKIE = "sema_deriv_oauth";
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
+// Web Crypto's TypeScript definitions require an ArrayBuffer-backed source.
+// Copy bytes into a fresh ArrayBuffer so SharedArrayBuffer is never in the type.
+function asArrayBuffer(bytes: Uint8Array): ArrayBuffer {
+  const buffer = new ArrayBuffer(bytes.byteLength);
+  new Uint8Array(buffer).set(bytes);
+  return buffer;
+}
+
 function secret(): string {
   const value = process.env.DERIV_SESSION_SECRET;
   if (!value || value.length < 32) throw new Error("DERIV_SESSION_SECRET must be set to at least 32 characters.");
@@ -24,20 +32,20 @@ function fromBase64Url(value: string): Uint8Array {
 }
 
 async function encryptionKey(): Promise<CryptoKey> {
-  const digest = await crypto.subtle.digest("SHA-256", encoder.encode(secret()));
+  const digest = await crypto.subtle.digest("SHA-256", asArrayBuffer(encoder.encode(secret())));
   return crypto.subtle.importKey("raw", digest, "AES-GCM", false, ["encrypt", "decrypt"]);
 }
 
 export async function seal(value: unknown): Promise<string> {
   const iv = crypto.getRandomValues(new Uint8Array(12));
-  const encrypted = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, await encryptionKey(), encoder.encode(JSON.stringify(value)));
+  const encrypted = await crypto.subtle.encrypt({ name: "AES-GCM", iv: asArrayBuffer(iv) }, await encryptionKey(), asArrayBuffer(encoder.encode(JSON.stringify(value))));
   return `${toBase64Url(iv)}.${toBase64Url(new Uint8Array(encrypted))}`;
 }
 
 export async function unseal<T>(value: string): Promise<T> {
   const [ivText, dataText] = value.split(".");
   if (!ivText || !dataText) throw new Error("Invalid encrypted session.");
-  const plaintext = await crypto.subtle.decrypt({ name: "AES-GCM", iv: fromBase64Url(ivText) }, await encryptionKey(), fromBase64Url(dataText));
+  const plaintext = await crypto.subtle.decrypt({ name: "AES-GCM", iv: asArrayBuffer(fromBase64Url(ivText)) }, await encryptionKey(), asArrayBuffer(fromBase64Url(dataText)));
   return JSON.parse(decoder.decode(plaintext)) as T;
 }
 
