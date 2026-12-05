@@ -338,6 +338,22 @@ export function DerivAccountPanel({ symbol, stake, mode }: { symbol: string; sta
         setExecutionMessage(`Recovered open contract ${contractId}; monitoring until settlement.`);
       }
     }
+    const { data: settledRows } = await supabase.from("trading_contracts")
+      .select("id,session_id,deriv_contract_id,status,profit,currency,settled_at")
+      .eq("user_id", user.id).in("status", ["won", "lost", "sold", "expired"])
+      .order("settled_at", { ascending: false }).limit(10);
+    for (const settled of settledRows ?? []) {
+      const { data: settlementTx } = await supabase.from("trade_transactions").select("id")
+        .eq("contract_id", settled.id).eq("transaction_type", "settlement").maybeSingle();
+      if (!settlementTx) {
+        await supabase.from("trade_transactions").insert({
+          user_id: user.id, session_id: settled.session_id, contract_id: settled.id,
+          transaction_type: "settlement", amount: Number(settled.profit ?? 0),
+          currency: settled.currency, balance_after: balanceRef.current,
+          details: { recovered_from_settled_contract: true, contract_id: settled.deriv_contract_id, status: settled.status, settled_at: settled.settled_at },
+        });
+      }
+    }
   }
 
   async function connectAccountSocket() {
