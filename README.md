@@ -51,3 +51,14 @@ The publishable key is intended for public application code. Never expose the se
 Set the matching environment variables in Vercel for production. The OAuth callback exchanges the authorization code server-side and stores the access token in an encrypted, HttpOnly cookie. Deriv OAuth tokens are not exposed to client JavaScript. Deriv does not issue refresh tokens, so users must reconnect after token expiry. Never expose OAuth secrets or Supabase secret credentials in browser code.
 
 The authenticated account WebSocket currently subscribes to balance updates only. No proposal or buy requests are sent by this milestone.
+
+## Saved configurations and account history
+
+Once signed in through Deriv, the Bot Builder can:
+- Save multiple named Even/Odd bot configurations to `bot_configs`.
+- Restore a saved configuration's stake, operating mode and selected Volatility market.
+- Create the user's profile row on first authenticated access.
+- Read the latest bot session records from `bot_sessions`.
+
+These reads and writes use the browser's Supabase Auth session and the existing owner-scoped RLS policies. The UI does not use a server secret key for database access. Session history will remain empty until the bot execution lifecycle starts creating sessions. Trading contracts, transactions and performance reporting are already represented in the database schema, but no live order or settlement data is generated yet.
+
