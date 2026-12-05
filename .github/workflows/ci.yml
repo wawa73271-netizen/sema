@@ -1,0 +1,29 @@
+name: SEMA CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm install
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm run build
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: https://example.supabase.co
+          NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: sb_publishable_ci_placeholder
+          SUPABASE_SECRET_KEY: sb_secret_ci_placeholder
+          DERIV_CLIENT_ID: "1"
+          DERIV_REDIRECT_URI: http://localhost:3000/api/deriv/auth/callback
+          DERIV_SESSION_SECRET: ci-only-session-secret-at-least-32-characters
+          NEXT_PUBLIC_APP_URL: http://localhost:3000
