@@ -153,9 +153,12 @@ export function DerivAccountPanel({ symbol, stake }: { symbol: string; stake: st
             const askPrice = Number(proposal?.ask_price);
             const payout = Number(proposal?.payout);
             if (proposal?.id && Number.isFinite(askPrice) && Number.isFinite(payout)) {
-              setQuotes((current) => ({ ...current, [type]: { id: String(proposal.id), askPrice, payout, receivedAt: Date.now() } }));
-            } else { setProposalError("Deriv returned an incomplete proposal quote."); }
-            setRequestingQuotes(false);
+              setQuotes((current) => {
+                const next = { ...current, [type]: { id: String(proposal.id), askPrice, payout, receivedAt: Date.now() } };
+                if (next.DIGITEVEN && next.DIGITODD) setRequestingQuotes(false);
+                return next;
+              });
+            } else { setProposalError("Deriv returned an incomplete proposal quote."); setRequestingQuotes(false); }
           }
         } catch { /* Ignore non-JSON messages. */ }
       };
