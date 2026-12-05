@@ -12,13 +12,13 @@ type SessionRow = {
   id: string; underlying_symbol: string; operating_mode: Mode; status: string;
   started_at: string | null; ended_at: string | null; currency: string | null;
 };
-type Props = { stake: string; setStake: (value: string) => void; symbol: string; setSymbol: (value: string) => void; mode: Mode; setMode: (value: Mode) => void };
+type Props = { stake: string; setStake: (value: string) => void; stake2: string; targetProfit: string; stopLoss: string; durationTicks: string; candleInterval: string; contractType: "DIGITEVEN" | "DIGITODD"; symbol: string; setSymbol: (value: string) => void; mode: Mode; setMode: (value: Mode) => void };
 
 function formatDate(value: string | null) {
   return value ? new Date(value).toLocaleString() : "Not started";
 }
 
-export function BotPersistencePanel({ stake, setStake, symbol, setSymbol, mode, setMode }: Props) {
+export function BotPersistencePanel({ stake, setStake, stake2, targetProfit, stopLoss, durationTicks, candleInterval, contractType, symbol, setSymbol, mode, setMode }: Props) {
   const [userId, setUserId] = useState<string | null>(null);
   const [configs, setConfigs] = useState<SavedConfig[]>([]);
   const [sessions, setSessions] = useState<SessionRow[]>([]);
@@ -79,9 +79,10 @@ export function BotPersistencePanel({ stake, setStake, symbol, setSymbol, mode, 
     try {
       const { error } = await createClient().from("bot_configs").insert({
         user_id: userId, name: configName.trim() || "My Even/Odd bot", underlying_symbol: symbol,
-        stake: parsedStake, operating_mode: mode, duration: 1, duration_unit: "t", amount_basis: "stake",
+        stake: parsedStake, contract_type: contractType, operating_mode: mode, duration: Number(durationTicks), duration_unit: "t", amount_basis: "stake",
         strategy_settings: { strategy: "even_odd", observation_window: 1000, strong_digit_percent: 10,
-          strong_digit_minimum_count: 100, green_digit_required: true, tie_behavior: "wait" },
+          strong_digit_minimum_count: 100, green_digit_required: true, tie_behavior: "wait", stake_2: Number(stake2),
+          target_profit: targetProfit === "" ? null : Number(targetProfit), stop_loss: stopLoss === "" ? null : Number(stopLoss), candle_interval: Number(candleInterval) },
       });
       if (error) throw error;
       setMessage("Bot configuration saved to your SEMA account.");
