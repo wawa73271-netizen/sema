@@ -18,7 +18,7 @@ export function DerivAccountPanel({ symbol, stake, mode }: { symbol: string; sta
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [accountId, setAccountId] = useState("");
   const [authStatus, setAuthStatus] = useState("disconnected");
-  const [derivAppId, setDerivAppId] = useState("");
+  const derivAppIdRef = useRef("");
   const [wsStatus, setWsStatus] = useState("disconnected");
   const [identityStatus, setIdentityStatus] = useState("not linked");
   const [linking, setLinking] = useState(false);
@@ -356,7 +356,7 @@ export function DerivAccountPanel({ symbol, stake, mode }: { symbol: string; sta
       });
       const result = await response.json();
       if (!response.ok || !result.url) throw new Error(result.error ?? "Unable to get authenticated WebSocket URL.");
-      setDerivAppId(String(result.app_id ?? ""));
+      derivAppIdRef.current = String(result.app_id ?? "");
       socketRef.current?.close();
       const socket = new WebSocket(result.url);
       socketRef.current = socket;
@@ -421,7 +421,7 @@ export function DerivAccountPanel({ symbol, stake, mode }: { symbol: string; sta
             const candidates = pending && rows.filter((tx) => {
               const txTime = Number(tx.transaction_time);
               const amount = Math.abs(Number(tx.amount));
-              return tx.action_type === "buy" && (!derivAppId || String(tx.app_id ?? "") === derivAppId) && Number.isFinite(txTime) && txTime >= Math.floor(pending.sentAt / 1000) - 10
+              return tx.action_type === "buy" && (!derivAppIdRef.current || String(tx.app_id ?? "") === derivAppIdRef.current) && Number.isFinite(txTime) && txTime >= Math.floor(pending.sentAt / 1000) - 10
                 && Number.isFinite(amount) && Math.abs(amount - pending.stake) < 0.000001 && tx.contract_id != null;
             });
             const match = pending && candidates?.find((tx) => {
@@ -479,7 +479,7 @@ export function DerivAccountPanel({ symbol, stake, mode }: { symbol: string; sta
     setAuthStatus("disconnected");
     setWsStatus("disconnected");
     setIdentityStatus("not linked");
-    setDerivAppId("");
+    derivAppIdRef.current = "";
     sessionIdRef.current = ""; setSessionId(""); setActiveContractId(""); setExecutionBusy(false); pendingBuyRef.current = null; contractRowRef.current = null; openSubIdRef.current = null; buyGuardRef.current = new BuyAttemptGuard();
     setContracts(null);
     setContractsSymbol("");
