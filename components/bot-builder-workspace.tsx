@@ -23,7 +23,7 @@ export function BotBuilderWorkspace({ children }: { children: ReactNode }) {
   const [ready, setReady] = useState(false);
   const [dragging, setDragging] = useState<string | null>(null);
   const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null);
-  const [addOpen, setAddOpen] = useState(false);
+  const [customizeOpen, setCustomizeOpen] = useState(false);
 
   useEffect(() => {
     try {
@@ -35,7 +35,7 @@ export function BotBuilderWorkspace({ children }: { children: ReactNode }) {
         setHidden(parsed.hidden.filter((id) => validIds.has(id)));
       }
     } catch {
-      // Invalid saved layouts fall back to the complete default widget set.
+      // Invalid saved layouts fall back to the complete default block set.
     }
     setReady(true);
   }, [widgets]);
@@ -69,44 +69,41 @@ export function BotBuilderWorkspace({ children }: { children: ReactNode }) {
   }
 
   return (
-    <section className="mt-6 space-y-4" onClick={() => { if (menu) setMenu(null); }}>
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-3 shadow-sm">
-        <div>
-          <p className="text-sm font-bold text-slate-900">Bot Builder components</p>
-          <p className="text-xs text-slate-600">Drag a section to reorder it. Right-click to remove it.</p>
-        </div>
-        <div className="relative">
-          <button type="button" onClick={() => setAddOpen((value) => !value)} className="rounded-lg border border-emerald-700 bg-emerald-700 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-800">＋ Add component</button>
-          {addOpen && <div className="absolute right-0 z-30 mt-2 w-64 rounded-xl border border-slate-200 bg-white p-2 shadow-xl">
-            <p className="px-2 py-1 text-xs font-bold uppercase tracking-wide text-slate-500">Available components</p>
-            {widgets.filter((widget) => hidden.includes(widget.id)).map((widget) => <button key={widget.id} type="button" onClick={() => { setHidden((current) => current.filter((id) => id !== widget.id)); setAddOpen(false); }} className="block w-full rounded-lg px-3 py-2 text-left text-sm text-slate-800 hover:bg-slate-100">＋ {widget.title}</button>)}
-            {!widgets.some((widget) => hidden.includes(widget.id)) && <p className="px-3 py-2 text-xs text-slate-500">All components are currently on your workspace.</p>}
-            <button type="button" onClick={() => { setOrder(widgets.map((widget) => widget.id)); setHidden([]); setAddOpen(false); }} className="mt-1 w-full rounded-lg border-t border-slate-100 px-3 py-2 text-left text-xs font-semibold text-slate-600">Restore default layout</button>
-          </div>}
-        </div>
+    <section className="bot-block-workspace" onClick={() => { if (menu) setMenu(null); }}>
+      <div className="bot-block-toolbar">
+        <span>Drag a block header to reorder it</span>
+        <button type="button" onClick={() => setCustomizeOpen((open) => !open)} aria-expanded={customizeOpen}>
+          {customizeOpen ? "Done" : "Customize blocks"}
+        </button>
       </div>
+      {customizeOpen && <div className="bot-block-customize">
+        {widgets.filter((widget) => hidden.includes(widget.id)).map((widget) => <button key={widget.id} type="button" onClick={() => setHidden((current) => current.filter((id) => id !== widget.id))}>＋ {widget.title}</button>)}
+        {!widgets.some((widget) => hidden.includes(widget.id)) && <span>All blocks are visible.</span>}
+        <button type="button" onClick={() => { setOrder(widgets.map((widget) => widget.id)); setHidden([]); }}>Restore default order</button>
+      </div>}
 
-      <div className="grid items-start gap-4 grid-cols-1">
-        {visibleWidgets.map((widget) => (
+      <div className="bot-block-list">
+        {visibleWidgets.map((widget, index) => (
           <article key={widget.id} onContextMenu={(event) => openMenu(event, widget.id)}
             onDragOver={(event) => event.preventDefault()} onDrop={(event) => handleDrop(event, widget.id)}
-            className={`min-w-0 rounded-xl transition ${dragging === widget.id ? "opacity-40" : ""} ${dragging ? "border-2 border-dashed border-emerald-400" : ""}`}>
-            <div draggable onDragStart={() => setDragging(widget.id)} onDragEnd={() => setDragging(null)}
-              className="mb-2 flex cursor-grab items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 active:cursor-grabbing">
-              <span className="flex items-center gap-2"><span aria-hidden="true" className="text-base leading-none text-slate-400">⠿</span>{widget.title}</span>
-              <span className="text-slate-500">Drag to move · Right-click to remove</span>
-            </div>
+            className={`bot-block ${dragging === widget.id ? "bot-block-dragging" : ""} ${dragging && dragging !== widget.id ? "bot-block-drop-target" : ""}`}>
+            <h3 draggable onDragStart={() => setDragging(widget.id)} onDragEnd={() => setDragging(null)}
+              className="bot-block-title">
+              <span aria-hidden="true">▾</span> {widget.title}
+              <span className="bot-block-grip" aria-hidden="true">⠿</span>
+              <span className="sr-only">Block {index + 1}; drag to reorder. Right-click to remove.</span>
+            </h3>
             {widget.content}
           </article>
         ))}
       </div>
 
-      {visibleWidgets.length === 0 && <div className="rounded-xl border border-dashed border-slate-300 bg-white p-8 text-center"><p className="font-semibold text-slate-800">Your workspace is empty</p><p className="mt-1 text-sm text-slate-600">Use Add component to put panels back.</p></div>}
+      {visibleWidgets.length === 0 && <div className="bot-block-empty">No blocks are visible. Use Customize blocks to add one.</div>}
 
-      {menu && <div role="menu" className="fixed z-50 min-w-44 rounded-lg border border-slate-200 bg-white p-1 shadow-xl" style={{ left: menu.x, top: menu.y }} onClick={(event) => event.stopPropagation()}>
-        <p className="px-3 py-2 text-xs font-semibold text-slate-500">{byId.get(menu.id)?.title}</p>
-        <button type="button" role="menuitem" onClick={() => { setHidden((current) => [...current, menu.id]); setMenu(null); }} className="w-full rounded-md px-3 py-2 text-left text-sm font-medium text-rose-700 hover:bg-rose-50">Remove component</button>
-        <button type="button" role="menuitem" onClick={() => setMenu(null)} className="w-full rounded-md px-3 py-2 text-left text-sm text-slate-600 hover:bg-slate-100">Cancel</button>
+      {menu && <div role="menu" className="bot-block-menu" style={{ left: menu.x, top: menu.y }} onClick={(event) => event.stopPropagation()}>
+        <p>{byId.get(menu.id)?.title}</p>
+        <button type="button" role="menuitem" onClick={() => { setHidden((current) => [...current, menu.id]); setMenu(null); }}>Remove block</button>
+        <button type="button" role="menuitem" onClick={() => setMenu(null)}>Cancel</button>
       </div>}
     </section>
   );
