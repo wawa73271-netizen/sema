@@ -624,7 +624,7 @@ export function DerivAccountPanel({ symbol, stake, mode, onBalanceChange }: Prop
 
   const selected = accounts.find((account) => account.account_id === accountId);
 
-  return <section className="rounded-xl border border-[var(--border)] bg-[var(--panel)] p-5 xl:col-span-2">
+  return <section id="manual-execution" className="rounded-xl border border-[var(--border)] bg-[var(--panel)] p-5 xl:col-span-2">
     <div className="flex flex-wrap items-start justify-between gap-4">
       <div><h3 className="font-semibold">Deriv authorization</h3><p className="mt-1 text-sm text-[var(--muted)]">Choose an account; SEMA links and connects it automatically.</p></div>
       <span className="rounded-full border border-[var(--border)] px-3 py-1.5 text-xs">{authStatus.toUpperCase()}</span>

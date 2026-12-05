@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import { useDerivMarket } from "@/hooks/use-deriv-market";
 import { DerivAccountPanel } from "@/components/deriv-account-panel";
 import { BotPersistencePanel } from "@/components/bot-persistence-panel";
+import { BotPerformanceSidebar } from "@/components/bot-performance-sidebar";
 import { BotBuilderWorkspace, BotWidget } from "@/components/bot-builder-workspace";
 
 type Tab = "analyzer" | "bot-builder";
@@ -165,7 +166,9 @@ export default function Home() {
       </section>
     </div>
     <div hidden={activeTab !== "bot-builder"}>
-      <div className="bot-builder-canvas">
+      <div className="bot-builder-layout">
+        <div className="bot-builder-main">
+        <div className="bot-builder-canvas">
         <BotBuilderWorkspace>
         <BotWidget id="trade-parameters" title="1. Trade parameters">
           <div className="bot-block-body">
@@ -261,6 +264,7 @@ export default function Home() {
           </div>
         </BotWidget>
         </BotBuilderWorkspace>
+        </div>
 
         <div className="grid gap-4 xl:grid-cols-2">
           <section className="bot-support-panel">
@@ -284,6 +288,8 @@ export default function Home() {
         <section className="bot-support-panel">
           <BotPersistencePanel stake={stake} setStake={setStake} stake2={stake2} setStake2={setStake2} targetProfit={targetProfit} setTargetProfit={setTargetProfit} stopLoss={stopLoss} setStopLoss={setStopLoss} durationTicks={durationTicks} setDurationTicks={setDurationTicks} candleInterval={candleInterval} setCandleInterval={setCandleInterval} contractType={tradeSide} setContractType={setTradeSide} symbol={market.selectedSymbol} setSymbol={market.setSelectedSymbol} mode={mode} setMode={setMode} />
         </section>
+        </div>
+        <BotPerformanceSidebar />
       </div>
     </div>
 
