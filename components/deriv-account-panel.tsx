@@ -159,13 +159,28 @@ export function DerivAccountPanel({ symbol, stake, mode }: { symbol: string; sta
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) throw new Error("SEMA session expired while recording the purchase.");
     const balanceAfter = Number(buy.balance_after);
-    const { error: txError } = await supabase.from("trade_transactions").insert({
-      user_id: user.id, session_id: pending.sessionId, contract_id: pending.rowId,
-      deriv_transaction_id: transactionId, transaction_type: "buy", amount: -pending.stake,
-      currency: pending.currency, balance_after: Number.isFinite(balanceAfter) ? balanceAfter : balanceRef.current,
-      details: { contract_id: contractId, proposal_id: pending.proposalId, recovered_from_statement: recovered },
-    });
-    if (txError) throw txError;
+    if (transactionId) {
+      const { data: existingTx, error: lookupError } = await supabase.from("trade_transactions").select("id")
+        .eq("deriv_transaction_id", transactionId).eq("transaction_type", "buy").maybeSingle();
+      if (lookupError) throw lookupError;
+      if (!existingTx) {
+        const { error: txError } = await supabase.from("trade_transactions").insert({
+          user_id: user.id, session_id: pending.sessionId, contract_id: pending.rowId,
+          deriv_transaction_id: transactionId, transaction_type: "buy", amount: -pending.stake,
+          currency: pending.currency, balance_after: Number.isFinite(balanceAfter) ? balanceAfter : balanceRef.current,
+          details: { contract_id: contractId, proposal_id: pending.proposalId, recovered_from_statement: recovered },
+        });
+        if (txError) throw txError;
+      }
+    } else {
+      const { error: txError } = await supabase.from("trade_transactions").insert({
+        user_id: user.id, session_id: pending.sessionId, contract_id: pending.rowId,
+        transaction_type: "buy", amount: -pending.stake, currency: pending.currency,
+        balance_after: Number.isFinite(balanceAfter) ? balanceAfter : balanceRef.current,
+        details: { contract_id: contractId, proposal_id: pending.proposalId, recovered_from_statement: recovered },
+      });
+      if (txError) throw txError;
+    }
     if (buyGuardRef.current.currentState === "uncertain") buyGuardRef.current.resolveUncertain(true);
     else if (buyGuardRef.current.currentState === "pending") buyGuardRef.current.confirm();
     pendingBuyRef.current = null;
@@ -283,6 +298,7 @@ export function DerivAccountPanel({ symbol, stake, mode }: { symbol: string; sta
           rowId: pending.id, sessionId: pending.session_id,
         };
         contractRowRef.current = pending.id;
+        setSessionId(pending.session_id);
         buyGuardRef.current = new BuyAttemptGuard();
         buyGuardRef.current.begin();
         buyGuardRef.current.markUncertain();
@@ -344,7 +360,7 @@ export function DerivAccountPanel({ symbol, stake, mode }: { symbol: string; sta
             setMessage(errorMessage);
             if (data.req_id === EVEN_PROPOSAL_REQ_ID || data.req_id === ODD_PROPOSAL_REQ_ID) { setProposalError(errorMessage); setRequestingQuotes(false); }
             if (data.req_id === BUY_REQ_ID && pendingBuyRef.current) {
-              const pending = pendingBuyRef.current; pendingBuyRef.current = null; setExecutionBusy(false); buyGuardRef.current = new BuyAttemptGuard();
+              const pending = pendingBuyRef.current; pendingBuyRef.current = null; contractRowRef.current = null; setExecutionBusy(false); buyGuardRef.current = new BuyAttemptGuard();
               if (statementTimerRef.current) clearTimeout(statementTimerRef.current);
               void createSupabaseClient().from("trading_contracts").update({ status: "error", details: { buy_error: errorMessage } }).eq("id", pending.rowId);
               setExecutionMessage(errorMessage);
