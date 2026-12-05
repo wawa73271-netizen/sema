@@ -52,7 +52,21 @@ The publishable key is intended for public application code. Never expose the se
 - `DERIV_SESSION_SECRET`: a random secret of at least 32 characters; generate one with `openssl rand -base64 48`.
 - `NEXT_PUBLIC_APP_URL`: local or deployed app origin.
 
-Set the matching environment variables in Vercel for production. The OAuth callback exchanges the authorization code server-side and stores the access token in an encrypted, HttpOnly cookie. Deriv OAuth tokens are not exposed to client JavaScript. Deriv does not issue refresh tokens, so users must reconnect after token expiry. Never expose OAuth secrets or Supabase secret credentials in browser code.
+Set the matching environment variables in your deployment environment for production. The OAuth callback exchanges the authorization code server-side and stores the access token in an encrypted, HttpOnly cookie. Deriv OAuth tokens are not exposed to client JavaScript. Deriv does not issue refresh tokens, so users must reconnect after token expiry. Never expose OAuth secrets or Supabase secret credentials in browser code.
+
+### Cloudflare Workers deployment
+
+This Next.js app uses the OpenNext Cloudflare adapter. In the Cloudflare Worker build settings, use:
+
+- Build command: `npm run cf:build`
+- Deploy command: `npm run cf:deploy`
+- Root directory: repository root
+
+The Worker configuration is in `wrangler.jsonc`. Keep runtime secrets in Cloudflare's Production secrets (never commit them): `DERIV_SESSION_SECRET` and `SUPABASE_SECRET_KEY`. Configure `DERIV_CLIENT_ID` as a Production runtime variable, and set `DERIV_REDIRECT_URI` and `NEXT_PUBLIC_APP_URL` to the deployed Worker origin. Register the exact redirect URI in the Deriv app.
+
+Set `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` in the Cloudflare build environment as well, because Next.js embeds these public values into the browser bundle at build time. Add the same variables to Preview build/runtime environments if preview deployments need to use authentication.
+
+For local Worker-runtime testing, put local credentials in an ignored `.dev.vars` file and run `npm run cf:preview`. Wrangler loads those values as Worker bindings; shell environment variables alone are not supplied to the local Worker runtime.
 
 The authenticated WebSocket subscribes to balance and requests the current market's `contracts_for` list. The app checks whether Even and Odd contracts are listed and reports whether the response metadata confirms 1-tick support. If duration metadata is absent, SEMA reports that support is unconfirmed. The Bot Builder can request fresh Even and Odd proposal quotes using the selected account currency and configured stake. A user can manually confirm a purchase; real-account purchases require an additional browser confirmation. SEMA buys by proposal ID and passes the quoted ask price as the maximum price. Quotes older than 10 seconds are rejected, and only one unresolved or open contract is allowed at a time. If the buy response is uncertain, SEMA checks the account `statement`, matching the authorized app ID, stake, side description and transaction time, and blocks another purchase until the outcome is reconciled. Pending and open contract rows are checked after reconnect. Confirmed contracts are monitored with `proposal_open_contract`; on settlement SEMA saves the outcome, profit/payout, transaction and balance snapshot through the user's RLS-scoped Supabase session, then forgets the stream. The RUN and Strategy controls still select the operating mode; automatic continuous RUN and signal-triggered Strategy scheduling are not yet connected. No purchase is made merely by connecting or previewing quotes.
 
