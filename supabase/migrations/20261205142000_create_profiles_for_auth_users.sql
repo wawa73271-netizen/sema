@@ -11,6 +11,9 @@ begin
 end;
 $$;
 
+-- Trigger execution does not require exposing this privileged function as an RPC.
+revoke all on function public.handle_new_user_profile() from public, anon, authenticated;
+
 drop trigger if exists on_auth_user_created_create_profile on auth.users;
 create trigger on_auth_user_created_create_profile
 after insert on auth.users
