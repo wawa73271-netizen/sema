@@ -16,8 +16,6 @@ SEMA is a browser-based Deriv Volatility Indices analyzer and bot-builder worksp
 - Manual authenticated Even/Odd purchases using a fresh proposal ID and its ask price as the maximum buy price; only one unresolved/open contract is allowed at a time.
 - Uncertain-buy recovery through the Deriv account statement, including recovery of pending and open contract records after reconnect.
 - Open-contract streaming through settlement, followed by subscription cleanup and Supabase persistence of contract outcomes, buy/settlement transactions, and balance snapshots.
-- Live read-only Even/Odd proposal previews using the selected account currency, configured stake, and 1-tick duration. Proposal IDs and quoted prices are displayed for inspection; no buy request is sent.
-- Typed Even/Odd proposal, proposal-buy and open-contract request builders, plus a guard that prevents a second purchase while a previous buy is pending or uncertain.
 - Deriv-to-Supabase identity bridge: the server verifies the selected account against the active Deriv OAuth session, provisions a private Supabase Auth identity, and issues a one-time magic-link token to establish the browser session.
 - Supabase database schema deployed for profiles, bot configurations, bot sessions, trading contracts, trade transactions, strategy events and session performance reporting; all six application tables have RLS enabled.
 
@@ -28,7 +26,7 @@ SEMA is a browser-based Deriv Volatility Indices analyzer and bot-builder worksp
 - Default/minimum configured stake: 0.35 (account currency is read from the connected Deriv account).
 - Strategy confirmation trigger: undecided.
 
-The interface and operating modes remain available. The authenticated Deriv trading workflow (contract verification, proposal, buy, monitoring, and reconciliation) is a separate implementation milestone; the current RUN/Strategy controls select the operating mode but do not yet submit orders.
+The interface and operating modes remain available. Contract purchases currently require a manual Buy Even or Buy Odd action after a fresh quote. RUN and Strategy are saved as operating-mode settings, but automatic continuous RUN and signal-triggered Strategy scheduling are not yet connected. The Strategy confirmation trigger remains undecided.
 
 ## Development
 
@@ -66,5 +64,5 @@ Once signed in through Deriv, the Bot Builder can:
 - Create the user's profile row on first authenticated access.
 - Read the latest bot session records from `bot_sessions`.
 
-These reads and writes use the browser's Supabase Auth session and the existing owner-scoped RLS policies. The UI does not use a server secret key for database access. Session history will remain empty until the bot execution lifecycle starts creating sessions. Trading contracts, transactions and performance reporting are already represented in the database schema, but no live order or settlement data is generated yet.
+These reads and writes use the browser's Supabase Auth session and the existing owner-scoped RLS policies. The UI does not use a server secret key for database access. A bot session is created when the user confirms a purchase. Contract, buy transaction, settlement and balance-snapshot records are written through the signed-in user session and owner-scoped RLS policies. Pending purchases, open contracts and missing settlement ledger entries are reconciled after reconnect.
 
