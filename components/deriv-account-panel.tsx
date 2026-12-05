@@ -2,12 +2,15 @@
 
 import { useEffect, useRef, useState } from "react";
 import { createClient as createSupabaseClient } from "@/lib/supabase/client";
-import { parseAvailableDigitContracts, type AvailableDigitContracts } from "@/lib/deriv-trading";
+import { buildDigitProposal, parseAvailableDigitContracts, type AvailableDigitContracts, type DigitContractType } from "@/lib/deriv-trading";
 
 type Account = { account_id: string; account_type: string; currency: string; balance?: number };
+type ProposalQuote = { id: string; askPrice: number; payout: number; receivedAt: number };
 const CONTRACTS_REQ_ID = 9001;
+const EVEN_PROPOSAL_REQ_ID = 9101;
+const ODD_PROPOSAL_REQ_ID = 9102;
 
-export function DerivAccountPanel({ symbol }: { symbol: string }) {
+export function DerivAccountPanel({ symbol, stake }: { symbol: string; stake: string }) {
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [accountId, setAccountId] = useState("");
   const [authStatus, setAuthStatus] = useState("disconnected");
@@ -17,6 +20,9 @@ export function DerivAccountPanel({ symbol }: { symbol: string }) {
   const [message, setMessage] = useState("");
   const [contracts, setContracts] = useState<AvailableDigitContracts | null>(null);
   const [contractsSymbol, setContractsSymbol] = useState("");
+  const [quotes, setQuotes] = useState<Partial<Record<DigitContractType, ProposalQuote>>>({});
+  const [proposalError, setProposalError] = useState("");
+  const [requestingQuotes, setRequestingQuotes] = useState(false);
   const socketRef = useRef<WebSocket | null>(null);
 
   async function loadAccounts() {
@@ -84,6 +90,22 @@ export function DerivAccountPanel({ symbol }: { symbol: string }) {
     socket.send(JSON.stringify({ contracts_for: marketSymbol, req_id: CONTRACTS_REQ_ID }));
   }
 
+  function requestProposalQuotes() {
+    const socket = socketRef.current;
+    const amount = Number(stake);
+    if (!socket || socket.readyState !== WebSocket.OPEN) { setProposalError("Connect the authenticated Deriv account first."); return; }
+    if (!selected?.currency) { setProposalError("Waiting for the selected account currency from the balance subscription."); return; }
+    if (!Number.isFinite(amount) || amount < 0.35) { setProposalError("Stake must be at least 0.35 in the selected account currency."); return; }
+    try {
+      const common = { amount, currency: selected.currency, underlyingSymbol: symbol };
+      const even = buildDigitProposal({ ...common, contractType: "DIGITEVEN" });
+      const odd = buildDigitProposal({ ...common, contractType: "DIGITODD" });
+      setQuotes({}); setProposalError(""); setRequestingQuotes(true);
+      socket.send(JSON.stringify({ ...even, req_id: EVEN_PROPOSAL_REQ_ID }));
+      socket.send(JSON.stringify({ ...odd, req_id: ODD_PROPOSAL_REQ_ID }));
+    } catch (error) { setRequestingQuotes(false); setProposalError(error instanceof Error ? error.message : "Could not request proposal quotes."); }
+  }
+
   async function connectAccountSocket() {
     if (!accountId) return;
     setWsStatus("connecting");
@@ -109,7 +131,11 @@ export function DerivAccountPanel({ symbol }: { symbol: string }) {
       socket.onmessage = (event) => {
         try {
           const data = JSON.parse(String(event.data));
-          if (data.error) setMessage(data.error.message ?? "Deriv WebSocket error.");
+          if (data.error) {
+            const errorMessage = String(data.error.message ?? "Deriv WebSocket error.");
+            setMessage(errorMessage);
+            if (data.req_id === EVEN_PROPOSAL_REQ_ID || data.req_id === ODD_PROPOSAL_REQ_ID) { setProposalError(errorMessage); setRequestingQuotes(false); }
+          }
           if (data.msg_type === "balance" && data.balance) {
             const currency = String(data.balance.currency ?? "");
             const balance = Number(data.balance.balance);
@@ -120,6 +146,16 @@ export function DerivAccountPanel({ symbol }: { symbol: string }) {
           if (data.msg_type === "contracts_for" && data.req_id === CONTRACTS_REQ_ID) {
             setContracts(parseAvailableDigitContracts(data));
             setContractsSymbol(String(data.echo_req?.contracts_for ?? symbol));
+          }
+          if (data.msg_type === "proposal" && (data.req_id === EVEN_PROPOSAL_REQ_ID || data.req_id === ODD_PROPOSAL_REQ_ID)) {
+            const proposal = data.proposal;
+            const type: DigitContractType = data.req_id === EVEN_PROPOSAL_REQ_ID ? "DIGITEVEN" : "DIGITODD";
+            const askPrice = Number(proposal?.ask_price);
+            const payout = Number(proposal?.payout);
+            if (proposal?.id && Number.isFinite(askPrice) && Number.isFinite(payout)) {
+              setQuotes((current) => ({ ...current, [type]: { id: String(proposal.id), askPrice, payout, receivedAt: Date.now() } }));
+            } else { setProposalError("Deriv returned an incomplete proposal quote."); }
+            setRequestingQuotes(false);
           }
         } catch { /* Ignore non-JSON messages. */ }
       };
@@ -141,6 +177,7 @@ export function DerivAccountPanel({ symbol }: { symbol: string }) {
     setIdentityStatus("not linked");
     setContracts(null);
     setContractsSymbol("");
+    setQuotes({}); setProposalError(""); setRequestingQuotes(false);
     setMessage("Deriv session and SEMA sign-in disconnected.");
   }
 
@@ -159,6 +196,7 @@ export function DerivAccountPanel({ symbol }: { symbol: string }) {
   }, []);
 
   useEffect(() => {
+    setQuotes({}); setProposalError("");
     const socket = socketRef.current;
     if (socket?.readyState === WebSocket.OPEN && symbol) {
       setContracts(null);
@@ -166,6 +204,8 @@ export function DerivAccountPanel({ symbol }: { symbol: string }) {
       socket.send(JSON.stringify({ contracts_for: symbol, req_id: CONTRACTS_REQ_ID }));
     }
   }, [symbol]);
+
+  useEffect(() => { setQuotes({}); setProposalError(""); }, [stake, accountId]);
 
   useEffect(() => () => socketRef.current?.close(), []);
 
@@ -200,7 +240,23 @@ export function DerivAccountPanel({ symbol }: { symbol: string }) {
         <p>Odd: <strong className={contracts.odd ? "text-emerald-300" : "text-rose-300"}>{contracts.odd ? "Listed" : "Not listed"}</strong> · 1 tick: {contracts.oddOneTick === null ? "Not confirmed by metadata" : contracts.oddOneTick ? "Supported" : "Not supported"}</p>
       </div> : <p className="mt-2 text-xs text-[var(--muted)]">Connect the authenticated WebSocket to check DIGITEVEN and DIGITODD for the selected market. This check does not place an order.</p>}
     </div>
-    <p className="mt-3 text-xs text-[var(--muted)]">SEMA identity: {identityStatus}. Each selected Deriv account currently has its own SEMA identity. Authenticated WebSocket: {wsStatus}. Contract checks are read-only; no proposal or purchase requests are sent.</p>
+    <div className="mt-4 rounded-lg border border-[var(--border)] bg-[var(--panel-soft)] p-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div><h4 className="text-sm font-semibold">Live proposal preview</h4><p className="mt-1 text-xs text-[var(--muted)]">Fresh 1-tick stake quotes for Even and Odd. Preview only — no purchase is made.</p></div>
+        <button onClick={requestProposalQuotes} disabled={requestingQuotes || wsStatus !== "connected"} className="rounded-lg border border-emerald-400/40 px-4 py-2 text-xs font-semibold text-emerald-200 disabled:opacity-50">{requestingQuotes ? "Requesting quotes…" : "Preview Even / Odd prices"}</button>
+      </div>
+      <div className="mt-3 grid gap-2 sm:grid-cols-2">
+        {(["DIGITEVEN", "DIGITODD"] as const).map((type) => {
+          const quote = quotes[type];
+          return <div key={type} className="rounded-lg border border-[var(--border)] p-3 text-xs">
+            <p className="font-semibold">{type === "DIGITEVEN" ? "Even" : "Odd"}</p>
+            {quote ? <p className="mt-2">Stake cost: <strong>{quote.askPrice.toFixed(2)} {selected?.currency}</strong><br />Potential payout: <strong>{quote.payout.toFixed(2)} {selected?.currency}</strong><br /><span className="text-[var(--muted)]">Quote received {new Date(quote.receivedAt).toLocaleTimeString()}</span></p> : <p className="mt-2 text-[var(--muted)]">No current quote</p>}
+          </div>;
+        })}
+      </div>
+      {proposalError && <p role="alert" className="mt-3 text-xs text-rose-300">{proposalError}</p>}
+    </div>
+    <p className="mt-3 text-xs text-[var(--muted)]">SEMA identity: {identityStatus}. Each selected Deriv account currently has its own SEMA identity. Authenticated WebSocket: {wsStatus}. Proposal previews are read-only; SEMA does not send buy requests in this stage.</p>
     {message && <p role="status" className="mt-3 text-sm text-[var(--muted)]">{message}</p>}
   </section>;
 }
