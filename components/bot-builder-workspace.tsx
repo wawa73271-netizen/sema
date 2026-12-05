@@ -72,8 +72,8 @@ export function BotBuilderWorkspace({ children }: { children: ReactNode }) {
     <section className="mt-6 space-y-4" onClick={() => { if (menu) setMenu(null); }}>
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-3 shadow-sm">
         <div>
-          <p className="text-sm font-bold text-slate-900">Customize your Bot Builder</p>
-          <p className="text-xs text-slate-600">Drag cards by their headers to rearrange. Right-click a card to remove it.</p>
+          <p className="text-sm font-bold text-slate-900">Bot Builder components</p>
+          <p className="text-xs text-slate-600">Drag a section to reorder it. Right-click to remove it.</p>
         </div>
         <div className="relative">
           <button type="button" onClick={() => setAddOpen((value) => !value)} className="rounded-lg border border-emerald-700 bg-emerald-700 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-800">＋ Add component</button>
@@ -86,7 +86,7 @@ export function BotBuilderWorkspace({ children }: { children: ReactNode }) {
         </div>
       </div>
 
-      <div className="grid items-start gap-4 xl:grid-cols-2">
+      <div className="grid items-start gap-4 grid-cols-1">
         {visibleWidgets.map((widget) => (
           <article key={widget.id} onContextMenu={(event) => openMenu(event, widget.id)}
             onDragOver={(event) => event.preventDefault()} onDrop={(event) => handleDrop(event, widget.id)}
@@ -94,7 +94,7 @@ export function BotBuilderWorkspace({ children }: { children: ReactNode }) {
             <div draggable onDragStart={() => setDragging(widget.id)} onDragEnd={() => setDragging(null)}
               className="mb-2 flex cursor-grab items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 active:cursor-grabbing">
               <span className="flex items-center gap-2"><span aria-hidden="true" className="text-base leading-none text-slate-400">⠿</span>{widget.title}</span>
-              <span className="text-slate-500">Drag · Right-click for options</span>
+              <span className="text-slate-500">Drag to move · Right-click to remove</span>
             </div>
             {widget.content}
           </article>
