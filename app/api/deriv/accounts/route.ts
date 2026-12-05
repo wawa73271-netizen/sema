@@ -3,7 +3,12 @@ import { getDerivSession } from "@/lib/server/deriv-session";
 
 export async function GET() {
   const session = await getDerivSession();
-  if (!session) return NextResponse.json({ error: "Deriv session missing or expired. Reconnect your account." }, { status: 401 });
+  if (!session) {
+    return NextResponse.json(
+      { error: "Deriv session missing or expired. Reconnect your account." },
+      { status: 401, headers: { "Cache-Control": "no-store, max-age=0" } },
+    );
+  }
 
   const response = await fetch("https://api.derivws.com/trading/v1/options/accounts", {
     headers: { Authorization: `Bearer ${session.accessToken}` },

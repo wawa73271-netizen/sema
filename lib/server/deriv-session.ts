@@ -91,6 +91,7 @@ export async function getDerivSession(): Promise<DerivSession | null> {
 export async function clearDerivSession() {
   const jar = await cookies();
   jar.delete(COOKIE_NAME);
+  jar.delete(OAUTH_COOKIE);
 }
 
 export function getRedirectUri(): string {

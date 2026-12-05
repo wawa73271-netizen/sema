@@ -7,7 +7,14 @@ export async function GET(request: NextRequest) {
   const appUrl = process.env.NEXT_PUBLIC_APP_URL ?? request.nextUrl.origin;
   try {
     const providerError = request.nextUrl.searchParams.get("error");
-    if (providerError) throw new Error(request.nextUrl.searchParams.get("error_description") ?? providerError);
+    if (providerError) {
+      try {
+        await consumeOAuthCookie();
+      } catch {
+        // Continue with the provider error even if the OAuth cookie already expired.
+      }
+      throw new Error(request.nextUrl.searchParams.get("error_description") ?? providerError);
+    }
     const code = request.nextUrl.searchParams.get("code");
     const returnedState = request.nextUrl.searchParams.get("state");
     if (!code || !returnedState) throw new Error("Deriv did not return an authorization code and state.");

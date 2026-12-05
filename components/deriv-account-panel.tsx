@@ -61,7 +61,20 @@ export function DerivAccountPanel({ symbol, stake, mode }: { symbol: string; sta
       })).filter((item: Account) => item.account_id);
       if (!parsed.length) throw new Error("No Options accounts were returned. Check the Deriv app permissions.");
       setAccounts(parsed);
-      setAccountId((current) => parsed.some((item: Account) => item.account_id === current) ? current : parsed[0].account_id);
+
+      const supabase = createSupabaseClient();
+      const { data: { user } } = await supabase.auth.getUser();
+      const linkedAccountId = typeof user?.app_metadata?.deriv_account_key === "string"
+        ? user.app_metadata.deriv_account_key
+        : "";
+      if (linkedAccountId && parsed.some((item: Account) => item.account_id === linkedAccountId)) {
+        setAccountId(linkedAccountId);
+        setIdentityStatus("linked");
+      } else {
+        if (user) await supabase.auth.signOut();
+        setAccountId(parsed[0].account_id);
+        setIdentityStatus("not linked");
+      }
       setAuthStatus("connected");
       setMessage("Account list retrieved from Deriv.");
     } catch (error) {
@@ -500,18 +513,56 @@ export function DerivAccountPanel({ symbol, stake, mode }: { symbol: string; sta
     setMessage("Deriv session and SEMA sign-in disconnected.");
   }
 
+  async function switchAccount(nextAccountId: string) {
+    if (pendingBuyRef.current || activeContractId) {
+      setExecutionMessage("Finish or reconcile the current contract before switching accounts.");
+      return;
+    }
+    socketRef.current?.close();
+    socketRef.current = null;
+    socketAccountIdRef.current = "";
+    setWsStatus("disconnected");
+    setContracts(null);
+    setContractsSymbol("");
+    setQuotes({});
+    setProposalError("");
+    setExecutionMessage("");
+    setAccountId(nextAccountId);
+    setIdentityStatus("not linked");
+    try {
+      await createSupabaseClient().auth.signOut();
+    } catch {
+      // A missing or already-cleared Supabase identity is safe to ignore.
+    }
+  }
+
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
-    if (params.get("deriv_connected") === "1") {
-      void loadAccounts();
+    const error = params.get("deriv_error");
+    const connected = params.get("deriv_connected") === "1";
+    if (error || connected) {
       window.history.replaceState({}, "", window.location.pathname);
     }
-    const error = params.get("deriv_error");
     if (error) {
       setAuthStatus("error");
       setMessage(error);
-      window.history.replaceState({}, "", window.location.pathname);
+      return;
     }
+
+    void (async () => {
+      try {
+        const statusResponse = await fetch("/api/deriv/session", { cache: "no-store" });
+        if (!statusResponse.ok) {
+          setAuthStatus("disconnected");
+          setAccounts([]);
+          return;
+        }
+        setAuthStatus("loading");
+        await loadAccounts();
+      } catch {
+        setAuthStatus("disconnected");
+      }
+    })();
   }, []);
 
   useEffect(() => {
@@ -542,7 +593,7 @@ export function DerivAccountPanel({ symbol, stake, mode }: { symbol: string; sta
     </div>
     {accounts.length > 0 && <div className="mt-5 grid gap-3 sm:grid-cols-[1fr_auto] sm:items-end">
       <label className="flex flex-col gap-2 text-xs text-[var(--muted)]">DERIV OPTIONS ACCOUNT
-        <select value={accountId} onChange={(event) => { if (pendingBuyRef.current || activeContractId) { setExecutionMessage("Finish or reconcile the current contract before switching accounts."); return; } socketRef.current?.close(); socketRef.current = null; socketAccountIdRef.current = ""; setWsStatus("disconnected"); setContracts(null); setQuotes({}); setAccountId(event.target.value); setIdentityStatus("not linked"); }} className="rounded-lg border border-[var(--border)] bg-[var(--panel-soft)] px-3 py-3 text-sm text-white">
+        <select value={accountId} onChange={(event) => { void switchAccount(event.target.value); }} className="rounded-lg border border-[var(--border)] bg-[var(--panel-soft)] px-3 py-3 text-sm text-white">
           {accounts.map((account) => <option key={account.account_id} value={account.account_id}>{account.account_id} · {account.account_type} · {account.currency || "Currency unavailable"}</option>)}
         </select>
       </label>
