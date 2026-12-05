@@ -41,10 +41,6 @@ export function BotPersistencePanel({ disabled, stake, setStake, targetProfit, s
         return;
       }
       setUserId(user.id);
-      const { error: profileError } = await supabase.from("profiles").upsert(
-        { user_id: user.id }, { onConflict: "user_id", ignoreDuplicates: true },
-      );
-      if (profileError) throw profileError;
       const [configResult, sessionResult] = await Promise.all([
         supabase.from("bot_configs").select("id,name,underlying_symbol,contract_type,stake,currency,operating_mode,strategy_confirmation_trigger,duration,strategy_settings,updated_at").order("updated_at", { ascending: false }).limit(20),
         supabase.from("bot_sessions").select("id,underlying_symbol,operating_mode,status,started_at,ended_at,currency").order("created_at", { ascending: false }).limit(8),

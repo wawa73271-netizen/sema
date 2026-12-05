@@ -84,8 +84,16 @@ export async function POST(request: NextRequest) {
     }
 
     const link = await admin.auth.admin.generateLink({ type: "magiclink", email });
-    if (link.error || !link.data.properties?.hashed_token) {
+    if (link.error || !link.data.properties?.hashed_token || !link.data.user?.id) {
       return json({ error: "Could not establish the secure SEMA session." }, 500);
+    }
+
+    const { error: profileError } = await admin.from("profiles").upsert(
+      { user_id: link.data.user.id },
+      { onConflict: "user_id", ignoreDuplicates: true },
+    );
+    if (profileError) {
+      return json({ error: "Could not create the SEMA profile. Check the Supabase database schema and permissions." }, 500);
     }
 
     return json({

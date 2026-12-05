@@ -299,16 +299,16 @@ export default function Home() {
           <BotPersistencePanel disabled={botRunning} stake={stake} setStake={setStake} targetProfit={targetProfit} setTargetProfit={setTargetProfit} stopLoss={stopLoss} setStopLoss={setStopLoss} durationTicks={durationTicks} setDurationTicks={setDurationTicks} contractType={tradeSide} setContractType={setTradeSide} symbol={market.selectedSymbol} setSymbol={market.setSelectedSymbol} mode={mode} setMode={setMode} />
         </section>
         </div>
-        <BotPerformanceSidebar
-          running={botRunning}
-          onToggleRun={() => setRunCommand((current) => ({
-            id: (current?.id ?? 0) + 1,
-            action: botRunning ? "stop" : "start",
-          }))}
-        />
       </div>
     </div>
 
+    <BotPerformanceSidebar
+      running={botRunning}
+      onToggleRun={() => setRunCommand((current) => ({
+        id: (current?.id ?? 0) + 1,
+        action: botRunning ? "stop" : "start",
+      }))}
+    />
 
     <footer className="mt-10 border-t border-[var(--border)] py-5 text-xs text-[var(--muted)]">SEMA · Volatility indices only · Analyzer uses public market data.</footer>
   </main>;

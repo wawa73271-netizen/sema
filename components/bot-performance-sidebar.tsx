@@ -53,6 +53,7 @@ function dateTime(value: string) {
 
 export function BotPerformanceSidebar({ running, onToggleRun }: Props) {
   const [collapsed, setCollapsed] = useState(false);
+  const [collapsePreferenceLoaded, setCollapsePreferenceLoaded] = useState(false);
   const [tab, setTab] = useState<Tab>("summary");
   const [performance, setPerformance] = useState(EMPTY_PERFORMANCE);
   const [runs, setRuns] = useState(0);
@@ -60,6 +61,17 @@ export function BotPerformanceSidebar({ running, onToggleRun }: Props) {
   const [journal, setJournal] = useState<JournalEvent[]>([]);
   const [loading, setLoading] = useState(true);
   const [message, setMessage] = useState("");
+
+  useEffect(() => {
+    setCollapsed(window.localStorage.getItem("sema-performance-sidebar-collapsed") === "true");
+    setCollapsePreferenceLoaded(true);
+  }, []);
+
+  useEffect(() => {
+    if (collapsePreferenceLoaded) {
+      window.localStorage.setItem("sema-performance-sidebar-collapsed", String(collapsed));
+    }
+  }, [collapsed, collapsePreferenceLoaded]);
 
   const refresh = useCallback(async () => {
     setLoading(true);
@@ -137,7 +149,7 @@ export function BotPerformanceSidebar({ running, onToggleRun }: Props) {
 
   if (collapsed) {
     return <aside className="bot-performance-sidebar bot-performance-collapsed">
-      <button type="button" onClick={() => setCollapsed(false)} aria-label="Expand bot performance panel" title="Expand panel">‹</button>
+      <button type="button" onClick={() => setCollapsed(false)} aria-label="Expand bot performance panel" aria-expanded="false" title="Expand performance panel">‹</button>
     </aside>;
   }
 
@@ -149,7 +161,7 @@ export function BotPerformanceSidebar({ running, onToggleRun }: Props) {
       <div className="bot-performance-speed">
         <span><small>Automation</small><strong>{running ? "RUNNING" : "STOPPED"}</strong></span>
       </div>
-      <button type="button" className="bot-performance-collapse" onClick={() => setCollapsed(true)} aria-label="Collapse bot performance panel" title="Collapse panel">›</button>
+      <button type="button" className="bot-performance-collapse" onClick={() => setCollapsed(true)} aria-label="Collapse bot performance panel" aria-expanded="true" title="Collapse performance panel">›</button>
     </div>
 
     <div className="bot-performance-tabs" role="tablist" aria-label="Bot activity">

@@ -54,7 +54,7 @@ button {
 
 .bot-builder-layout {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 21rem;
+  grid-template-columns: minmax(0, 1fr);
   align-items: start;
   gap: 1rem;
   margin-top: 1.5rem;
@@ -276,12 +276,17 @@ button {
 }
 
 .bot-performance-sidebar {
-  position: sticky;
-  top: 1rem;
+  position: fixed;
+  z-index: 40;
+  top: 50%;
+  right: max(0.75rem, calc((100vw - 1440px) / 2 + 0.75rem));
   display: flex;
-  min-height: 36rem;
+  width: 21rem;
+  height: min(42rem, calc(100dvh - 2rem));
+  min-height: 0;
   flex-direction: column;
   overflow: hidden;
+  transform: translateY(-50%);
   border: 1px solid #d5d9de;
   border-radius: 0.4rem;
   background: #fff;
@@ -485,6 +490,8 @@ button {
 }
 
 .bot-performance-collapsed {
+  width: 2.75rem;
+  height: auto;
   min-height: 3rem;
   align-items: center;
   padding: 0.35rem;
@@ -509,8 +516,14 @@ button {
   }
 
   .bot-performance-sidebar {
-    position: static;
-    min-height: 30rem;
+    right: 0.5rem;
+    width: min(21rem, calc(100vw - 1rem));
+    height: min(38rem, calc(100dvh - 1rem));
+  }
+
+  .bot-performance-sidebar.bot-performance-collapsed {
+    width: 2.75rem;
+    height: auto;
   }
 
   .bot-select-wide {
@@ -519,7 +532,7 @@ button {
 }
 
 @media (min-width: 641px) and (max-width: 1023px) {
-  .bot-builder-layout {
-    grid-template-columns: minmax(0, 1fr) 18rem;
+  .bot-performance-sidebar {
+    width: 19rem;
   }
 }

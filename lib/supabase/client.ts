@@ -10,6 +10,11 @@ export function createClient() {
     throw new Error("Supabase is not configured. Set NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY.");
   }
 
-  browserClient ??= createBrowserClient(url, publishableKey);
+  browserClient ??= createBrowserClient(url, publishableKey, {
+    auth: {
+      autoRefreshToken: true,
+      persistSession: true,
+    },
+  });
   return browserClient;
 }

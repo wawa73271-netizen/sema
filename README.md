@@ -17,6 +17,8 @@ SEMA is a browser-based Deriv Volatility Indices analyzer and bot-builder worksp
 - Uncertain-buy recovery through the Deriv account statement, including recovery of pending and open contract records after reconnect.
 - Open-contract streaming through settlement, followed by subscription cleanup and Supabase persistence of contract outcomes, buy/settlement transactions, and balance snapshots.
 - Deriv-to-Supabase identity bridge: the server verifies the selected account against the active Deriv OAuth session, provisions a private Supabase Auth identity, and issues a one-time magic-link token to establish the browser session.
+- Supabase profiles are created automatically when Auth users are created; existing Auth users are backfilled by `supabase/migrations/20261205142000_create_profiles_for_auth_users.sql`.
+- Supabase Auth sessions persist in secure browser cookies and refresh automatically, so reconnecting an authenticated Deriv account reuses the linked SEMA identity instead of generating another sign-in.
 - Selecting a Deriv account establishes the matching SEMA identity and authenticated connection automatically; a separate SEMA sign-in or connect action is not required. If only one account is available, SEMA selects and connects it automatically.
 - The selected account's live balance and account ID stay visible in the application header across Analyzer and Bot Builder tabs while the authenticated connection remains active.
 - Supabase schema for profiles, bot configurations, bot sessions, trading contracts, trade transactions, strategy events and session performance reporting; all six application tables have RLS enabled.
@@ -75,7 +77,7 @@ For local Worker-runtime testing, put local credentials in an ignored `.dev.vars
 
 The authenticated WebSocket subscribes to balance and requests the current market's `contracts_for` list. SEMA verifies that the chosen duration is in the market's reported range before requesting a proposal. Manual purchases require a fresh proposal; automated runs request a new proposal before each trade. SEMA buys by proposal ID and passes the quoted ask price as the maximum price. Quotes older than 10 seconds are rejected, and only one unresolved or open contract is allowed at a time. If the buy response is uncertain, SEMA checks the account `statement`, matching the authorized app ID, stake, side description and transaction time, and blocks another purchase until the outcome is reconciled. Pending and open contract rows are checked after reconnect; automatic trading itself is never resumed. Confirmed contracts are monitored with `proposal_open_contract`; on settlement SEMA saves the outcome, profit/payout and transactions through the user's RLS-scoped Supabase session. A bot session is created when automation starts or a manual purchase is made.
 
-Existing Supabase deployments must apply `supabase/migrations/20261205130000_allow_tick_durations.sql` to permit saved durations from 1 to 100 ticks. Fresh databases should use `supabase/schema.sql`.
+Existing Supabase deployments must apply `supabase/migrations/20261205130000_allow_tick_durations.sql` and `supabase/migrations/20261205142000_create_profiles_for_auth_users.sql`. Fresh databases should use `supabase/schema.sql`.
 
 ## Saved configurations and account history
 
