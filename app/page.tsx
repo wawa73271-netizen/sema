@@ -91,34 +91,57 @@ export default function Home() {
       <div className="mt-5 grid gap-4 xl:grid-cols-[1.4fr_1fr]">
         <section className="rounded-xl border border-[var(--border)] bg-[var(--panel)] p-5">
           <div className="flex items-center justify-between gap-3"><h3 className="font-semibold">Last 1,000 ticks · digit distribution</h3><span className="text-xs text-[var(--muted)]">{total}/1,000 ticks</span></div>
-          <div className="mt-6 grid grid-cols-5 gap-3 sm:grid-cols-10">
+          <div className="mt-6 grid grid-cols-5 gap-x-2 gap-y-4 sm:grid-cols-10">
             {market.stats.map((item) => {
-              const rankColor = item.digit === greenDigit ? "border-emerald-400/60 bg-emerald-400/10" : item.digit === blueDigit ? "border-sky-400/60 bg-sky-400/10" : item.digit === redDigit ? "border-rose-400/60 bg-rose-400/10" : item.digit === yellowDigit ? "border-yellow-300/60 bg-yellow-300/10" : "border-[var(--border)] bg-[var(--panel-soft)]";
-              return <div key={item.digit} className={`rounded-lg border px-2 py-3 text-center ${rankColor}`}>
-                <p className="text-lg font-semibold">{item.digit}</p><p className="mt-1 text-xs text-[var(--muted)]">{item.percent.toFixed(1)}%</p><p className="text-[10px] text-[var(--muted)]">{item.count}</p>
+              const isCurrent = market.latestTick?.digit === item.digit;
+              const isMost = item.digit === greenDigit;
+              const isSecond = item.digit === blueDigit;
+              const isLeast = item.digit === redDigit;
+              const isSecondLeast = item.digit === yellowDigit;
+              const rankColor = isMost ? "border-emerald-400 bg-emerald-400/10 text-emerald-200" : isSecond ? "border-sky-400 bg-sky-400/10 text-sky-200" : isLeast ? "border-rose-400 bg-rose-400/10 text-rose-200" : isSecondLeast ? "border-yellow-300 bg-yellow-300/10 text-yellow-100" : "border-[var(--border)] bg-[var(--panel-soft)] text-white";
+              return <div key={item.digit} className="flex min-w-0 flex-col items-center text-center">
+                <div className={`grid size-11 place-items-center rounded-full border-2 text-base font-bold tabular-nums ${rankColor} ${isCurrent ? "ring-2 ring-white/80 ring-offset-2 ring-offset-[var(--panel)]" : ""}`}>{item.digit}</div>
+                <p className="mt-2 text-xs font-semibold tabular-nums">{item.percent.toFixed(1)}%</p>
+                <p className="text-[10px] text-[var(--muted)] tabular-nums">{item.count}</p>
+                <div className="mt-1 min-h-8 text-[9px] font-semibold leading-3">
+                  {isCurrent && <span className="block text-white">Current</span>}
+                  {isMost && <span className="block text-emerald-300">Most</span>}
+                  {isSecond && <span className="block text-sky-300">2nd</span>}
+                  {isLeast && <span className="block text-rose-300">Least</span>}
+                  {isSecondLeast && <span className="block text-yellow-200">2nd least</span>}
+                </div>
               </div>;
             })}
           </div>
-          <div className="mt-4 flex flex-wrap gap-3 text-xs text-[var(--muted)]">
-            <span className="text-emerald-300">Green · most frequent</span><span className="text-sky-300">Blue · second</span><span className="text-rose-300">Red · least</span><span className="text-yellow-200">Yellow · second least</span>
+          <div className="mt-3 flex flex-wrap gap-x-4 gap-y-2 text-xs text-[var(--muted)]">
+            <span className="text-emerald-300">Green · most frequent</span><span className="text-sky-300">Blue · second</span><span className="text-rose-300">Red · least</span><span className="text-yellow-200">Yellow · second least</span><span className="text-white">White ring · current digit</span>
           </div>
         </section>
         <section className="rounded-xl border border-[var(--border)] bg-[var(--panel)] p-5">
           <h3 className="font-semibold">Even/Odd analysis</h3>
           <div className="mt-4 space-y-4">
-            <div><div className="flex justify-between text-sm"><span>Even</span><strong>{total ? `${evenPercent}%` : "—"}</strong></div><div className="mt-2 h-2 overflow-hidden rounded-full bg-slate-700"><div className="h-full rounded-full bg-emerald-400" style={{ width: total ? `${evenPercent}%` : "0%" }} /></div></div>
-            <div><div className="flex justify-between text-sm"><span>Odd</span><strong>{total ? `${oddPercent}%` : "—"}</strong></div><div className="mt-2 h-2 overflow-hidden rounded-full bg-slate-700"><div className="h-full rounded-full bg-sky-400" style={{ width: total ? `${oddPercent}%` : "0%" }} /></div></div>
+            <div>
+              <div className="flex items-center justify-between text-sm"><span>Even <span className="ml-1 text-xs text-[var(--muted)]">({market.evenCount})</span></span><strong className="tabular-nums">{total ? `${evenPercent}%` : "—"}</strong></div>
+              <div className="mt-2 h-2 overflow-hidden rounded-full bg-slate-700"><div className="h-full rounded-full bg-emerald-400 transition-all" style={{ width: total ? `${evenPercent}%` : "0%" }} /></div>
+            </div>
+            <div>
+              <div className="flex items-center justify-between text-sm"><span>Odd <span className="ml-1 text-xs text-[var(--muted)]">({market.oddCount})</span></span><strong className="tabular-nums">{total ? `${oddPercent}%` : "—"}</strong></div>
+              <div className="mt-2 h-2 overflow-hidden rounded-full bg-slate-700"><div className="h-full rounded-full bg-sky-400 transition-all" style={{ width: total ? `${oddPercent}%` : "0%" }} /></div>
+            </div>
           </div>
           <div className="mt-5 grid grid-cols-2 gap-3">
-            <div className="rounded-lg bg-[var(--panel-soft)] p-3"><p className="text-xs text-[var(--muted)]">Strong Even digits</p><p className="mt-1 text-xl font-semibold">{strongEven}</p></div>
-            <div className="rounded-lg bg-[var(--panel-soft)] p-3"><p className="text-xs text-[var(--muted)]">Strong Odd digits</p><p className="mt-1 text-xl font-semibold">{strongOdd}</p></div>
+            <div className="rounded-lg bg-[var(--panel-soft)] p-3"><p className="text-xs text-[var(--muted)]">Strong Even digits</p><p className="mt-1 text-xl font-semibold tabular-nums">{strongEven}</p></div>
+            <div className="rounded-lg bg-[var(--panel-soft)] p-3"><p className="text-xs text-[var(--muted)]">Strong Odd digits</p><p className="mt-1 text-xl font-semibold tabular-nums">{strongOdd}</p></div>
           </div>
           <p className="mt-4 text-xs text-[var(--muted)]">Strong digit threshold: 10% of the current observation window.</p>
         </section>
       </div>
       <section className="mt-4 rounded-xl border border-[var(--border)] bg-[var(--panel)] p-5">
-        <div className="flex items-center justify-between"><h3 className="font-semibold">Recent tick history</h3><span className="text-xs text-[var(--muted)]">Latest 40 digits</span></div>
-        <div className="mt-4 flex flex-wrap gap-2">{market.ticks.slice(-40).map((tick, index) => <span key={`${tick.epoch}-${index}`} className={`grid size-8 place-items-center rounded-full text-xs font-semibold ${tick.digit % 2 === 0 ? "bg-emerald-400/15 text-emerald-200" : "bg-sky-400/15 text-sky-200"}`}>{tick.digit}</span>)}</div>
+        <div className="flex items-center justify-between"><h3 className="font-semibold">Recent E/O history</h3><span className="text-xs text-[var(--muted)]">Latest 40 outcomes</span></div>
+        <div className="mt-4 flex flex-wrap gap-2">{market.ticks.slice(-40).map((tick, index) => {
+          const isEven = tick.digit % 2 === 0;
+          return <span key={`${tick.epoch}-${index}`} title={`Digit ${tick.digit} · ${isEven ? "Even" : "Odd"}`} className={`grid size-8 place-items-center rounded-full text-xs font-bold ${isEven ? "bg-emerald-400/15 text-emerald-200" : "bg-sky-400/15 text-sky-200"}`}>{isEven ? "E" : "O"}</span>;
+        })}</div>
       </section>
     </> : <div className="mt-6 grid gap-4 xl:grid-cols-[1.1fr_1fr]">
       <DerivAccountPanel symbol={market.selectedSymbol} stake={stake} mode={mode} />
