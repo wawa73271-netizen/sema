@@ -30,7 +30,6 @@ export function DerivAccountPanel({ symbol, stake, mode }: { symbol: string; sta
   const [requestingQuotes, setRequestingQuotes] = useState(false);
   const [executionMessage, setExecutionMessage] = useState("");
   const [executionBusy, setExecutionBusy] = useState(false);
-  const [sessionId, setSessionId] = useState("");
   const sessionIdRef = useRef("");
   const [activeContractId, setActiveContractId] = useState("");
   const [lastBalance, setLastBalance] = useState<number | null>(null);
@@ -140,7 +139,6 @@ export function DerivAccountPanel({ symbol, stake, mode }: { symbol: string; sta
     }).select("id").single();
     if (error) throw error;
     sessionIdRef.current = data.id;
-    setSessionId(data.id);
     return data.id;
   }
 
@@ -308,7 +306,6 @@ export function DerivAccountPanel({ symbol, stake, mode }: { symbol: string; sta
         };
         contractRowRef.current = pending.id;
         sessionIdRef.current = pending.session_id;
-        setSessionId(pending.session_id);
         buyGuardRef.current = new BuyAttemptGuard();
         buyGuardRef.current.begin();
         buyGuardRef.current.markUncertain();
@@ -336,7 +333,6 @@ export function DerivAccountPanel({ symbol, stake, mode }: { symbol: string; sta
         }
         contractRowRef.current = open.id;
         sessionIdRef.current = open.session_id;
-        setSessionId(open.session_id);
         setActiveContractId(String(contractId));
         socketRef.current?.send(JSON.stringify({ ...buildOpenContractSubscription(contractId), req_id: OPEN_CONTRACT_REQ_ID }));
         setExecutionMessage(`Recovered open contract ${contractId}; monitoring until settlement.`);
@@ -480,7 +476,7 @@ export function DerivAccountPanel({ symbol, stake, mode }: { symbol: string; sta
     setWsStatus("disconnected");
     setIdentityStatus("not linked");
     derivAppIdRef.current = "";
-    sessionIdRef.current = ""; setSessionId(""); setActiveContractId(""); setExecutionBusy(false); pendingBuyRef.current = null; contractRowRef.current = null; openSubIdRef.current = null; buyGuardRef.current = new BuyAttemptGuard();
+    sessionIdRef.current = ""; setActiveContractId(""); setExecutionBusy(false); pendingBuyRef.current = null; contractRowRef.current = null; openSubIdRef.current = null; buyGuardRef.current = new BuyAttemptGuard();
     setContracts(null);
     setContractsSymbol("");
     setQuotes({}); setProposalError(""); setRequestingQuotes(false);
