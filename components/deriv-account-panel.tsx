@@ -459,6 +459,7 @@ export function DerivAccountPanel({ symbol, stake, mode }: { symbol: string; sta
     setAuthStatus("disconnected");
     setWsStatus("disconnected");
     setIdentityStatus("not linked");
+    sessionIdRef.current = ""; setSessionId(""); setActiveContractId(""); setExecutionBusy(false); pendingBuyRef.current = null; contractRowRef.current = null; openSubIdRef.current = null; buyGuardRef.current = new BuyAttemptGuard();
     setContracts(null);
     setContractsSymbol("");
     setQuotes({}); setProposalError(""); setRequestingQuotes(false);
