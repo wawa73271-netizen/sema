@@ -100,8 +100,9 @@ export default function Home() {
               const isLeast = item.digit === redDigit;
               const isSecondLeast = item.digit === yellowDigit;
               const rankColor = isMost ? "border-emerald-400 bg-emerald-400/10 text-emerald-200" : isSecond ? "border-sky-400 bg-sky-400/10 text-sky-200" : isLeast ? "border-rose-400 bg-rose-400/10 text-rose-200" : isSecondLeast ? "border-yellow-300 bg-yellow-300/10 text-yellow-100" : "border-[var(--border)] bg-[var(--panel-soft)] text-white";
-              return <div key={item.digit} className="flex min-w-0 flex-col items-center text-center">
-                <div className={`grid size-11 place-items-center rounded-full border-2 text-base font-bold tabular-nums ${rankColor} ${isCurrent ? "ring-2 ring-white/80 ring-offset-2 ring-offset-[var(--panel)]" : ""}`}>{item.digit}</div>
+              return <div key={item.digit} className="relative flex min-w-0 flex-col items-center pt-4 text-center">
+                {isCurrent && <span aria-label="Current digit" title="Current digit" className="absolute top-0 left-1/2 -translate-x-1/2 border-x-[9px] border-t-[14px] border-x-transparent border-t-sky-400 drop-shadow-sm" />}
+                <div className={`grid size-11 place-items-center rounded-full border-2 text-base font-bold tabular-nums ${rankColor} ${isCurrent ? "ring-2 ring-sky-300/70 ring-offset-2 ring-offset-[var(--panel)]" : ""}`}>{item.digit}</div>
                 <p className="mt-2 text-xs font-semibold tabular-nums">{item.percent.toFixed(1)}%</p>
                 <p className="text-[10px] text-[var(--muted)] tabular-nums">{item.count}</p>
                 <div className="mt-1 min-h-8 text-[9px] font-semibold leading-3">
@@ -115,7 +116,7 @@ export default function Home() {
             })}
           </div>
           <div className="mt-3 flex flex-wrap gap-x-4 gap-y-2 text-xs text-[var(--muted)]">
-            <span className="text-emerald-300">Green · most frequent</span><span className="text-sky-300">Blue · second</span><span className="text-rose-300">Red · least</span><span className="text-yellow-200">Yellow · second least</span><span className="text-white">White ring · current digit</span>
+            <span className="text-emerald-300">Green · most frequent</span><span className="text-sky-300">Blue · second</span><span className="text-rose-300">Red · least</span><span className="text-yellow-200">Yellow · second least</span><span className="text-sky-300">Blue downward triangle · current digit</span>
           </div>
         </section>
         <section className="rounded-xl border border-[var(--border)] bg-[var(--panel)] p-5">
