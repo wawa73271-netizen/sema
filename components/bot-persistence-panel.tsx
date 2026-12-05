@@ -6,19 +6,19 @@ import { createClient } from "@/lib/supabase/client";
 type Mode = "run" | "strategy";
 type SavedConfig = {
   id: string; name: string; underlying_symbol: string | null; contract_type: "DIGITEVEN" | "DIGITODD" | null;
-  stake: number; currency: string | null; operating_mode: Mode; strategy_confirmation_trigger: string | null; updated_at: string;
+  stake: number; currency: string | null; operating_mode: Mode; strategy_confirmation_trigger: string | null; duration: number | null; strategy_settings: Record<string, unknown> | null; updated_at: string;
 };
 type SessionRow = {
   id: string; underlying_symbol: string; operating_mode: Mode; status: string;
   started_at: string | null; ended_at: string | null; currency: string | null;
 };
-type Props = { stake: string; setStake: (value: string) => void; stake2: string; targetProfit: string; stopLoss: string; durationTicks: string; candleInterval: string; contractType: "DIGITEVEN" | "DIGITODD"; symbol: string; setSymbol: (value: string) => void; mode: Mode; setMode: (value: Mode) => void };
+type Props = { stake: string; setStake: (value: string) => void; stake2: string; setStake2: (value: string) => void; targetProfit: string; setTargetProfit: (value: string) => void; stopLoss: string; setStopLoss: (value: string) => void; durationTicks: string; setDurationTicks: (value: string) => void; candleInterval: string; setCandleInterval: (value: string) => void; contractType: "DIGITEVEN" | "DIGITODD"; setContractType: (value: "DIGITEVEN" | "DIGITODD") => void; symbol: string; setSymbol: (value: string) => void; mode: Mode; setMode: (value: Mode) => void };
 
 function formatDate(value: string | null) {
   return value ? new Date(value).toLocaleString() : "Not started";
 }
 
-export function BotPersistencePanel({ stake, setStake, stake2, targetProfit, stopLoss, durationTicks, candleInterval, contractType, symbol, setSymbol, mode, setMode }: Props) {
+export function BotPersistencePanel({ stake, setStake, stake2, setStake2, targetProfit, setTargetProfit, stopLoss, setStopLoss, durationTicks, setDurationTicks, candleInterval, setCandleInterval, contractType, setContractType, symbol, setSymbol, mode, setMode }: Props) {
   const [userId, setUserId] = useState<string | null>(null);
   const [configs, setConfigs] = useState<SavedConfig[]>([]);
   const [sessions, setSessions] = useState<SessionRow[]>([]);
@@ -46,7 +46,7 @@ export function BotPersistencePanel({ stake, setStake, stake2, targetProfit, sto
       );
       if (profileError) throw profileError;
       const [configResult, sessionResult] = await Promise.all([
-        supabase.from("bot_configs").select("id,name,underlying_symbol,contract_type,stake,currency,operating_mode,strategy_confirmation_trigger,updated_at").order("updated_at", { ascending: false }).limit(20),
+        supabase.from("bot_configs").select("id,name,underlying_symbol,contract_type,stake,currency,operating_mode,strategy_confirmation_trigger,duration,strategy_settings,updated_at").order("updated_at", { ascending: false }).limit(20),
         supabase.from("bot_sessions").select("id,underlying_symbol,operating_mode,status,started_at,ended_at,currency").order("created_at", { ascending: false }).limit(8),
       ]);
       if (configResult.error) throw configResult.error;
@@ -96,6 +96,13 @@ export function BotPersistencePanel({ stake, setStake, stake2, targetProfit, sto
     const config = configs.find((item) => item.id === selectedConfigId);
     if (!config) return;
     setStake(String(config.stake)); setMode(config.operating_mode); if (config.underlying_symbol) setSymbol(config.underlying_symbol);
+    const settings = config.strategy_settings ?? {};
+    setStake2(String(settings.stake_2 ?? "0.35"));
+    setTargetProfit(settings.target_profit == null ? "" : String(settings.target_profit));
+    setStopLoss(settings.stop_loss == null ? "" : String(settings.stop_loss));
+    setDurationTicks(String(config.duration ?? 1));
+    setCandleInterval(String(settings.candle_interval ?? 1));
+    if (config.contract_type) setContractType(config.contract_type);
     setMessage(`Loaded “${config.name}”. Save again to store your changes as a new configuration.`);
   }
 
