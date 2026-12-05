@@ -5,6 +5,7 @@ import { createClient as createSupabaseClient } from "@/lib/supabase/client";
 import { parseAvailableDigitContracts, type AvailableDigitContracts } from "@/lib/deriv-trading";
 
 type Account = { account_id: string; account_type: string; currency: string; balance?: number };
+const CONTRACTS_REQ_ID = 9001;
 
 export function DerivAccountPanel({ symbol }: { symbol: string }) {
   const [accounts, setAccounts] = useState<Account[]>([]);
@@ -17,7 +18,6 @@ export function DerivAccountPanel({ symbol }: { symbol: string }) {
   const [contracts, setContracts] = useState<AvailableDigitContracts | null>(null);
   const [contractsSymbol, setContractsSymbol] = useState("");
   const socketRef = useRef<WebSocket | null>(null);
-  const contractsReqId = 9001;
 
   async function loadAccounts() {
     setAuthStatus("loading");
@@ -81,7 +81,7 @@ export function DerivAccountPanel({ symbol }: { symbol: string }) {
     if (socket.readyState !== WebSocket.OPEN || !marketSymbol) return;
     setContracts(null);
     setContractsSymbol(marketSymbol);
-    socket.send(JSON.stringify({ contracts_for: marketSymbol, req_id: contractsReqId }));
+    socket.send(JSON.stringify({ contracts_for: marketSymbol, req_id: CONTRACTS_REQ_ID }));
   }
 
   async function connectAccountSocket() {
@@ -117,7 +117,7 @@ export function DerivAccountPanel({ symbol }: { symbol: string }) {
               ? { ...account, currency: currency || account.currency, balance: Number.isFinite(balance) ? balance : account.balance }
               : account));
           }
-          if (data.msg_type === "contracts_for" && data.req_id === contractsReqId) {
+          if (data.msg_type === "contracts_for" && data.req_id === CONTRACTS_REQ_ID) {
             setContracts(parseAvailableDigitContracts(data));
             setContractsSymbol(String(data.echo_req?.contracts_for ?? symbol));
           }
@@ -160,7 +160,11 @@ export function DerivAccountPanel({ symbol }: { symbol: string }) {
 
   useEffect(() => {
     const socket = socketRef.current;
-    if (socket?.readyState === WebSocket.OPEN) requestContractCheck(socket, symbol);
+    if (socket?.readyState === WebSocket.OPEN && symbol) {
+      setContracts(null);
+      setContractsSymbol(symbol);
+      socket.send(JSON.stringify({ contracts_for: symbol, req_id: CONTRACTS_REQ_ID }));
+    }
   }, [symbol]);
 
   useEffect(() => () => socketRef.current?.close(), []);
