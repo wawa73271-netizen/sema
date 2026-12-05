@@ -199,6 +199,7 @@ export function DerivAccountPanel({ symbol, stake, mode }: { symbol: string; sta
       setExecutionMessage("This contract is not verified as available for one tick on the selected market."); return;
     }
     if (!Number.isFinite(amount) || amount < 0.35 || !selected?.currency) { setExecutionMessage("A valid stake of at least 0.35 and account currency are required."); return; }
+    if (selected.account_type.toLowerCase().includes("real") && !window.confirm(`You are about to place a REAL ${type === "DIGITEVEN" ? "EVEN" : "ODD"} trade for ${amount} ${selected.currency} on ${symbol}. Continue?`)) return;
     try {
       setExecutionBusy(true); setExecutionMessage("");
       const currentSessionId = await ensureTradingSession();
@@ -326,7 +327,6 @@ export function DerivAccountPanel({ symbol, stake, mode }: { symbol: string; sta
         socket.send(JSON.stringify({ balance: 1, subscribe: 1, req_id: 1 }));
         requestContractCheck(socket, symbol);
         void recoverPersistedExecution();
-        if (pendingBuyRef.current) void reconcileUncertainBuy();
       };
       socket.onerror = () => { setWsStatus("error"); setMessage("Authenticated WebSocket connection failed."); };
       socket.onclose = () => {
@@ -379,18 +379,22 @@ export function DerivAccountPanel({ symbol, stake, mode }: { symbol: string; sta
           if (data.req_id === STATEMENT_REQ_ID && data.msg_type === "statement") {
             const pending = pendingBuyRef.current;
             const rows = (data.statement?.transactions ?? []) as Array<Record<string, unknown>>;
-            const match = pending && rows.find((tx) => {
+            const candidates = pending && rows.filter((tx) => {
               const txTime = Number(tx.transaction_time);
               const amount = Math.abs(Number(tx.amount));
-              const desc = `${String(tx.shortcode ?? "")} ${String(tx.longcode ?? "")}`.toUpperCase();
-              const sideMatch = desc.includes(pending.side === "DIGITEVEN" ? "EVEN" : "ODD");
               return tx.action_type === "buy" && Number.isFinite(txTime) && txTime >= Math.floor(pending.sentAt / 1000) - 10
-                && Number.isFinite(amount) && Math.abs(amount - pending.stake) < 0.000001 && sideMatch && tx.contract_id != null;
+                && Number.isFinite(amount) && Math.abs(amount - pending.stake) < 0.000001 && tx.contract_id != null;
+            });
+            const match = pending && candidates?.find((tx) => {
+              const desc = `${String(tx.shortcode ?? "")} ${String(tx.longcode ?? "")}`.toUpperCase();
+              return desc.includes(pending.side === "DIGITEVEN" ? "EVEN" : "ODD");
             });
             if (match && pending) {
               contractRowRef.current = pending.rowId;
               void recordConfirmedBuy({ contract_id: match.contract_id, transaction_id: match.transaction_id, buy_price: pending.price, balance_after: match.balance_after }, true)
                 .catch((error) => setExecutionMessage(error instanceof Error ? error.message : "Could not persist recovered purchase."));
+            } else if (pending && candidates?.length) {
+              setExecutionMessage("A matching buy debit exists, but Deriv's statement did not identify its Even/Odd side. Purchase remains blocked for manual reconciliation.");
             } else if (pending) {
               if (buyGuardRef.current.currentState === "uncertain") buyGuardRef.current.resolveUncertain(false);
               pendingBuyRef.current = null; setExecutionBusy(false);
