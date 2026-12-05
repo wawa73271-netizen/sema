@@ -140,9 +140,9 @@ export default function Home() {
       </div>
       <section className="mt-4 rounded-xl border border-[var(--border)] bg-[var(--panel)] p-5">
         <div className="flex items-center justify-between"><h3 className="font-semibold">Recent E/O history</h3><span className="text-xs text-[var(--muted)]">Latest 10 outcomes</span></div>
-        <div className="mt-4 grid grid-cols-5 justify-items-center gap-3 sm:grid-cols-10 sm:gap-2">{market.ticks.slice(-10).map((tick, index) => {
+        <div className="mt-4 flex flex-wrap gap-2">{market.ticks.slice(-10).map((tick, index) => {
           const isEven = tick.digit % 2 === 0;
-          return <span key={`${tick.epoch}-${index}`} title={`Digit ${tick.digit} · ${isEven ? "Even" : "Odd"}`} className={`grid size-9 place-items-center rounded-full text-xs font-bold shadow-sm ${isEven ? "bg-emerald-500 text-white" : "bg-rose-500 text-white"}`}>{isEven ? "E" : "O"}</span>;
+          return <span key={`${tick.epoch}-${index}`} title={`Digit ${tick.digit} · ${isEven ? "Even" : "Odd"}`} className={`grid size-8 place-items-center rounded-full text-xs font-bold shadow-sm ${isEven ? "bg-emerald-500 text-white" : "bg-rose-500 text-white"}`}>{isEven ? "E" : "O"}</span>;
         })}</div>
       </section>
     </> : <div className="mt-6 grid gap-4 xl:grid-cols-[1.1fr_1fr]">
