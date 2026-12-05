@@ -170,7 +170,7 @@ export default function Home() {
         <section className="rounded-xl border border-[var(--border)] bg-[var(--panel)] p-5">
           <div>
             <h3 className="font-semibold text-slate-900">Run once at start</h3>
-            <p className="mt-1 text-sm text-slate-600">Choose the bot's operating mode when it starts.</p>
+            <p className="mt-1 text-sm text-slate-600">Choose the bot&apos;s operating mode when it starts.</p>
           </div>
           <div className="mt-5 grid grid-cols-2 gap-3">
             <button type="button" onClick={() => setMode("run")} className={`rounded-lg border p-4 text-left ${mode === "run" ? "border-emerald-600 bg-emerald-50 text-emerald-900" : "border-slate-200 bg-white text-slate-700"}`}><strong>RUN</strong><p className="mt-1 text-xs">Continuous immediate-buy mode</p></button>
