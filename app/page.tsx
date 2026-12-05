@@ -99,7 +99,7 @@ export default function Home() {
               const isSecond = item.digit === blueDigit;
               const isLeast = item.digit === redDigit;
               const isSecondLeast = item.digit === yellowDigit;
-              const rankColor = isMost ? "border-emerald-400 bg-emerald-400/10 text-emerald-200" : isSecond ? "border-sky-400 bg-sky-400/10 text-sky-200" : isLeast ? "border-rose-400 bg-rose-400/10 text-rose-200" : isSecondLeast ? "border-yellow-300 bg-yellow-300/10 text-yellow-100" : "border-[var(--border)] bg-[var(--panel-soft)] text-white";
+              const rankColor = isMost ? "border-emerald-300 bg-emerald-400 text-slate-950" : isSecond ? "border-sky-300 bg-sky-400 text-slate-950" : isLeast ? "border-rose-300 bg-rose-500 text-white" : isSecondLeast ? "border-yellow-200 bg-yellow-300 text-slate-950" : "border-[var(--border)] bg-[var(--panel-soft)] text-white";
               return <div key={item.digit} className="relative flex min-w-0 flex-col items-center pt-4 text-center">
                 {isCurrent && <span aria-label="Current digit" title="Current digit" className="absolute top-0 left-1/2 -translate-x-1/2 border-x-[9px] border-t-[14px] border-x-transparent border-t-sky-400 drop-shadow-sm" />}
                 <div className={`grid size-11 place-items-center rounded-full border-2 text-base font-bold tabular-nums ${rankColor} ${isCurrent ? "ring-2 ring-sky-300/70 ring-offset-2 ring-offset-[var(--panel)]" : ""}`}>{item.digit}</div>
@@ -139,10 +139,10 @@ export default function Home() {
         </section>
       </div>
       <section className="mt-4 rounded-xl border border-[var(--border)] bg-[var(--panel)] p-5">
-        <div className="flex items-center justify-between"><h3 className="font-semibold">Recent E/O history</h3><span className="text-xs text-[var(--muted)]">Latest 40 outcomes</span></div>
-        <div className="mt-4 flex flex-wrap gap-2">{market.ticks.slice(-40).map((tick, index) => {
+        <div className="flex items-center justify-between"><h3 className="font-semibold">Recent E/O history</h3><span className="text-xs text-[var(--muted)]">Latest 10 outcomes</span></div>
+        <div className="mt-4 flex flex-wrap gap-2">{market.ticks.slice(-10).map((tick, index) => {
           const isEven = tick.digit % 2 === 0;
-          return <span key={`${tick.epoch}-${index}`} title={`Digit ${tick.digit} · ${isEven ? "Even" : "Odd"}`} className={`grid size-8 place-items-center rounded-full text-xs font-bold ${isEven ? "bg-emerald-400/15 text-emerald-200" : "bg-sky-400/15 text-sky-200"}`}>{isEven ? "E" : "O"}</span>;
+          return <span key={`${tick.epoch}-${index}`} title={`Digit ${tick.digit} · ${isEven ? "Even" : "Odd"}`} className={`grid size-8 place-items-center rounded-full text-xs font-bold ${isEven ? "bg-emerald-400 text-slate-950" : "bg-rose-500 text-white"}`}>{isEven ? "E" : "O"}</span>;
         })}</div>
       </section>
     </> : <div className="mt-6 grid gap-4 xl:grid-cols-[1.1fr_1fr]">
