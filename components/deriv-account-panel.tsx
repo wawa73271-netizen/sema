@@ -144,7 +144,7 @@ export function DerivAccountPanel({ symbol, stake, mode }: { symbol: string; sta
     const pending = pendingBuyRef.current;
     if (!pending) return;
     const contractId = String(buy.contract_id ?? "");
-    if (!/^\\d+$/.test(contractId)) throw new Error("Deriv confirmed a buy without a valid contract ID.");
+    if (!/^\d+$/.test(contractId)) throw new Error("Deriv confirmed a buy without a valid contract ID.");
     const supabase = createSupabaseClient();
     const buyPrice = Number(buy.buy_price ?? pending.price);
     const payout = Number(buy.payout);
@@ -263,6 +263,49 @@ export function DerivAccountPanel({ symbol, stake, mode }: { symbol: string; sta
     }
   }
 
+  async function recoverPersistedExecution() {
+    const supabase = createSupabaseClient();
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return;
+    const { data: pending } = await supabase.from("trading_contracts")
+      .select("id,session_id,contract_type,underlying_symbol,stake,currency,details,created_at")
+      .eq("user_id", user.id).eq("status", "pending").order("created_at", { ascending: false }).limit(1).maybeSingle();
+    if (pending) {
+      const details = (pending.details ?? {}) as Record<string, unknown>;
+      const proposalId = String(details.proposal_id ?? "");
+      const price = Number(details.quote_ask_price);
+      if (proposalId && Number.isFinite(price)) {
+        const sentAt = new Date(String(pending.created_at)).getTime();
+        pendingBuyRef.current = {
+          side: pending.contract_type as DigitContractType, proposalId, price, stake: Number(pending.stake),
+          currency: String(pending.currency), symbol: String(pending.underlying_symbol), sentAt,
+          rowId: pending.id, sessionId: pending.session_id,
+        };
+        contractRowRef.current = pending.id;
+        buyGuardRef.current = new BuyAttemptGuard();
+        buyGuardRef.current.begin();
+        buyGuardRef.current.markUncertain();
+        setExecutionBusy(true);
+        setExecutionMessage("Recovered an unresolved purchase record. Checking Deriv statement before allowing another buy.");
+        await reconcileUncertainBuy();
+        return;
+      }
+    }
+    const { data: open } = await supabase.from("trading_contracts")
+      .select("id,session_id,deriv_contract_id")
+      .eq("user_id", user.id).eq("status", "open").order("purchased_at", { ascending: false }).limit(1).maybeSingle();
+    if (open?.deriv_contract_id) {
+      const contractId = Number(open.deriv_contract_id);
+      if (Number.isSafeInteger(contractId) && contractId > 0) {
+        contractRowRef.current = open.id;
+        setSessionId(open.session_id);
+        setActiveContractId(String(contractId));
+        socketRef.current?.send(JSON.stringify({ ...buildOpenContractSubscription(contractId), req_id: OPEN_CONTRACT_REQ_ID }));
+        setExecutionMessage(`Recovered open contract ${contractId}; monitoring until settlement.`);
+      }
+    }
+  }
+
   async function connectAccountSocket() {
     if (!accountId) return;
     setWsStatus("connecting");
@@ -282,6 +325,7 @@ export function DerivAccountPanel({ symbol, stake, mode }: { symbol: string; sta
         setWsStatus("connected");
         socket.send(JSON.stringify({ balance: 1, subscribe: 1, req_id: 1 }));
         requestContractCheck(socket, symbol);
+        void recoverPersistedExecution();
         if (pendingBuyRef.current) void reconcileUncertainBuy();
       };
       socket.onerror = () => { setWsStatus("error"); setMessage("Authenticated WebSocket connection failed."); };
@@ -338,7 +382,7 @@ export function DerivAccountPanel({ symbol, stake, mode }: { symbol: string; sta
             const match = pending && rows.find((tx) => {
               const txTime = Number(tx.transaction_time);
               const amount = Math.abs(Number(tx.amount));
-              const desc = String(tx.shortcode ?? tx.longcode ?? "").toUpperCase();
+              const desc = `${String(tx.shortcode ?? "")} ${String(tx.longcode ?? "")}`.toUpperCase();
               const sideMatch = desc.includes(pending.side === "DIGITEVEN" ? "EVEN" : "ODD");
               return tx.action_type === "buy" && Number.isFinite(txTime) && txTime >= Math.floor(pending.sentAt / 1000) - 10
                 && Number.isFinite(amount) && Math.abs(amount - pending.stake) < 0.000001 && sideMatch && tx.contract_id != null;
