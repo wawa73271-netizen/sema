@@ -10,7 +10,7 @@ type Mode = "run" | "strategy";
 
 function Metric({ label, value, note }: { label: string; value: string; note: string }) {
   return <div className="rounded-xl border border-[var(--border)] bg-[var(--panel)] p-4">
-    <p className="text-xs text-[var(--muted)]">{label}</p>
+    <p className="text-xs font-semibold uppercase tracking-wide text-slate-600">{label}</p>
     <p className="mt-2 text-2xl font-semibold tracking-tight">{value}</p>
     <p className="mt-1 text-xs text-[var(--muted)]">{note}</p>
   </div>;
@@ -39,11 +39,11 @@ export default function Home() {
   return <main className="mx-auto min-h-screen w-full max-w-[1440px] px-4 py-6 sm:px-6 lg:px-8">
     <header className="flex flex-col justify-between gap-5 border-b border-[var(--border)] pb-6 sm:flex-row sm:items-center">
       <div className="flex items-center gap-3">
-        <div className="grid size-10 place-items-center rounded-xl bg-emerald-400/15 text-lg font-black text-emerald-300">S</div>
+        <div className="grid size-10 place-items-center rounded-xl bg-emerald-100 text-lg font-black text-emerald-800">S</div>
         <div><h1 className="text-xl font-bold tracking-[0.18em]">SEMA</h1><p className="text-xs text-[var(--muted)]">DERIV VOLATILITY SYSTEM</p></div>
       </div>
       <div className="flex flex-wrap items-center gap-3 text-xs">
-        <span className={`rounded-full border px-3 py-1.5 ${market.connection === "connected" ? "border-emerald-400/25 bg-emerald-400/10 text-emerald-200" : "border-amber-400/25 bg-amber-400/10 text-amber-200"}`}>{connectionLabel}</span>
+        <span className={`rounded-full border px-3 py-1.5 ${market.connection === "connected" ? "border-emerald-200 bg-emerald-50 text-emerald-800" : "border-amber-200 bg-amber-50 text-amber-800"}`}>{connectionLabel}</span>
         <span className="rounded-full border border-[var(--border)] px-3 py-1.5 text-[var(--muted)]">PUBLIC MARKET DATA</span>
       </div>
     </header>
@@ -51,20 +51,20 @@ export default function Home() {
     <nav aria-label="Main navigation" className="mt-6 flex w-full gap-2 rounded-xl border border-[var(--border)] bg-[var(--panel)] p-1 sm:w-fit">
       {(["analyzer", "bot-builder"] as const).map((tab) => <button key={tab} type="button" onClick={() => setActiveTab(tab)}
         aria-current={activeTab === tab ? "page" : undefined}
-        className={`rounded-lg px-5 py-3 text-sm font-semibold transition ${activeTab === tab ? "bg-emerald-400 text-slate-950" : "text-[var(--muted)] hover:bg-white/5 hover:text-white"}`}>
+        className={`rounded-lg px-5 py-3 text-sm font-semibold transition ${activeTab === tab ? "bg-emerald-600 text-white shadow-sm" : "text-slate-600 hover:bg-slate-100 hover:text-slate-950"}`}>
         {tab === "analyzer" ? "Analyzer" : "Bot Builder"}
       </button>)}
     </nav>
 
     <section className="mt-7 flex flex-col justify-between gap-4 lg:flex-row lg:items-end">
-      <div><p className="text-xs font-semibold uppercase tracking-[0.2em] text-emerald-300">{activeTab === "analyzer" ? "Market intelligence" : "Automation workspace"}</p>
+      <div><p className="text-xs font-bold uppercase tracking-[0.16em] text-emerald-800">{activeTab === "analyzer" ? "Market intelligence" : "Automation workspace"}</p>
         <h2 className="mt-2 text-2xl font-semibold sm:text-3xl">{activeTab === "analyzer" ? "Volatility Analyzer" : "Bot Builder"}</h2>
         <p className="mt-2 max-w-2xl text-sm text-[var(--muted)]">{activeTab === "analyzer" ? "Live digit distribution, Even/Odd balance and recent tick behaviour." : "Configure your Even/Odd execution mode, stake and strategy settings."}</p>
       </div>
-      <label className="flex flex-col gap-2 text-xs text-[var(--muted)]">ACTIVE VOLATILITY MARKET
+      <label className="flex min-w-64 flex-col gap-2 text-xs font-bold uppercase tracking-[0.08em] text-slate-700">ACTIVE VOLATILITY MARKET
         <select value={market.selectedSymbol} onChange={(e) => market.setSelectedSymbol(e.target.value)} disabled={!market.markets.length}
-          className="min-w-64 rounded-lg border border-[var(--border)] bg-[var(--panel)] px-3 py-3 text-sm text-white outline-none focus:border-emerald-400">
-          {market.markets.length ? market.markets.map((item) => <option key={item.symbol} value={item.symbol}>{item.name}</option>) : <option value="">Discovering available markets…</option>}
+          className="min-w-64 rounded-lg border border-slate-300 bg-white px-3 py-3 text-sm font-semibold text-slate-900 shadow-sm outline-none transition hover:border-slate-400 focus:border-emerald-600 focus:ring-2 focus:ring-emerald-100">
+          {market.markets.length ? market.markets.map((item) => <option className="bg-white text-slate-900" key={item.symbol} value={item.symbol}>{item.name}</option>) : <option className="bg-white text-slate-900" value="">Discovering available markets…</option>}
         </select>
       </label>
     </section>
