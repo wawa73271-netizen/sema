@@ -30,6 +30,7 @@ export function DerivAccountPanel({ symbol, stake, mode }: { symbol: string; sta
   const [executionMessage, setExecutionMessage] = useState("");
   const [executionBusy, setExecutionBusy] = useState(false);
   const [sessionId, setSessionId] = useState("");
+  const sessionIdRef = useRef("");
   const [activeContractId, setActiveContractId] = useState("");
   const [lastBalance, setLastBalance] = useState<number | null>(null);
   const socketRef = useRef<WebSocket | null>(null);
@@ -124,7 +125,7 @@ export function DerivAccountPanel({ symbol, stake, mode }: { symbol: string; sta
   }
 
   async function ensureTradingSession(): Promise<string> {
-    if (sessionId) return sessionId;
+    if (sessionIdRef.current) return sessionIdRef.current;
     const supabase = createSupabaseClient();
     const { data: { user }, error: userError } = await supabase.auth.getUser();
     if (userError) throw userError;
@@ -136,6 +137,7 @@ export function DerivAccountPanel({ symbol, stake, mode }: { symbol: string; sta
       metadata: { execution: "manual_confirmed_buy", duration: 1, duration_unit: "t", amount_basis: "stake" },
     }).select("id").single();
     if (error) throw error;
+    sessionIdRef.current = data.id;
     setSessionId(data.id);
     return data.id;
   }
@@ -262,7 +264,7 @@ export function DerivAccountPanel({ symbol, stake, mode }: { symbol: string; sta
       const { data: { user } } = await supabase.auth.getUser();
       if (!user) throw new Error("SEMA session expired while recording settlement.");
       const { error: txError } = await supabase.from("trade_transactions").insert({
-        user_id: user.id, session_id: pendingBuyRef.current?.sessionId ?? sessionId, contract_id: rowId,
+        user_id: user.id, session_id: sessionIdRef.current || null, contract_id: rowId,
         transaction_type: "settlement", amount: Number.isFinite(profit) ? profit : 0,
         currency: selected?.currency ?? "USD", balance_after: balanceRef.current,
         details: { contract_id: contractId, payout, profit, status },
@@ -298,6 +300,7 @@ export function DerivAccountPanel({ symbol, stake, mode }: { symbol: string; sta
           rowId: pending.id, sessionId: pending.session_id,
         };
         contractRowRef.current = pending.id;
+        sessionIdRef.current = pending.session_id;
         setSessionId(pending.session_id);
         buyGuardRef.current = new BuyAttemptGuard();
         buyGuardRef.current.begin();
@@ -315,6 +318,7 @@ export function DerivAccountPanel({ symbol, stake, mode }: { symbol: string; sta
       const contractId = Number(open.deriv_contract_id);
       if (Number.isSafeInteger(contractId) && contractId > 0) {
         contractRowRef.current = open.id;
+        sessionIdRef.current = open.session_id;
         setSessionId(open.session_id);
         setActiveContractId(String(contractId));
         socketRef.current?.send(JSON.stringify({ ...buildOpenContractSubscription(contractId), req_id: OPEN_CONTRACT_REQ_ID }));
@@ -371,12 +375,12 @@ export function DerivAccountPanel({ symbol, stake, mode }: { symbol: string; sta
             const balance = Number(data.balance.balance);
             if (Number.isFinite(balance)) {
               balanceRef.current = balance; setLastBalance(balance);
-              if (sessionId && selected?.currency && (lastPersistedBalanceRef.current === null || Math.abs(lastPersistedBalanceRef.current - balance) > 0.0000001)) {
+              if (sessionIdRef.current && selected?.currency && (lastPersistedBalanceRef.current === null || Math.abs(lastPersistedBalanceRef.current - balance) > 0.0000001)) {
                 lastPersistedBalanceRef.current = balance;
                 void (async () => {
                   const supabase = createSupabaseClient();
                   const { data: { user } } = await supabase.auth.getUser();
-                  if (user) await supabase.from("trade_transactions").insert({ user_id: user.id, session_id: sessionId, transaction_type: "adjustment", amount: 0, currency: selected.currency, balance_after: balance, details: { source: "deriv_balance_subscription", snapshot: true } });
+                  if (user) await supabase.from("trade_transactions").insert({ user_id: user.id, session_id: sessionIdRef.current, transaction_type: "adjustment", amount: 0, currency: selected.currency, balance_after: balance, details: { source: "deriv_balance_subscription", snapshot: true } });
                 })();
               }
             }
