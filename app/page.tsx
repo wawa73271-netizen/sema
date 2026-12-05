@@ -29,8 +29,9 @@ export default function Home() {
   const blueDigit = total ? ranked[1]?.digit : undefined;
   const redDigit = total ? ranked[9]?.digit : undefined;
   const yellowDigit = total ? ranked[8]?.digit : undefined;
-  const strongEven = market.stats.filter((x) => x.digit % 2 === 0 && x.percent >= 10).length;
-  const strongOdd = market.stats.filter((x) => x.digit % 2 === 1 && x.percent >= 10).length;
+  const strongDigitMinimum = Math.ceil(total * 0.1);
+  const strongEven = total ? market.stats.filter((x) => x.digit % 2 === 0 && x.count >= strongDigitMinimum).length : 0;
+  const strongOdd = total ? market.stats.filter((x) => x.digit % 2 === 1 && x.count >= strongDigitMinimum).length : 0;
   const connectionLabel = market.connection === "connected" ? "CONNECTED" :
     market.connection === "connecting" ? "CONNECTING" :
     market.connection === "error" ? "CONNECTION ERROR" : "DISCONNECTED";
