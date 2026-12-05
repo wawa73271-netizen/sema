@@ -17,6 +17,7 @@ SEMA is a browser-based Deriv Volatility Indices analyzer and bot-builder worksp
 - Uncertain-buy recovery through the Deriv account statement, including recovery of pending and open contract records after reconnect.
 - Open-contract streaming through settlement, followed by subscription cleanup and Supabase persistence of contract outcomes, buy/settlement transactions, and balance snapshots.
 - Deriv-to-Supabase identity bridge: the server verifies the selected account against the active Deriv OAuth session, provisions a private Supabase Auth identity, and issues a one-time magic-link token to establish the browser session.
+- Selecting a Deriv account establishes the matching SEMA identity and authenticated connection automatically; a separate SEMA sign-in or connect action is not required. If only one account is available, SEMA selects and connects it automatically.
 - Supabase database schema deployed for profiles, bot configurations, bot sessions, trading contracts, trade transactions, strategy events and session performance reporting; all six application tables have RLS enabled.
 
 ## Trading configuration

@@ -21,7 +21,6 @@ export function DerivAccountPanel({ symbol, stake, mode }: { symbol: string; sta
   const derivAppIdRef = useRef("");
   const [wsStatus, setWsStatus] = useState("disconnected");
   const [identityStatus, setIdentityStatus] = useState("not linked");
-  const [linking, setLinking] = useState(false);
   const [message, setMessage] = useState("");
   const [contracts, setContracts] = useState<AvailableDigitContracts | null>(null);
   const [contractsSymbol, setContractsSymbol] = useState("");
@@ -67,38 +66,56 @@ export function DerivAccountPanel({ symbol, stake, mode }: { symbol: string; sta
       const linkedAccountId = typeof user?.app_metadata?.deriv_account_key === "string"
         ? user.app_metadata.deriv_account_key
         : "";
+      let accountToConnect = "";
       if (linkedAccountId && parsed.some((item: Account) => item.account_id === linkedAccountId)) {
         setAccountId(linkedAccountId);
         setIdentityStatus("linked");
+        accountToConnect = linkedAccountId;
       } else {
         if (user) await supabase.auth.signOut();
-        setAccountId(parsed[0].account_id);
+        const onlyAccount = parsed.length === 1 ? parsed[0].account_id : "";
+        setAccountId(onlyAccount);
         setIdentityStatus("not linked");
+        accountToConnect = onlyAccount;
       }
       setAuthStatus("connected");
-      setMessage("Account list retrieved from Deriv.");
+      setMessage(accountToConnect
+        ? "Account list retrieved. Connecting the selected Deriv account…"
+        : "Choose the Deriv account you want SEMA to connect.");
+      if (accountToConnect) void connectAccountSocket(accountToConnect);
     } catch (error) {
       setAuthStatus("error");
       setMessage(error instanceof Error ? error.message : "Could not load accounts.");
     }
   }
 
-  async function linkSemaIdentity() {
-    if (!accountId || linking) return;
-    setLinking(true);
-    setMessage("");
+  async function ensureSemaIdentity(selectedAccountId: string) {
+    const supabase = createSupabaseClient();
+    const { data: { user }, error: userError } = await supabase.auth.getUser();
+    if (userError) throw userError;
+
+    if (user?.app_metadata?.deriv_account_key === selectedAccountId) {
+      setIdentityStatus("linked");
+      return;
+    }
+
+    if (user) {
+      const { error } = await supabase.auth.signOut();
+      if (error) throw error;
+    }
+
+    setIdentityStatus("linking");
     try {
       const response = await fetch("/api/deriv/identity-link", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ accountId }),
+        body: JSON.stringify({ accountId: selectedAccountId }),
         cache: "no-store",
       });
       const result = await response.json();
       if (!response.ok || !result.email || !result.token_hash) {
         throw new Error(result.error ?? "Could not link your SEMA identity.");
       }
-      const supabase = createSupabaseClient();
       const { error } = await supabase.auth.verifyOtp({
         email: result.email,
         token_hash: result.token_hash,
@@ -106,12 +123,10 @@ export function DerivAccountPanel({ symbol, stake, mode }: { symbol: string; sta
       });
       if (error) throw error;
       setIdentityStatus("linked");
-      setMessage(`SEMA identity linked to Deriv account ${result.account_id}.`);
+      setMessage(`Connected to Deriv account ${result.account_id}.`);
     } catch (error) {
       setIdentityStatus("error");
-      setMessage(error instanceof Error ? error.message : "SEMA identity linking failed.");
-    } finally {
-      setLinking(false);
+      throw error;
     }
   }
 
@@ -369,15 +384,18 @@ export function DerivAccountPanel({ symbol, stake, mode }: { symbol: string; sta
     }
   }
 
-  async function connectAccountSocket() {
-    if (!accountId) return;
+  async function connectAccountSocket(selectedAccountId = accountId) {
+    if (!selectedAccountId) return;
     setWsStatus("connecting");
     setContracts(null);
+    setMessage("Preparing the selected account…");
     try {
+      await ensureSemaIdentity(selectedAccountId);
+      setMessage("SEMA sign-in ready. Connecting to Deriv…");
       const response = await fetch("/api/deriv/otp", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ accountId }),
+        body: JSON.stringify({ accountId: selectedAccountId }),
       });
       const result = await response.json();
       if (!response.ok || !result.url) throw new Error(result.error ?? "Unable to get authenticated WebSocket URL.");
@@ -385,15 +403,20 @@ export function DerivAccountPanel({ symbol, stake, mode }: { symbol: string; sta
       socketRef.current?.close();
       const socket = new WebSocket(result.url);
       socketRef.current = socket;
-      socketAccountIdRef.current = accountId;
+      socketAccountIdRef.current = selectedAccountId;
       socket.onopen = () => {
         setWsStatus("connected");
         socket.send(JSON.stringify({ balance: 1, subscribe: 1, req_id: 1 }));
         requestContractCheck(socket, symbol);
         void recoverPersistedExecution();
       };
-      socket.onerror = () => { setWsStatus("error"); setMessage("Authenticated WebSocket connection failed."); };
+      socket.onerror = () => {
+        if (socketRef.current !== socket) return;
+        setWsStatus("error");
+        setMessage("Authenticated WebSocket connection failed.");
+      };
       socket.onclose = () => {
+        if (socketRef.current !== socket) return;
         setWsStatus("disconnected");
         if (pendingBuyRef.current) {
           if (buyGuardRef.current.currentState === "pending") buyGuardRef.current.markUncertain();
@@ -419,16 +442,16 @@ export function DerivAccountPanel({ symbol, stake, mode }: { symbol: string; sta
             const balance = Number(data.balance.balance);
             if (Number.isFinite(balance)) {
               balanceRef.current = balance; setLastBalance(balance);
-              if (sessionIdRef.current && selected?.currency && (lastPersistedBalanceRef.current === null || Math.abs(lastPersistedBalanceRef.current - balance) > 0.0000001)) {
+              if (sessionIdRef.current && currency && (lastPersistedBalanceRef.current === null || Math.abs(lastPersistedBalanceRef.current - balance) > 0.0000001)) {
                 lastPersistedBalanceRef.current = balance;
                 void (async () => {
                   const supabase = createSupabaseClient();
                   const { data: { user } } = await supabase.auth.getUser();
-                  if (user) await supabase.from("trade_transactions").insert({ user_id: user.id, session_id: sessionIdRef.current, transaction_type: "adjustment", amount: 0, currency: selected.currency, balance_after: balance, details: { source: "deriv_balance_subscription", snapshot: true } });
+                  if (user) await supabase.from("trade_transactions").insert({ user_id: user.id, session_id: sessionIdRef.current, transaction_type: "adjustment", amount: 0, currency, balance_after: balance, details: { source: "deriv_balance_subscription", snapshot: true } });
                 })();
               }
             }
-            setAccounts((current) => current.map((account) => account.account_id === accountId
+            setAccounts((current) => current.map((account) => account.account_id === selectedAccountId
               ? { ...account, currency: currency || account.currency, balance: Number.isFinite(balance) ? balance : account.balance }
               : account));
           }
@@ -489,7 +512,7 @@ export function DerivAccountPanel({ symbol, stake, mode }: { symbol: string; sta
       };
     } catch (error) {
       setWsStatus("error");
-      setMessage(error instanceof Error ? error.message : "Could not connect account WebSocket.");
+      setMessage(error instanceof Error ? error.message : "Could not connect the selected Deriv account.");
     }
   }
 
@@ -518,15 +541,19 @@ export function DerivAccountPanel({ symbol, stake, mode }: { symbol: string; sta
       setExecutionMessage("Finish or reconcile the current contract before switching accounts.");
       return;
     }
+    if (!nextAccountId) return;
     socketRef.current?.close();
     socketRef.current = null;
     socketAccountIdRef.current = "";
-    setWsStatus("disconnected");
+    setWsStatus("connecting");
     setContracts(null);
     setContractsSymbol("");
     setQuotes({});
     setProposalError("");
     setExecutionMessage("");
+    sessionIdRef.current = "";
+    balanceRef.current = null;
+    lastPersistedBalanceRef.current = null;
     setAccountId(nextAccountId);
     setIdentityStatus("not linked");
     try {
@@ -534,7 +561,11 @@ export function DerivAccountPanel({ symbol, stake, mode }: { symbol: string; sta
     } catch {
       // A missing or already-cleared Supabase identity is safe to ignore.
     }
+    if (nextAccountId) void connectAccountSocket(nextAccountId);
   }
+
+  const loadAccountsRef = useRef(loadAccounts);
+  loadAccountsRef.current = loadAccounts;
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -558,7 +589,7 @@ export function DerivAccountPanel({ symbol, stake, mode }: { symbol: string; sta
           return;
         }
         setAuthStatus("loading");
-        await loadAccounts();
+        await loadAccountsRef.current();
       } catch {
         setAuthStatus("disconnected");
       }
@@ -583,7 +614,7 @@ export function DerivAccountPanel({ symbol, stake, mode }: { symbol: string; sta
 
   return <section className="rounded-xl border border-[var(--border)] bg-[var(--panel)] p-5 xl:col-span-2">
     <div className="flex flex-wrap items-start justify-between gap-4">
-      <div><h3 className="font-semibold">Deriv authorization</h3><p className="mt-1 text-sm text-[var(--muted)]">Use your Deriv authorization for both account access and your SEMA sign-in.</p></div>
+      <div><h3 className="font-semibold">Deriv authorization</h3><p className="mt-1 text-sm text-[var(--muted)]">Choose an account; SEMA links and connects it automatically.</p></div>
       <span className="rounded-full border border-[var(--border)] px-3 py-1.5 text-xs">{authStatus.toUpperCase()}</span>
     </div>
     <div className="mt-5 flex flex-wrap gap-3">
@@ -593,13 +624,13 @@ export function DerivAccountPanel({ symbol, stake, mode }: { symbol: string; sta
     </div>
     {accounts.length > 0 && <div className="mt-5 grid gap-3 sm:grid-cols-[1fr_auto] sm:items-end">
       <label className="flex flex-col gap-2 text-xs text-[var(--muted)]">DERIV OPTIONS ACCOUNT
-        <select value={accountId} onChange={(event) => { void switchAccount(event.target.value); }} className="rounded-lg border border-[var(--border)] bg-[var(--panel-soft)] px-3 py-3 text-sm text-white">
+        <select value={accountId} disabled={wsStatus === "connecting"} onChange={(event) => { void switchAccount(event.target.value); }} className="rounded-lg border border-[var(--border)] bg-[var(--panel-soft)] px-3 py-3 text-sm text-white disabled:opacity-50">
+          <option value="" disabled>Choose an account…</option>
           {accounts.map((account) => <option key={account.account_id} value={account.account_id}>{account.account_id} · {account.account_type} · {account.currency || "Currency unavailable"}</option>)}
         </select>
       </label>
       <div className="flex flex-wrap gap-2">
-        <button onClick={linkSemaIdentity} disabled={linking} className="rounded-lg border border-emerald-400/40 px-4 py-3 text-sm font-semibold text-emerald-200 disabled:opacity-50">{linking ? "Linking…" : "Sign in to SEMA"}</button>
-        <button onClick={connectAccountSocket} className="rounded-lg border border-[var(--border)] px-4 py-3 text-sm">Connect & verify contracts</button>
+        {accountId && wsStatus !== "connected" && wsStatus !== "connecting" && <button onClick={() => { void connectAccountSocket(); }} className="rounded-lg border border-emerald-400/40 px-4 py-3 text-sm font-semibold text-emerald-200">{wsStatus === "error" ? "Retry connection" : "Connect account"}</button>}
       </div>
     </div>}
     {selected && <p className="mt-3 text-xs text-[var(--muted)]">Currency: <strong className="text-white">{selected.currency || "Awaiting balance subscription"}</strong> · Account type: {selected.account_type}{selected.balance !== undefined ? ` · Balance: ${selected.balance.toFixed(2)} ${selected.currency}` : ""}</p>}
