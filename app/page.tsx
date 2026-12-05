@@ -247,7 +247,7 @@ export default function Home() {
           </div>
           <div className="mt-5 border-t border-slate-200 pt-5">
             <h3 className="mb-3 text-sm font-semibold text-slate-900">Saved bots & performance</h3>
-            <BotPersistencePanel stake={stake} setStake={setStake} stake2={stake2} targetProfit={targetProfit} stopLoss={stopLoss} durationTicks={durationTicks} candleInterval={candleInterval} contractType={tradeSide} symbol={market.selectedSymbol} setSymbol={market.setSelectedSymbol} mode={mode} setMode={setMode} />
+            <BotPersistencePanel stake={stake} setStake={setStake} stake2={stake2} setStake2={setStake2} targetProfit={targetProfit} setTargetProfit={setTargetProfit} stopLoss={stopLoss} setStopLoss={setStopLoss} durationTicks={durationTicks} setDurationTicks={setDurationTicks} candleInterval={candleInterval} setCandleInterval={setCandleInterval} contractType={tradeSide} setContractType={setTradeSide} symbol={market.selectedSymbol} setSymbol={market.setSelectedSymbol} mode={mode} setMode={setMode} />
           </div>
         </section>
       </BotWidget>
