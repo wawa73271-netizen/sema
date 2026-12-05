@@ -251,7 +251,7 @@ export default function Home() {
           </div>
         </section>
       </BotWidget>
-    </BotBuilderWorkspace>
+    </BotBuilderWorkspace>}
 
 
     <footer className="mt-10 border-t border-[var(--border)] py-5 text-xs text-[var(--muted)]">SEMA · Volatility indices only · Analyzer uses public market data.</footer>
