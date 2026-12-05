@@ -248,8 +248,8 @@ export function DerivAccountPanel({ symbol, stake, mode }: { symbol: string; sta
     if (!rowId) return;
     const profit = Number(contract.profit);
     const payout = Number(contract.payout);
-    const status = contract.status === "won" || contract.is_won === 1 ? "won"
-      : contract.status === "lost" || contract.is_lost === 1 ? "lost"
+    const status = contract.status === "won" || Number(contract.is_won) === 1 ? "won"
+      : contract.status === "lost" || Number(contract.is_lost) === 1 ? "lost"
       : contract.status === "sold" ? "sold" : "expired";
     const settledAt = new Date().toISOString();
     try {
@@ -312,11 +312,21 @@ export function DerivAccountPanel({ symbol, stake, mode }: { symbol: string; sta
       }
     }
     const { data: open } = await supabase.from("trading_contracts")
-      .select("id,session_id,deriv_contract_id")
+      .select("id,session_id,deriv_contract_id,deriv_transaction_id,stake,currency")
       .eq("user_id", user.id).eq("status", "open").order("purchased_at", { ascending: false }).limit(1).maybeSingle();
     if (open?.deriv_contract_id) {
       const contractId = Number(open.deriv_contract_id);
       if (Number.isSafeInteger(contractId) && contractId > 0) {
+        const { data: buyTx } = await supabase.from("trade_transactions").select("id")
+          .eq("contract_id", open.id).eq("transaction_type", "buy").maybeSingle();
+        if (!buyTx) {
+          await supabase.from("trade_transactions").insert({
+            user_id: user.id, session_id: open.session_id, contract_id: open.id,
+            deriv_transaction_id: open.deriv_transaction_id, transaction_type: "buy",
+            amount: -Number(open.stake), currency: open.currency, balance_after: balanceRef.current,
+            details: { recovered_from_open_contract_record: true, contract_id: contractId },
+          });
+        }
         contractRowRef.current = open.id;
         sessionIdRef.current = open.session_id;
         setSessionId(open.session_id);
@@ -426,7 +436,7 @@ export function DerivAccountPanel({ symbol, stake, mode }: { symbol: string; sta
           if (data.msg_type === "proposal_open_contract" && data.proposal_open_contract) {
             const contract = data.proposal_open_contract as Record<string, unknown>;
             if (data.subscription?.id) openSubIdRef.current = String(data.subscription.id);
-            if (contract.is_sold === 1 || contract.is_sold === true) void settleContract(contract);
+            if (Number(contract.is_sold) === 1) void settleContract(contract);
           }
           if (data.msg_type === "proposal" && (data.req_id === EVEN_PROPOSAL_REQ_ID || data.req_id === ODD_PROPOSAL_REQ_ID)) {
             const proposal = data.proposal;
