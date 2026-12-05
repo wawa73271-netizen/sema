@@ -8,6 +8,7 @@ import { BotBuilderWorkspace, BotWidget } from "@/components/bot-builder-workspa
 
 type Tab = "analyzer" | "bot-builder";
 type Mode = "run" | "strategy";
+type AccountBalance = { accountId: string; balance: number | null; currency: string | null };
 
 function Metric({ label, value, note }: { label: string; value: string; note: string }) {
   return <div className="rounded-xl border border-[var(--border)] bg-[var(--panel)] p-4">
@@ -27,6 +28,7 @@ export default function Home() {
   const [candleInterval, setCandleInterval] = useState("1");
   const [tradeSide, setTradeSide] = useState<"DIGITEVEN" | "DIGITODD">("DIGITEVEN");
   const [mode, setMode] = useState<Mode>("strategy");
+  const [accountBalance, setAccountBalance] = useState<AccountBalance | null>(null);
   const market = useDerivMarket();
   const total = market.ticks.length;
   const evenPercent = total ? (market.evenCount / total * 100).toFixed(1) : "—";
@@ -50,6 +52,15 @@ export default function Home() {
         <div><h1 className="text-xl font-bold tracking-[0.18em]">SEMA</h1><p className="text-xs text-[var(--muted)]">DERIV VOLATILITY SYSTEM</p></div>
       </div>
       <div className="flex flex-wrap items-center gap-3 text-xs">
+        <div className="rounded-full border border-[var(--border)] bg-[var(--panel)] px-3 py-1.5">
+          <span className="text-[var(--muted)]">ACCOUNT BALANCE</span>
+          <strong className="ml-2 text-sm text-slate-900">
+            {accountBalance?.balance === null || accountBalance?.balance === undefined
+              ? "—"
+              : `${accountBalance.balance.toFixed(2)} ${accountBalance.currency ?? ""}`}
+          </strong>
+          {accountBalance?.accountId && <span className="ml-2 text-[var(--muted)]">{accountBalance.accountId}</span>}
+        </div>
         <span className={`rounded-full border px-3 py-1.5 ${market.connection === "connected" ? "border-emerald-200 bg-emerald-50 text-emerald-800" : "border-amber-200 bg-amber-50 text-amber-800"}`}>{connectionLabel}</span>
         <span className="rounded-full border border-[var(--border)] px-3 py-1.5 text-[var(--muted)]">PUBLIC MARKET DATA</span>
       </div>
@@ -79,7 +90,7 @@ export default function Home() {
     {market.error && <div role="alert" className="mt-4 rounded-lg border border-rose-400/25 bg-rose-400/10 px-4 py-3 text-sm text-rose-200">{market.error}
       <button className="ml-3 underline" onClick={market.reconnect}>Reconnect</button></div>}
 
-    {activeTab === "analyzer" ? <>
+    <div hidden={activeTab !== "analyzer"}>
       <section aria-label="Live price ticker" className="mt-6 flex min-h-20 items-center justify-between gap-4 rounded-xl border border-sky-200 bg-sky-100 px-5 py-4 text-slate-900 shadow-sm sm:px-7">
         <div className="min-w-0">
           <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-slate-500">LIVE PRICE</p>
@@ -152,7 +163,9 @@ export default function Home() {
           return <span key={`${tick.epoch}-${index}`} title={`Digit ${tick.digit} · ${isEven ? "Even" : "Odd"}`} className={`grid size-8 place-items-center rounded-full text-xs font-bold shadow-sm ${isEven ? "bg-emerald-500 text-white" : "bg-rose-500 text-white"}`}>{isEven ? "E" : "O"}</span>;
         })}</div>
       </section>
-    </> : <BotBuilderWorkspace>
+    </div>
+    <div hidden={activeTab !== "bot-builder"}>
+    <BotBuilderWorkspace>
       <BotWidget id="parameters" title="Trade parameter">
         <section className="rounded-xl border border-[var(--border)] bg-[var(--panel)] p-5">
           <div className="grid gap-4 md:grid-cols-2">
@@ -186,7 +199,14 @@ export default function Home() {
           </div>
           <div className="mt-5 border-t border-slate-200 pt-5">
             <h3 className="mb-3 text-sm font-semibold text-slate-900">Deriv account connection</h3>
-            <DerivAccountPanel symbol={market.selectedSymbol} stake={stake} mode={mode} />
+            <DerivAccountPanel
+              symbol={market.selectedSymbol}
+              stake={stake}
+              mode={mode}
+              onBalanceChange={(accountId, balance, currency) => setAccountBalance(
+                accountId ? { accountId, balance, currency } : null,
+              )}
+            />
           </div>
         </section>
       </BotWidget>
@@ -251,7 +271,8 @@ export default function Home() {
           </div>
         </section>
       </BotWidget>
-    </BotBuilderWorkspace>}
+    </BotBuilderWorkspace>
+    </div>
 
 
     <footer className="mt-10 border-t border-[var(--border)] py-5 text-xs text-[var(--muted)]">SEMA · Volatility indices only · Analyzer uses public market data.</footer>

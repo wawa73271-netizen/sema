@@ -13,8 +13,14 @@ const BUY_REQ_ID = 9201;
 const STATEMENT_REQ_ID = 9202;
 const OPEN_CONTRACT_REQ_ID = 9203;
 type PendingBuy = { side: DigitContractType; proposalId: string; price: number; stake: number; currency: string; symbol: string; sentAt: number; rowId: string; sessionId: string };
+type Props = {
+  symbol: string;
+  stake: string;
+  mode: "run" | "strategy";
+  onBalanceChange: (accountId: string, balance: number | null, currency: string | null) => void;
+};
 
-export function DerivAccountPanel({ symbol, stake, mode }: { symbol: string; stake: string; mode: "run" | "strategy" }) {
+export function DerivAccountPanel({ symbol, stake, mode, onBalanceChange }: Props) {
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [accountId, setAccountId] = useState("");
   const [authStatus, setAuthStatus] = useState("disconnected");
@@ -79,6 +85,8 @@ export function DerivAccountPanel({ symbol, stake, mode }: { symbol: string; sta
         accountToConnect = onlyAccount;
       }
       setAuthStatus("connected");
+      const selectedAccount = parsed.find((account: Account) => account.account_id === accountToConnect);
+      onBalanceChange(accountToConnect, selectedAccount?.balance ?? null, selectedAccount?.currency || null);
       setMessage(accountToConnect
         ? "Account list retrieved. Connecting the selected Deriv account…"
         : "Choose the Deriv account you want SEMA to connect.");
@@ -442,6 +450,7 @@ export function DerivAccountPanel({ symbol, stake, mode }: { symbol: string; sta
             const balance = Number(data.balance.balance);
             if (Number.isFinite(balance)) {
               balanceRef.current = balance; setLastBalance(balance);
+              onBalanceChange(selectedAccountId, balance, currency || null);
               if (sessionIdRef.current && currency && (lastPersistedBalanceRef.current === null || Math.abs(lastPersistedBalanceRef.current - balance) > 0.0000001)) {
                 lastPersistedBalanceRef.current = balance;
                 void (async () => {
@@ -524,6 +533,7 @@ export function DerivAccountPanel({ symbol, stake, mode }: { symbol: string; sta
     try { await createSupabaseClient().auth.signOut(); } catch { /* Supabase identity may not have been configured. */ }
     setAccounts([]);
     setAccountId("");
+    onBalanceChange("", null, null);
     setAuthStatus("disconnected");
     setWsStatus("disconnected");
     setIdentityStatus("not linked");
@@ -555,6 +565,8 @@ export function DerivAccountPanel({ symbol, stake, mode }: { symbol: string; sta
     balanceRef.current = null;
     lastPersistedBalanceRef.current = null;
     setAccountId(nextAccountId);
+    const nextAccount = accounts.find((account) => account.account_id === nextAccountId);
+    onBalanceChange(nextAccountId, nextAccount?.balance ?? null, nextAccount?.currency || null);
     setIdentityStatus("not linked");
     try {
       await createSupabaseClient().auth.signOut();
