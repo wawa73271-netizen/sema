@@ -2,15 +2,19 @@
 
 import { useEffect, useRef, useState } from "react";
 import { createClient as createSupabaseClient } from "@/lib/supabase/client";
-import { buildDigitProposal, parseAvailableDigitContracts, type AvailableDigitContracts, type DigitContractType } from "@/lib/deriv-trading";
+import { BuyAttemptGuard, buildDigitProposal, buildOpenContractSubscription, buildProposalBuy, parseAvailableDigitContracts, type AvailableDigitContracts, type DigitContractType } from "@/lib/deriv-trading";
 
 type Account = { account_id: string; account_type: string; currency: string; balance?: number };
 type ProposalQuote = { id: string; askPrice: number; payout: number; receivedAt: number };
 const CONTRACTS_REQ_ID = 9001;
 const EVEN_PROPOSAL_REQ_ID = 9101;
 const ODD_PROPOSAL_REQ_ID = 9102;
+const BUY_REQ_ID = 9201;
+const STATEMENT_REQ_ID = 9202;
+const OPEN_CONTRACT_REQ_ID = 9203;
+type PendingBuy = { side: DigitContractType; proposalId: string; price: number; stake: number; currency: string; symbol: string; sentAt: number; rowId: string; sessionId: string };
 
-export function DerivAccountPanel({ symbol, stake }: { symbol: string; stake: string }) {
+export function DerivAccountPanel({ symbol, stake, mode }: { symbol: string; stake: string; mode: "run" | "strategy" }) {
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [accountId, setAccountId] = useState("");
   const [authStatus, setAuthStatus] = useState("disconnected");
@@ -23,7 +27,19 @@ export function DerivAccountPanel({ symbol, stake }: { symbol: string; stake: st
   const [quotes, setQuotes] = useState<Partial<Record<DigitContractType, ProposalQuote>>>({});
   const [proposalError, setProposalError] = useState("");
   const [requestingQuotes, setRequestingQuotes] = useState(false);
+  const [executionMessage, setExecutionMessage] = useState("");
+  const [executionBusy, setExecutionBusy] = useState(false);
+  const [sessionId, setSessionId] = useState("");
+  const [activeContractId, setActiveContractId] = useState("");
+  const [lastBalance, setLastBalance] = useState<number | null>(null);
   const socketRef = useRef<WebSocket | null>(null);
+  const buyGuardRef = useRef(new BuyAttemptGuard());
+  const pendingBuyRef = useRef<PendingBuy | null>(null);
+  const contractRowRef = useRef<string | null>(null);
+  const openSubIdRef = useRef<string | null>(null);
+  const settledContractsRef = useRef(new Set<string>());
+  const statementTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const balanceRef = useRef<number | null>(null);
 
   async function loadAccounts() {
     setAuthStatus("loading");
@@ -106,6 +122,146 @@ export function DerivAccountPanel({ symbol, stake }: { symbol: string; stake: st
     } catch (error) { setRequestingQuotes(false); setProposalError(error instanceof Error ? error.message : "Could not request proposal quotes."); }
   }
 
+  async function ensureTradingSession(): Promise<string> {
+    if (sessionId) return sessionId;
+    const supabase = createSupabaseClient();
+    const { data: { user }, error: userError } = await supabase.auth.getUser();
+    if (userError) throw userError;
+    if (!user) throw new Error("Sign in to SEMA through Deriv before purchasing.");
+    const { data, error } = await supabase.from("bot_sessions").insert({
+      user_id: user.id, operating_mode: mode, underlying_symbol: symbol, status: "running",
+      start_balance: selected?.balance ?? balanceRef.current, currency: selected?.currency ?? null,
+      started_at: new Date().toISOString(),
+      metadata: { execution: "manual_confirmed_buy", duration: 1, duration_unit: "t", amount_basis: "stake" },
+    }).select("id").single();
+    if (error) throw error;
+    setSessionId(data.id);
+    return data.id;
+  }
+
+  async function recordConfirmedBuy(buy: Record<string, unknown>, recovered = false) {
+    const pending = pendingBuyRef.current;
+    if (!pending) return;
+    const contractId = String(buy.contract_id ?? "");
+    if (!/^\\d+$/.test(contractId)) throw new Error("Deriv confirmed a buy without a valid contract ID.");
+    const supabase = createSupabaseClient();
+    const buyPrice = Number(buy.buy_price ?? pending.price);
+    const payout = Number(buy.payout);
+    const transactionId = buy.transaction_id == null ? null : String(buy.transaction_id);
+    const { error: contractError } = await supabase.from("trading_contracts").update({
+      deriv_contract_id: contractId, deriv_transaction_id: transactionId,
+      buy_price: Number.isFinite(buyPrice) ? buyPrice : pending.price,
+      payout: Number.isFinite(payout) ? payout : null, status: "open", purchased_at: new Date().toISOString(),
+      details: { proposal_id: pending.proposalId, recovered_from_statement: recovered, buy_response: buy },
+    }).eq("id", pending.rowId);
+    if (contractError) throw contractError;
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) throw new Error("SEMA session expired while recording the purchase.");
+    const balanceAfter = Number(buy.balance_after);
+    const { error: txError } = await supabase.from("trade_transactions").insert({
+      user_id: user.id, session_id: pending.sessionId, contract_id: pending.rowId,
+      deriv_transaction_id: transactionId, transaction_type: "buy", amount: -pending.stake,
+      currency: pending.currency, balance_after: Number.isFinite(balanceAfter) ? balanceAfter : balanceRef.current,
+      details: { contract_id: contractId, proposal_id: pending.proposalId, recovered_from_statement: recovered },
+    });
+    if (txError) throw txError;
+    if (buyGuardRef.current.currentState === "uncertain") buyGuardRef.current.resolveUncertain(true);
+    else if (buyGuardRef.current.currentState === "pending") buyGuardRef.current.confirm();
+    pendingBuyRef.current = null;
+    if (statementTimerRef.current) clearTimeout(statementTimerRef.current);
+    setExecutionBusy(false); setActiveContractId(contractId); setExecutionMessage(`Purchase confirmed: contract ${contractId}. Monitoring settlement.`);
+    const socket = socketRef.current;
+    if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ ...buildOpenContractSubscription(Number(contractId)), req_id: OPEN_CONTRACT_REQ_ID }));
+  }
+
+  async function reconcileUncertainBuy() {
+    const pending = pendingBuyRef.current;
+    const socket = socketRef.current;
+    if (!pending) return;
+    if (!socket || socket.readyState !== WebSocket.OPEN) {
+      setExecutionMessage("Buy outcome is uncertain. Reconnect and reconcile before attempting another purchase.");
+      return;
+    }
+    if (buyGuardRef.current.currentState === "pending") buyGuardRef.current.markUncertain();
+    setExecutionMessage("Buy response not received. Checking Deriv statement; another purchase is blocked.");
+    socket.send(JSON.stringify({ statement: 1, action_type: "buy", date_from: Math.max(0, Math.floor(pending.sentAt / 1000) - 10), description: 1, limit: 50, req_id: STATEMENT_REQ_ID }));
+  }
+
+  async function executeBuy(type: DigitContractType) {
+    const socket = socketRef.current;
+    const quote = quotes[type];
+    const amount = Number(stake);
+    if (executionBusy || pendingBuyRef.current) return;
+    if (!socket || socket.readyState !== WebSocket.OPEN) { setExecutionMessage("Connect the authenticated Deriv account first."); return; }
+    if (!quote || Date.now() - quote.receivedAt > 10_000) { setExecutionMessage("Request a fresh quote before buying. SEMA accepts quotes for 10 seconds."); return; }
+    if (!contracts || (type === "DIGITEVEN" ? !contracts.even || contracts.evenOneTick !== true : !contracts.odd || contracts.oddOneTick !== true)) {
+      setExecutionMessage("This contract is not verified as available for one tick on the selected market."); return;
+    }
+    if (!Number.isFinite(amount) || amount < 0.35 || !selected?.currency) { setExecutionMessage("A valid stake of at least 0.35 and account currency are required."); return; }
+    try {
+      setExecutionBusy(true); setExecutionMessage("");
+      const currentSessionId = await ensureTradingSession();
+      const supabase = createSupabaseClient();
+      const { data: { user }, error: userError } = await supabase.auth.getUser();
+      if (userError || !user) throw userError ?? new Error("SEMA sign-in is required.");
+      const { data: row, error: rowError } = await supabase.from("trading_contracts").insert({
+        user_id: user.id, session_id: currentSessionId, contract_type: type, underlying_symbol: symbol,
+        stake: amount, currency: selected.currency, status: "pending",
+        details: { proposal_id: quote.id, quote_ask_price: quote.askPrice, quote_received_at: new Date(quote.receivedAt).toISOString() },
+      }).select("id").single();
+      if (rowError) throw rowError;
+      buyGuardRef.current.begin();
+      pendingBuyRef.current = { side: type, proposalId: quote.id, price: quote.askPrice, stake: amount, currency: selected.currency, symbol, sentAt: Date.now(), rowId: row.id, sessionId: currentSessionId };
+      socket.send(JSON.stringify({ ...buildProposalBuy(quote.id, quote.askPrice), req_id: BUY_REQ_ID }));
+      statementTimerRef.current = setTimeout(() => { void reconcileUncertainBuy(); }, 8000);
+      setExecutionMessage("Purchase request sent. Waiting for Deriv confirmation.");
+    } catch (error) {
+      setExecutionBusy(false);
+      setExecutionMessage(error instanceof Error ? error.message : "Could not submit purchase.");
+    }
+  }
+
+  async function settleContract(contract: Record<string, unknown>) {
+    const contractId = String(contract.contract_id ?? "");
+    if (!contractId || settledContractsRef.current.has(contractId)) return;
+    settledContractsRef.current.add(contractId);
+    const rowId = contractRowRef.current;
+    if (!rowId) return;
+    const profit = Number(contract.profit);
+    const payout = Number(contract.payout);
+    const status = contract.status === "won" || contract.is_won === 1 ? "won"
+      : contract.status === "lost" || contract.is_lost === 1 ? "lost"
+      : contract.status === "sold" ? "sold" : "expired";
+    const settledAt = new Date().toISOString();
+    try {
+      const supabase = createSupabaseClient();
+      const { error } = await supabase.from("trading_contracts").update({
+        status, payout: Number.isFinite(payout) ? payout : null, profit: Number.isFinite(profit) ? profit : null,
+        entry_tick: contract.entry_spot == null ? null : String(contract.entry_spot),
+        exit_tick: contract.exit_spot == null ? null : String(contract.exit_spot),
+        settled_at: settledAt, details: { settlement: contract },
+      }).eq("id", rowId);
+      if (error) throw error;
+      const { data: { user } } = await supabase.auth.getUser();
+      if (!user) throw new Error("SEMA session expired while recording settlement.");
+      const { error: txError } = await supabase.from("trade_transactions").insert({
+        user_id: user.id, session_id: pendingBuyRef.current?.sessionId ?? sessionId, contract_id: rowId,
+        transaction_type: "settlement", amount: Number.isFinite(profit) ? profit : 0,
+        currency: selected?.currency ?? "USD", balance_after: balanceRef.current,
+        details: { contract_id: contractId, payout, profit, status },
+      });
+      if (txError) throw txError;
+      if (openSubIdRef.current && socketRef.current?.readyState === WebSocket.OPEN) socketRef.current.send(JSON.stringify({ forget: openSubIdRef.current }));
+      openSubIdRef.current = null; setActiveContractId("");
+      setExecutionMessage(`Contract ${contractId} settled: ${status.toUpperCase()} · P/L ${Number.isFinite(profit) ? profit.toFixed(2) : "—"} ${selected?.currency ?? ""}.`);
+      if (buyGuardRef.current.currentState === "confirmed") buyGuardRef.current.resetAfterSettlement();
+      contractRowRef.current = null;
+    } catch (error) {
+      settledContractsRef.current.delete(contractId);
+      setExecutionMessage(error instanceof Error ? error.message : "Could not save contract settlement.");
+    }
+  }
+
   async function connectAccountSocket() {
     if (!accountId) return;
     setWsStatus("connecting");
@@ -127,7 +283,7 @@ export function DerivAccountPanel({ symbol, stake }: { symbol: string; stake: st
         requestContractCheck(socket, symbol);
       };
       socket.onerror = () => { setWsStatus("error"); setMessage("Authenticated WebSocket connection failed."); };
-      socket.onclose = () => setWsStatus("disconnected");
+      socket.onclose = () => { setWsStatus("disconnected"); if (pendingBuyRef.current) setExecutionMessage("Connection lost during a purchase. Outcome unresolved; do not retry."); };
       socket.onmessage = (event) => {
         try {
           const data = JSON.parse(String(event.data));
@@ -135,10 +291,17 @@ export function DerivAccountPanel({ symbol, stake }: { symbol: string; stake: st
             const errorMessage = String(data.error.message ?? "Deriv WebSocket error.");
             setMessage(errorMessage);
             if (data.req_id === EVEN_PROPOSAL_REQ_ID || data.req_id === ODD_PROPOSAL_REQ_ID) { setProposalError(errorMessage); setRequestingQuotes(false); }
+            if (data.req_id === BUY_REQ_ID && pendingBuyRef.current) {
+              const pending = pendingBuyRef.current; pendingBuyRef.current = null; setExecutionBusy(false); buyGuardRef.current = new BuyAttemptGuard();
+              if (statementTimerRef.current) clearTimeout(statementTimerRef.current);
+              void createSupabaseClient().from("trading_contracts").update({ status: "error", details: { buy_error: errorMessage } }).eq("id", pending.rowId);
+              setExecutionMessage(errorMessage);
+            }
           }
           if (data.msg_type === "balance" && data.balance) {
             const currency = String(data.balance.currency ?? "");
             const balance = Number(data.balance.balance);
+            if (Number.isFinite(balance)) { balanceRef.current = balance; setLastBalance(balance); }
             setAccounts((current) => current.map((account) => account.account_id === accountId
               ? { ...account, currency: currency || account.currency, balance: Number.isFinite(balance) ? balance : account.balance }
               : account));
@@ -146,6 +309,38 @@ export function DerivAccountPanel({ symbol, stake }: { symbol: string; stake: st
           if (data.msg_type === "contracts_for" && data.req_id === CONTRACTS_REQ_ID) {
             setContracts(parseAvailableDigitContracts(data));
             setContractsSymbol(String(data.echo_req?.contracts_for ?? symbol));
+          }
+          if (data.req_id === BUY_REQ_ID && data.buy) {
+            contractRowRef.current = pendingBuyRef.current?.rowId ?? null;
+            void recordConfirmedBuy(data.buy as Record<string, unknown>).catch((error) => setExecutionMessage(error instanceof Error ? error.message : "Purchase persistence failed."));
+          }
+          if (data.req_id === STATEMENT_REQ_ID && data.msg_type === "statement") {
+            const pending = pendingBuyRef.current;
+            const rows = (data.statement?.transactions ?? []) as Array<Record<string, unknown>>;
+            const match = pending && rows.find((tx) => {
+              const txTime = Number(tx.transaction_time);
+              const amount = Math.abs(Number(tx.amount));
+              const desc = String(tx.shortcode ?? tx.longcode ?? "").toUpperCase();
+              const sideMatch = desc.includes(pending.side === "DIGITEVEN" ? "EVEN" : "ODD");
+              return tx.action_type === "buy" && Number.isFinite(txTime) && txTime >= Math.floor(pending.sentAt / 1000) - 10
+                && Number.isFinite(amount) && Math.abs(amount - pending.stake) < 0.000001 && sideMatch && tx.contract_id != null;
+            });
+            if (match && pending) {
+              contractRowRef.current = pending.rowId;
+              void recordConfirmedBuy({ contract_id: match.contract_id, transaction_id: match.transaction_id, buy_price: pending.price, balance_after: match.balance_after }, true)
+                .catch((error) => setExecutionMessage(error instanceof Error ? error.message : "Could not persist recovered purchase."));
+            } else if (pending) {
+              if (buyGuardRef.current.currentState === "uncertain") buyGuardRef.current.resolveUncertain(false);
+              pendingBuyRef.current = null; setExecutionBusy(false);
+              if (statementTimerRef.current) clearTimeout(statementTimerRef.current);
+              void createSupabaseClient().from("trading_contracts").update({ status: "error", details: { reconciliation: "No matching buy transaction found in Deriv statement." } }).eq("id", pending.rowId);
+              setExecutionMessage("Deriv statement shows no matching purchase. You may request a new quote and try again.");
+            }
+          }
+          if (data.msg_type === "proposal_open_contract" && data.proposal_open_contract) {
+            const contract = data.proposal_open_contract as Record<string, unknown>;
+            if (data.subscription?.id) openSubIdRef.current = String(data.subscription.id);
+            if (contract.is_sold === 1 || contract.is_sold === true) void settleContract(contract);
           }
           if (data.msg_type === "proposal" && (data.req_id === EVEN_PROPOSAL_REQ_ID || data.req_id === ODD_PROPOSAL_REQ_ID)) {
             const proposal = data.proposal;
@@ -181,6 +376,7 @@ export function DerivAccountPanel({ symbol, stake }: { symbol: string; stake: st
     setContracts(null);
     setContractsSymbol("");
     setQuotes({}); setProposalError(""); setRequestingQuotes(false);
+    if (statementTimerRef.current) clearTimeout(statementTimerRef.current);
     setMessage("Deriv session and SEMA sign-in disconnected.");
   }
 
@@ -259,6 +455,7 @@ export function DerivAccountPanel({ symbol, stake }: { symbol: string; stake: st
       </div>
       {proposalError && <p role="alert" className="mt-3 text-xs text-rose-300">{proposalError}</p>}
     </div>
+    <div className="mt-4 rounded-lg border border-amber-400/25 bg-[var(--panel-soft)] p-4"><div className="flex flex-wrap items-center justify-between gap-3"><div><h4 className="text-sm font-semibold">Contract execution</h4><p className="mt-1 text-xs text-[var(--muted)]">Manual purchase confirmation · one unresolved purchase at a time.</p></div><span className="text-xs text-[var(--muted)]">Balance: {lastBalance === null ? "—" : `${lastBalance.toFixed(2)} ${selected?.currency ?? ""}`}</span></div><div className="mt-3 grid gap-2 sm:grid-cols-2"><button onClick={() => void executeBuy("DIGITEVEN")} disabled={executionBusy || wsStatus !== "connected" || !quotes.DIGITEVEN} className="rounded-lg bg-emerald-400 px-4 py-3 text-sm font-semibold text-slate-950 disabled:opacity-40">Buy Even · {quotes.DIGITEVEN ? quotes.DIGITEVEN.askPrice.toFixed(2) : "Quote needed"}</button><button onClick={() => void executeBuy("DIGITODD")} disabled={executionBusy || wsStatus !== "connected" || !quotes.DIGITODD} className="rounded-lg bg-sky-400 px-4 py-3 text-sm font-semibold text-slate-950 disabled:opacity-40">Buy Odd · {quotes.DIGITODD ? quotes.DIGITODD.askPrice.toFixed(2) : "Quote needed"}</button></div>{activeContractId && <p className="mt-3 text-xs text-emerald-200">Monitoring Deriv contract {activeContractId} until settlement.</p>}{executionMessage && <p role="status" className="mt-3 text-xs text-[var(--muted)]">{executionMessage}</p>}<p className="mt-3 text-[11px] text-[var(--muted)]">A buy uses the fresh proposal ID and quoted ask price as its maximum price. If confirmation is lost, SEMA checks the Deriv statement and blocks another buy until resolved. Purchases and settlement results are saved to your signed-in Supabase account.</p></div>
     <p className="mt-3 text-xs text-[var(--muted)]">SEMA identity: {identityStatus}. Each selected Deriv account currently has its own SEMA identity. Authenticated WebSocket: {wsStatus}. Proposal previews are read-only; SEMA does not send buy requests in this stage.</p>
     {message && <p role="status" className="mt-3 text-sm text-[var(--muted)]">{message}</p>}
   </section>;
