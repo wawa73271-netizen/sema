@@ -2,10 +2,11 @@
 
 import { useEffect, useRef, useState } from "react";
 import { createClient as createSupabaseClient } from "@/lib/supabase/client";
+import { parseAvailableDigitContracts, type AvailableDigitContracts } from "@/lib/deriv-trading";
 
 type Account = { account_id: string; account_type: string; currency: string; balance?: number };
 
-export function DerivAccountPanel() {
+export function DerivAccountPanel({ symbol }: { symbol: string }) {
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [accountId, setAccountId] = useState("");
   const [authStatus, setAuthStatus] = useState("disconnected");
@@ -13,7 +14,10 @@ export function DerivAccountPanel() {
   const [identityStatus, setIdentityStatus] = useState("not linked");
   const [linking, setLinking] = useState(false);
   const [message, setMessage] = useState("");
+  const [contracts, setContracts] = useState<AvailableDigitContracts | null>(null);
+  const [contractsSymbol, setContractsSymbol] = useState("");
   const socketRef = useRef<WebSocket | null>(null);
+  const contractsReqId = 9001;
 
   async function loadAccounts() {
     setAuthStatus("loading");
@@ -56,7 +60,6 @@ export function DerivAccountPanel() {
       if (!response.ok || !result.email || !result.token_hash) {
         throw new Error(result.error ?? "Could not link your SEMA identity.");
       }
-
       const supabase = createSupabaseClient();
       const { error } = await supabase.auth.verifyOtp({
         email: result.email,
@@ -74,9 +77,17 @@ export function DerivAccountPanel() {
     }
   }
 
+  function requestContractCheck(socket: WebSocket, marketSymbol: string) {
+    if (socket.readyState !== WebSocket.OPEN || !marketSymbol) return;
+    setContracts(null);
+    setContractsSymbol(marketSymbol);
+    socket.send(JSON.stringify({ contracts_for: marketSymbol, req_id: contractsReqId }));
+  }
+
   async function connectAccountSocket() {
     if (!accountId) return;
     setWsStatus("connecting");
+    setContracts(null);
     try {
       const response = await fetch("/api/deriv/otp", {
         method: "POST",
@@ -91,6 +102,7 @@ export function DerivAccountPanel() {
       socket.onopen = () => {
         setWsStatus("connected");
         socket.send(JSON.stringify({ balance: 1, subscribe: 1, req_id: 1 }));
+        requestContractCheck(socket, symbol);
       };
       socket.onerror = () => { setWsStatus("error"); setMessage("Authenticated WebSocket connection failed."); };
       socket.onclose = () => setWsStatus("disconnected");
@@ -105,6 +117,10 @@ export function DerivAccountPanel() {
               ? { ...account, currency: currency || account.currency, balance: Number.isFinite(balance) ? balance : account.balance }
               : account));
           }
+          if (data.msg_type === "contracts_for" && data.req_id === contractsReqId) {
+            setContracts(parseAvailableDigitContracts(data));
+            setContractsSymbol(String(data.echo_req?.contracts_for ?? symbol));
+          }
         } catch { /* Ignore non-JSON messages. */ }
       };
     } catch (error) {
@@ -117,14 +133,14 @@ export function DerivAccountPanel() {
     socketRef.current?.close();
     socketRef.current = null;
     await fetch("/api/deriv/auth/logout", { method: "POST" });
-    try {
-      await createSupabaseClient().auth.signOut();
-    } catch { /* Supabase identity may not have been configured. */ }
+    try { await createSupabaseClient().auth.signOut(); } catch { /* Supabase identity may not have been configured. */ }
     setAccounts([]);
     setAccountId("");
     setAuthStatus("disconnected");
     setWsStatus("disconnected");
     setIdentityStatus("not linked");
+    setContracts(null);
+    setContractsSymbol("");
     setMessage("Deriv session and SEMA sign-in disconnected.");
   }
 
@@ -141,6 +157,11 @@ export function DerivAccountPanel() {
       window.history.replaceState({}, "", window.location.pathname);
     }
   }, []);
+
+  useEffect(() => {
+    const socket = socketRef.current;
+    if (socket?.readyState === WebSocket.OPEN) requestContractCheck(socket, symbol);
+  }, [symbol]);
 
   useEffect(() => () => socketRef.current?.close(), []);
 
@@ -164,11 +185,18 @@ export function DerivAccountPanel() {
       </label>
       <div className="flex flex-wrap gap-2">
         <button onClick={linkSemaIdentity} disabled={linking} className="rounded-lg border border-emerald-400/40 px-4 py-3 text-sm font-semibold text-emerald-200 disabled:opacity-50">{linking ? "Linking…" : "Sign in to SEMA"}</button>
-        <button onClick={connectAccountSocket} className="rounded-lg border border-[var(--border)] px-4 py-3 text-sm">Connect balance</button>
+        <button onClick={connectAccountSocket} className="rounded-lg border border-[var(--border)] px-4 py-3 text-sm">Connect & verify contracts</button>
       </div>
     </div>}
     {selected && <p className="mt-3 text-xs text-[var(--muted)]">Currency: <strong className="text-white">{selected.currency || "Awaiting balance subscription"}</strong> · Account type: {selected.account_type}{selected.balance !== undefined ? ` · Balance: ${selected.balance.toFixed(2)} ${selected.currency}` : ""}</p>}
-    <p className="mt-2 text-xs text-[var(--muted)]">SEMA identity: {identityStatus}. Each selected Deriv account currently has its own SEMA identity. Authenticated WebSocket: {wsStatus}. No purchase requests are sent in this stage.</p>
+    <div className="mt-4 rounded-lg border border-[var(--border)] bg-[var(--panel-soft)] p-3">
+      <p className="text-xs font-semibold">DIGIT CONTRACT AVAILABILITY · {contractsSymbol || symbol}</p>
+      {contracts ? <div className="mt-2 grid gap-2 text-xs sm:grid-cols-2">
+        <p>Even: <strong className={contracts.even ? "text-emerald-300" : "text-rose-300"}>{contracts.even ? "Listed" : "Not listed"}</strong> · 1 tick: {contracts.evenOneTick === null ? "Not confirmed by metadata" : contracts.evenOneTick ? "Supported" : "Not supported"}</p>
+        <p>Odd: <strong className={contracts.odd ? "text-emerald-300" : "text-rose-300"}>{contracts.odd ? "Listed" : "Not listed"}</strong> · 1 tick: {contracts.oddOneTick === null ? "Not confirmed by metadata" : contracts.oddOneTick ? "Supported" : "Not supported"}</p>
+      </div> : <p className="mt-2 text-xs text-[var(--muted)]">Connect the authenticated WebSocket to check DIGITEVEN and DIGITODD for the selected market. This check does not place an order.</p>}
+    </div>
+    <p className="mt-3 text-xs text-[var(--muted)]">SEMA identity: {identityStatus}. Each selected Deriv account currently has its own SEMA identity. Authenticated WebSocket: {wsStatus}. Contract checks are read-only; no proposal or purchase requests are sent.</p>
     {message && <p role="status" className="mt-3 text-sm text-[var(--muted)]">{message}</p>}
   </section>;
 }
