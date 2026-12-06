@@ -392,8 +392,8 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     const socket = socketRef.current;
     const config = autoConfigRef.current;
     const currentAccount = selectedAccountRef.current;
-    // Strategy signals are not queued while a proposal, purchase, or contract is active.
-    // After settlement clears these refs, the next qualifying tick can start the next trade.
+    // One proposal, purchase, or open contract at a time. Strategy supplies its
+    // once-locked side again immediately after each confirmed settlement.
     if (!autoRunningRef.current || autoPausedRef.current || !config || autoTradeInFlightRef.current ||
       pendingBuyRef.current || activeContractRef.current) return;
     if (!socket || socket.readyState !== WebSocket.OPEN || socketAccountIdRef.current !== accountIdRef.current) {
@@ -561,7 +561,8 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
         }
         return;
       }
-      setExecutionMessage(mode === "run" ? "Bot started. Preparing the first trade." : "Strategy is waiting for a signal.");
+      if (mode === "run") setExecutionMessage("Bot started. Preparing the first trade.");
+      else if (!strategyDirection) setExecutionMessage("Strategy is waiting for the initial 1,000-tick direction.");
     } catch (error) {
       const reason = error instanceof Error ? error.message : "Could not start the bot.";
       if (autoRunningRef.current) await finishAutomaticRun(reason, "error");
