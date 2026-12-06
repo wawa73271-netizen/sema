@@ -149,21 +149,6 @@ export default function Home() {
       </button>)}
     </nav>
 
-    <section aria-label="Background market signal" className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border)] bg-[var(--panel)] px-5 py-3">
-      <div>
-        <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-[var(--muted)]">Background market signal</p>
-        <p className="mt-1 text-lg font-bold">
-          {strategyDirection === "DIGITEVEN" ? "EVEN signal" : strategyDirection === "DIGITODD" ? "ODD signal" : "WAIT"}
-        </p>
-      </div>
-      <span className={`rounded-full px-3 py-1 text-xs font-semibold ${
-        strategyDirection === "DIGITEVEN" ? "bg-emerald-100 text-emerald-800" :
-        strategyDirection === "DIGITODD" ? "bg-sky-100 text-sky-800" : "bg-slate-100 text-slate-600"
-      }`}>
-        {total < 1000 ? "Collecting ticks" : strategyDirection ? "Signal detected" : "No qualifying signal"}
-      </span>
-    </section>
-
     {loginError && <div role="alert" className="mt-4 rounded-lg border border-rose-400/40 bg-rose-50 px-4 py-3 text-sm text-rose-900">
       <div className="flex items-start justify-between gap-3">
         <p><strong>Login failed:</strong> {loginError}</p>
@@ -395,6 +380,8 @@ export default function Home() {
       ticks={executionUi.ticks}
       duration={executionUi.duration}
       result={executionUi.result}
+      marketSignal={strategyDirection}
+      observedTicks={total}
       onStartRun={() => issueRunAction("start")}
       onStopRun={() => issueRunAction("stop")}
       onTogglePause={() => issueRunAction(executionUi.paused ? "resume" : "pause")}
