@@ -91,6 +91,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
   const autoStopInProgressRef = useRef(false);
   const autoConfigRef = useRef<RunConfig | null>(null);
   const autoProposalRef = useRef<AutoProposal | null>(null);
+  const autoPendingRowPromiseRef = useRef<Promise<{ rowId: string; sessionId: string }> | null>(null);
   const autoTradeInFlightRef = useRef(false);
   const consecutiveLossesRef = useRef(0);
   const sessionProfitRef = useRef(0);
@@ -345,26 +346,30 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       !window.confirm(`You are about to place a REAL ${type === "DIGITEVEN" ? "EVEN" : "ODD"} trade for ${amount} ${currentAccount.currency} on ${symbol}. Continue?`)) return;
     try {
       setExecutionBusy(true); setExecutionMessage("");
-      const currentSessionId = await ensureTradingSession();
-      if (automated && (!autoRunningRef.current || autoPausedRef.current)) {
-        setExecutionBusy(false);
-        autoTradeInFlightRef.current = false;
-        return;
+      let currentSessionId: string;
+      let rowId: string;
+      if (automated) {
+        const prepared = autoPendingRowPromiseRef.current;
+        if (!prepared) throw new Error("The trade record was not prepared. Request a fresh price.");
+        ({ rowId, sessionId: currentSessionId } = await prepared);
+      } else {
+        currentSessionId = await ensureTradingSession();
+        const supabase = createSupabaseClient();
+        const userId = sessionUserIdRef.current || (await supabase.auth.getUser()).data.user?.id;
+        if (!userId) throw new Error("SEMA sign-in is required.");
+        sessionUserIdRef.current = userId;
+        const { data: row, error: rowError } = await supabase.from("trading_contracts").insert({
+          user_id: userId, session_id: currentSessionId, contract_type: type, underlying_symbol: symbol,
+          stake: amount, currency: currentAccount.currency, status: "pending",
+          details: { proposal_id: quote.id, quote_ask_price: quote.askPrice, quote_received_at: new Date(quote.receivedAt).toISOString(), automated: false },
+        }).select("id").single();
+        if (rowError) throw rowError;
+        rowId = row.id;
       }
-      const supabase = createSupabaseClient();
-      const userId = sessionUserIdRef.current || (await supabase.auth.getUser()).data.user?.id;
-      if (!userId) throw new Error("SEMA sign-in is required.");
-      sessionUserIdRef.current = userId;
-      const { data: row, error: rowError } = await supabase.from("trading_contracts").insert({
-        user_id: userId, session_id: currentSessionId, contract_type: type, underlying_symbol: automated ? autoConfigRef.current?.symbol : symbol,
-        stake: amount, currency: currentAccount.currency, status: "pending",
-        details: { proposal_id: quote.id, quote_ask_price: quote.askPrice, quote_received_at: new Date(quote.receivedAt).toISOString(), automated },
-      }).select("id").single();
-      if (rowError) throw rowError;
       if (automated && (!autoRunningRef.current || autoPausedRef.current)) {
-        const { error: cancelError } = await supabase.from("trading_contracts").update({
+        const { error: cancelError } = await createSupabaseClient().from("trading_contracts").update({
           status: "error", details: { purchase_cancelled: "Automation stopped before submitting the buy." },
-        }).eq("id", row.id);
+        }).eq("id", rowId);
         if (cancelError) throw cancelError;
         setExecutionBusy(false);
         autoTradeInFlightRef.current = false;
@@ -372,7 +377,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       }
       buyGuardRef.current.begin();
       pendingBuyRef.current = { side: type, proposalId: quote.id, price: quote.askPrice, stake: amount, currency: currentAccount.currency,
-        symbol: automated ? autoConfigRef.current?.symbol ?? symbol : symbol, sentAt: Date.now(), rowId: row.id,
+        symbol: automated ? autoConfigRef.current?.symbol ?? symbol : symbol, sentAt: Date.now(), rowId,
         sessionId: currentSessionId, automated };
       activeTradeRef.current = { automated, stake: amount, side: type };
       socket.send(JSON.stringify({ ...buildProposalBuy(quote.id, quote.askPrice), req_id: BUY_REQ_ID }));
@@ -417,11 +422,29 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       const request = buildDigitProposal({
         amount, currency: currentAccount.currency, contractType: side, underlyingSymbol: config.symbol, duration: config.duration,
       });
+      // Prepare the durable pending-trade row while Deriv calculates the proposal.
+      // This overlaps database latency with quote latency instead of waiting for
+      // Supabase after the quote has already arrived.
+      autoPendingRowPromiseRef.current = (async () => {
+        const currentSessionId = await ensureTradingSession();
+        const supabase = createSupabaseClient();
+        const userId = sessionUserIdRef.current || (await supabase.auth.getUser()).data.user?.id;
+        if (!userId) throw new Error("SEMA sign-in is required.");
+        sessionUserIdRef.current = userId;
+        const { data: row, error } = await supabase.from("trading_contracts").insert({
+          user_id: userId, session_id: currentSessionId, contract_type: side, underlying_symbol: config.symbol,
+          stake: amount, currency: currentAccount.currency, status: "pending",
+          details: { automated: true, preparation: "created alongside Deriv proposal request" },
+        }).select("id").single();
+        if (error) throw error;
+        return { rowId: row.id, sessionId: currentSessionId };
+      })();
       autoProposalRef.current = { side, stake: amount };
       autoTradeInFlightRef.current = true;
       socket.send(JSON.stringify({ ...request, req_id: AUTO_PROPOSAL_REQ_ID }));
       setExecutionMessage(`Getting a price for ${side === "DIGITEVEN" ? "Even" : "Odd"} · ${amount.toFixed(2)} ${currentAccount.currency}.`);
     } catch (error) {
+      autoPendingRowPromiseRef.current = null;
       autoTradeInFlightRef.current = false;
       void finishAutomaticRun(error instanceof Error ? error.message : "Could not get a trade price.", "error");
     }
@@ -853,6 +876,11 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
             if (data.req_id === AUTO_PROPOSAL_REQ_ID) {
               autoProposalRef.current = null;
               autoTradeInFlightRef.current = false;
+              const prepared = autoPendingRowPromiseRef.current;
+              autoPendingRowPromiseRef.current = null;
+              if (prepared) void prepared.then(({ rowId }) => createSupabaseClient().from("trading_contracts").update({
+                status: "error", details: { proposal_error: errorMessage },
+              }).eq("id", rowId));
               setExecutionMessage(`Could not get a trade price: ${errorMessage}`);
               void finishAutomaticRun(`Could not get a trade price: ${errorMessage}`, "error");
             }
@@ -956,6 +984,11 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
             if (!expected || !proposal?.id || !Number.isFinite(askPrice) || !Number.isFinite(payout)) {
               autoProposalRef.current = null;
               autoTradeInFlightRef.current = false;
+              const prepared = autoPendingRowPromiseRef.current;
+              autoPendingRowPromiseRef.current = null;
+              if (prepared) void prepared.then(({ rowId }) => createSupabaseClient().from("trading_contracts").update({
+                status: "error", details: { proposal_error: "Deriv returned an incomplete proposal." },
+              }).eq("id", rowId));
               void finishAutomaticRun("Could not get a trade price.", "error");
             } else {
               autoProposalRef.current = null;
