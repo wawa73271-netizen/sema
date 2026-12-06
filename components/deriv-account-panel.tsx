@@ -15,13 +15,14 @@ const OPEN_CONTRACT_REQ_ID = 9203;
 const AUTO_PROPOSAL_REQ_ID = 9301;
 type PendingBuy = { side: DigitContractType; proposalId: string; price: number; stake: number; currency: string; symbol: string; sentAt: number; rowId: string; sessionId: string; automated: boolean };
 type RunCommand = { id: number; action: "start" | "stop" };
-type RunConfig = { baseStake: number; secondStake: number; currentStake: number; duration: number; mode: "run" | "strategy"; side: DigitContractType; targetProfit: number | null; stopLoss: number | null; symbol: string };
+type RunConfig = { baseStake: number; secondStake: number; currentStake: number; maxConsecutiveLosses: number; duration: number; mode: "run" | "strategy"; side: DigitContractType; targetProfit: number | null; stopLoss: number | null; symbol: string };
 type AutoProposal = { side: DigitContractType; stake: number };
 type ConnectionStatus = "connected" | "connecting" | "error" | "disconnected";
 type Props = {
   symbol: string;
   stake: string;
   stake2: string;
+  maxConsecutiveLosses: string;
   targetProfit: string;
   stopLoss: string;
   durationTicks: string;
@@ -42,7 +43,7 @@ function accountTypeLabel(accountType: string): "Demo" | "Real" {
   return accountType.toLowerCase().includes("real") ? "Real" : "Demo";
 }
 
-export function DerivAccountPanel({ symbol, stake, stake2, targetProfit, stopLoss, durationTicks, mode, tradeSide, strategySignal, latestTickEpoch, runCommand, onRunStateChange, onConnectionStatusChange, onLoginStateChange, onChooseAccountRequired, onLoginError, onBalanceChange }: Props) {
+export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses, targetProfit, stopLoss, durationTicks, mode, tradeSide, strategySignal, latestTickEpoch, runCommand, onRunStateChange, onConnectionStatusChange, onLoginStateChange, onChooseAccountRequired, onLoginError, onBalanceChange }: Props) {
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [accountId, setAccountId] = useState("");
   const derivAppIdRef = useRef("");
@@ -444,6 +445,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, targetProfit, stopLos
     }
     const amount = Number(stake);
     const secondAmount = Number(stake2);
+    const lossLimit = Number(maxConsecutiveLosses);
     const duration = Number(durationTicks);
     const parsedTarget = targetProfit === "" ? null : Number(targetProfit);
     const parsedStop = stopLoss === "" ? null : Number(stopLoss);
@@ -452,7 +454,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, targetProfit, stopLos
       setExecutionMessage("Login and connect an account before starting the bot.");
       return;
     }
-    if (!Number.isFinite(amount) || amount < 0.35 || !Number.isFinite(secondAmount) || secondAmount < 0.35 || !Number.isSafeInteger(duration) || duration < 1 || duration > 100) {
+    if (!Number.isFinite(amount) || amount < 0.35 || !Number.isFinite(secondAmount) || secondAmount < 0.35 || !Number.isSafeInteger(lossLimit) || lossLimit < 1 || lossLimit > 20 || !Number.isSafeInteger(duration) || duration < 1 || duration > 100) {
       setExecutionMessage("Set a valid stake (minimum 0.35) and duration (1–100 ticks).");
       return;
     }
@@ -471,13 +473,13 @@ export function DerivAccountPanel({ symbol, stake, stake2, targetProfit, stopLos
       return;
     }
     const realAccount = currentAccount.account_type.toLowerCase().includes("real");
-    const confirmation = `Start automatic ${mode === "run" ? "RUN" : "Strategy"} trading on ${realAccount ? "REAL" : "demo"} account ${currentAccount.account_id}?\n\n${realAccount ? "REAL MONEY WILL BE TRADED. " : ""}Stake 1: ${amount} ${currentAccount.currency}\nStake 2 after one loss: ${secondAmount} ${currentAccount.currency}\nDuration: ${duration} tick(s)\nMarket: ${symbol}\nA second consecutive loss stops automation.\n\nNo confirmation will be requested for each trade.`;
+    const confirmation = `Start automatic ${mode === "run" ? "RUN" : "Strategy"} trading on ${realAccount ? "REAL" : "demo"} account ${currentAccount.account_id}?\n\n${realAccount ? "REAL MONEY WILL BE TRADED. " : ""}Stake 1: ${amount} ${currentAccount.currency}\nStake 2 after one loss: ${secondAmount} ${currentAccount.currency}\nStop after: ${lossLimit} consecutive loss(es)\nDuration: ${duration} tick(s)\nMarket: ${symbol}\n\nNo confirmation will be requested for each trade.`;
     if (!window.confirm(confirmation)) return;
 
     sessionIdRef.current = "";
     lastPersistedBalanceRef.current = null;
     autoConfigRef.current = {
-      baseStake: amount, secondStake: secondAmount, currentStake: amount, duration, mode, side: tradeSide,
+      baseStake: amount, secondStake: secondAmount, currentStake: amount, maxConsecutiveLosses: lossLimit, duration, mode, side: tradeSide,
       targetProfit: parsedTarget, stopLoss: parsedStop, symbol,
     };
     autoProposalRef.current = null;
@@ -587,8 +589,8 @@ export function DerivAccountPanel({ symbol, stake, stake2, targetProfit, stopLos
         }
         if (status === "lost") {
           consecutiveLossesRef.current += 1;
-          if (consecutiveLossesRef.current >= 2) {
-            await finishAutomaticRun("Automation stopped after two consecutive losses.");
+          if (consecutiveLossesRef.current >= config.maxConsecutiveLosses) {
+            await finishAutomaticRun(`Automation stopped after ${config.maxConsecutiveLosses} consecutive losses.`);
             return;
           }
           config.currentStake = config.secondStake;
