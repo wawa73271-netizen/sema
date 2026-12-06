@@ -69,7 +69,10 @@ export function BotPersistencePanel({ disabled, stake, setStake, stake2, setStak
   async function saveConfig() {
     if (!userId || saving) return;
     const parsedStake = Number(stake);
-    if (!Number.isFinite(parsedStake) || parsedStake < 0.35) { setMessage("Stake must be at least 0.35 in your account currency."); return; }
+    const parsedStake2 = Number(stake2);
+    const parsedCandleInterval = Number(candleInterval);
+    if (!Number.isFinite(parsedStake) || parsedStake < 0.35 || !Number.isFinite(parsedStake2) || parsedStake2 < 0.35) { setMessage("Stake 1 and Stake 2 must each be at least 0.35 in your account currency."); return; }
+    if (!Number.isSafeInteger(parsedCandleInterval) || parsedCandleInterval < 1) { setMessage("Choose a valid candle interval."); return; }
     if (!symbol) { setMessage("Select an available Volatility market before saving."); return; }
     setSaving(true); setMessage("");
     try {
@@ -77,7 +80,7 @@ export function BotPersistencePanel({ disabled, stake, setStake, stake2, setStak
         user_id: userId, name: configName.trim() || "My Even/Odd bot", underlying_symbol: symbol,
         stake: parsedStake, contract_type: contractType, operating_mode: mode, duration: Number(durationTicks), duration_unit: "t", amount_basis: "stake",
         strategy_settings: { strategy: "even_odd", observation_window: 1000, strong_digit_percent: 10,
-          strong_digit_minimum_count: 100, green_digit_required: true, blue_digit_support: true, tie_behavior: "wait", stake_2: Number(stake2), candle_interval: Number(candleInterval), stake_progression: "stake_1_then_stake_2_reset_on_win_stop_after_two_losses",
+          strong_digit_minimum_count: 100, green_digit_required: true, blue_digit_support: true, tie_behavior: "wait", stake_2: parsedStake2, candle_interval: parsedCandleInterval, stake_progression: "stake_1_then_stake_2_reset_on_win_stop_after_two_losses",
           max_consecutive_losses: 2, target_profit: targetProfit === "" ? null : Number(targetProfit),
           stop_loss: stopLoss === "" ? null : Number(stopLoss) },
       });
