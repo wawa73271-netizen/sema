@@ -41,7 +41,7 @@ const EMPTY_PERFORMANCE: Performance = {
   currency: null,
 };
 
-type Props = { running: boolean; paused: boolean; started: boolean; contractOpen: boolean; ticks: number | null; duration: number; result: "won" | "lost" | null; onStartRun: () => void; onStopRun: () => void; onTogglePause: () => void };
+type Props = { running: boolean; paused: boolean; started: boolean; contractOpen: boolean; ticks: number | null; duration: number; result: "won" | "lost" | null; marketSignal: "DIGITEVEN" | "DIGITODD" | null; observedTicks: number; onStartRun: () => void; onStopRun: () => void; onTogglePause: () => void };
 
 function amount(value: number, currency: string | null) {
   return `${Number(value ?? 0).toFixed(2)} ${currency ?? ""}`.trim();
@@ -51,7 +51,7 @@ function dateTime(value: string) {
   return new Date(value).toLocaleString();
 }
 
-export function BotPerformanceSidebar({ running, paused, started, contractOpen, ticks, duration, result, onStartRun, onStopRun, onTogglePause }: Props) {
+export function BotPerformanceSidebar({ running, paused, started, contractOpen, ticks, duration, result, marketSignal, observedTicks, onStartRun, onStopRun, onTogglePause }: Props) {
   const [collapsed, setCollapsed] = useState(false);
   const [collapsePreferenceLoaded, setCollapsePreferenceLoaded] = useState(false);
   const [tab, setTab] = useState<Tab>("summary");
@@ -149,7 +149,9 @@ export function BotPerformanceSidebar({ running, paused, started, contractOpen, 
 
   if (collapsed) {
     return <aside className="bot-performance-sidebar bot-performance-collapsed">
-      <button type="button" onClick={() => setCollapsed(false)} aria-label="Expand bot performance panel" aria-expanded="false" title="Expand performance panel">‹</button>
+      <button type="button" onClick={() => setCollapsed(false)} aria-label={`Expand performance panel. Background signal: ${marketSignal === "DIGITEVEN" ? "Even" : marketSignal === "DIGITODD" ? "Odd" : "Wait"}`} aria-expanded="false" title="Expand performance panel">
+        <span className={`block size-3 rounded-full ${marketSignal === "DIGITEVEN" ? "bg-emerald-500" : marketSignal === "DIGITODD" ? "bg-sky-500" : "bg-amber-400"}`} />
+      </button>
     </aside>;
   }
 
@@ -166,6 +168,27 @@ export function BotPerformanceSidebar({ running, paused, started, contractOpen, 
       {running && <button type="button" className="bot-performance-run" onClick={onStopRun} title="Stop new purchases">STOP</button>}
       <button type="button" className="bot-performance-collapse" onClick={() => setCollapsed(true)} aria-label="Collapse performance panel" aria-expanded="true" title="Collapse performance panel">›</button>
     </div>
+    <section aria-label="Background market signal" className="mx-3 mb-3 rounded-xl border border-[var(--border)] bg-[var(--panel)] p-3">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <span aria-hidden="true" className={`grid size-9 place-items-center rounded-full text-lg font-black text-white ${marketSignal === "DIGITEVEN" ? "bg-emerald-500" : marketSignal === "DIGITODD" ? "bg-sky-500" : "bg-amber-400"}`}>
+            {marketSignal === "DIGITEVEN" ? "E" : marketSignal === "DIGITODD" ? "O" : "·"}
+          </span>
+          <div className="leading-tight">
+            <p className="text-[10px] font-semibold uppercase tracking-wider text-[var(--muted)]">Market signal</p>
+            <p className="text-sm font-extrabold">{marketSignal === "DIGITEVEN" ? "EVEN" : marketSignal === "DIGITODD" ? "ODD" : "WAIT"}</p>
+          </div>
+        </div>
+        <span aria-label={observedTicks >= 1000 ? "Analysis window ready" : "Collecting ticks"} className={`size-2.5 rounded-full ${observedTicks >= 1000 ? marketSignal ? "bg-emerald-500" : "bg-amber-400" : "bg-slate-400"}`} />
+      </div>
+      <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-slate-200">
+        <div className="h-full rounded-full bg-sky-500 transition-all" style={{ width: `${Math.min(observedTicks, 1000) / 10}%` }} />
+      </div>
+      <div className="mt-1 flex justify-between text-[10px] tabular-nums text-[var(--muted)]">
+        <span>{observedTicks >= 1000 ? marketSignal ? "Signal active" : "No signal" : "Collecting"}</span>
+        <span>{Math.min(observedTicks, 1000).toLocaleString()}/1,000</span>
+      </div>
+    </section>
     {started && <div className="px-3 pb-3">
       <div className="h-3 overflow-hidden rounded-full bg-slate-200" role="progressbar" aria-label="Contract execution progress" aria-valuemin={0} aria-valuemax={100}
         aria-valuenow={result ? 100 : ticks === null ? undefined : Math.round(Math.min(ticks, duration) / Math.max(1, duration) * 100)}>
