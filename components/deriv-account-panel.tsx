@@ -603,7 +603,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       if (txError) throw txError;
       if (openSubIdRef.current && socketRef.current?.readyState === WebSocket.OPEN) socketRef.current.send(JSON.stringify({ forget: openSubIdRef.current }));
       openSubIdRef.current = null; setActiveContractId(""); activeContractRef.current = ""; activeTradeRef.current = null;
-      setExecutionProgress({ ticks: autoConfigRef.current?.duration ?? Number(durationTicks), duration: autoConfigRef.current?.duration ?? Number(durationTicks), result: status === "won" || status === "lost" ? status : null });
+      setExecutionProgress({ ticks: autoConfigRef.current?.duration ?? Number(durationTicks), duration: autoConfigRef.current?.duration ?? Number(durationTicks), result: Number.isFinite(profit) ? (profit >= 0 ? "won" : "lost") : status === "won" || status === "lost" ? status : null });
       autoTradeInFlightRef.current = false;
       setExecutionMessage(`Trade ${status}: ${Number.isFinite(profit) ? profit.toFixed(2) : "—"} ${selectedAccountRef.current?.currency ?? ""}.`);
       if (buyGuardRef.current.currentState === "confirmed") buyGuardRef.current.resetAfterSettlement();
