@@ -376,6 +376,19 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
         autoTradeInFlightRef.current = false;
         return;
       }
+      // The database preparation above may have outlived the WebSocket that
+      // was captured at function entry. Never send a buy through a stale socket.
+      if (socketRef.current !== socket || socket.readyState !== WebSocket.OPEN ||
+        socketAccountIdRef.current !== accountIdRef.current) {
+        await createSupabaseClient().from("trading_contracts").update({
+          status: "error", details: { purchase_cancelled: "Connection was lost before the buy request was submitted." },
+        }).eq("id", rowId).eq("status", "pending");
+        setExecutionBusy(false);
+        autoTradeInFlightRef.current = false;
+        setExecutionMessage("Connection lost before the buy request was sent. Reconnect before trying again.");
+        if (automated && autoRunningRef.current) void finishAutomaticRun("Connection lost before purchase.", "error");
+        return;
+      }
       buyGuardRef.current.begin();
       pendingBuyRef.current = { side: type, proposalId: quote.id, price: quote.askPrice, stake: amount, currency: currentAccount.currency,
         symbol: automated ? autoConfigRef.current?.symbol ?? symbol : symbol, sentAt: Date.now(), rowId,
@@ -856,8 +869,28 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
         setWsStatus("disconnected");
         if (autoRunningRef.current) void finishAutomaticRun("Connection closed. Bot stopped.", "error");
         if (pendingBuyRef.current) {
+          // A buy request may already have reached Deriv. Keep the execution
+          // lock and reconcile the statement before permitting another trade.
           if (buyGuardRef.current.currentState === "pending") buyGuardRef.current.markUncertain();
           setExecutionMessage("Connection lost before the trade was confirmed. Reconnect before trying again.");
+        } else {
+          // No buy request was handed to Deriv. Release the local execution
+          // lock and close any prepared-but-unused audit row.
+          setExecutionBusy(false);
+          autoTradeInFlightRef.current = false;
+          const prepared = autoPendingRowPromiseRef.current;
+          autoPendingRowPromiseRef.current = null;
+          if (prepared) {
+            void prepared.then(async ({ rowId }) => {
+              const { error } = await createSupabaseClient().from("trading_contracts").update({
+                status: "error",
+                details: { preparation_error: "Connection closed before the buy request was submitted." },
+              }).eq("id", rowId).eq("status", "pending");
+              if (error) setExecutionMessage("Connection closed. Could not finalize the unused trade record.");
+            }).catch(() => {
+              setExecutionMessage("Connection closed before the trade record could be prepared.");
+            });
+          }
         }
         const delay = Math.min(30000, 1000 * (2 ** reconnectAttemptsRef.current));
         reconnectAttemptsRef.current += 1;
