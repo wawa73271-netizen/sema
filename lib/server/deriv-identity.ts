@@ -101,7 +101,16 @@ export async function ensureDerivIdentity(subjectHash: string, accounts: DerivAc
     .select("user_id, deriv_account_id")
     .eq("deriv_subject_hash", subjectHash)
     .maybeSingle();
-  if (subjectProfileError) throw new Error("Could not load your SEMA profile. Please retry.");
+  if (subjectProfileError) {
+    console.error("Deriv login profile lookup failed", {
+      stage: "subject_lookup",
+      code: subjectProfileError.code,
+      message: subjectProfileError.message,
+      details: subjectProfileError.details,
+      hint: subjectProfileError.hint,
+    });
+    throw new Error(`Could not load your SEMA profile (subject lookup: ${subjectProfileError.code || "unknown"}).`);
+  }
 
   const { data: accountProfiles, error: accountProfilesError } = await admin
     .from("profiles")
@@ -183,7 +192,16 @@ export async function ensureDerivIdentity(subjectHash: string, accounts: DerivAc
     .select("deriv_account_id")
     .eq("user_id", userId)
     .single();
-  if (profileError) throw new Error("Could not load your SEMA profile. Please retry.");
+  if (profileError) {
+    console.error("Deriv login profile lookup failed", {
+      stage: "profile_read",
+      code: profileError.code,
+      message: profileError.message,
+      details: profileError.details,
+      hint: profileError.hint,
+    });
+    throw new Error(`Could not load your SEMA profile (profile read: ${profileError.code || "unknown"}).`);
+  }
 
   const activeAccountId = profile.deriv_account_id && accountIds.includes(profile.deriv_account_id)
     ? profile.deriv_account_id
