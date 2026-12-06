@@ -11,7 +11,9 @@ type Tab = "analyzer" | "bot-builder";
 type Mode = "run" | "strategy";
 type DerivConnectionStatus = "connected" | "connecting" | "error" | "disconnected";
 type AccountBalance = { accountId: string; balance: number | null; currency: string | null; accountType: "Demo" | "Real" };
-type RunCommand = { id: number; action: "start" | "stop" };
+type RunCommand = { id: number; action: "start" | "stop" | "pause" | "resume" };
+type ExecutionUiState = { started: boolean; running: boolean; paused: boolean; contractOpen: boolean; ticks: number | null; duration: number; result: "won" | "lost" | null };
+const EMPTY_EXECUTION_STATE: ExecutionUiState = { started: false, running: false, paused: false, contractOpen: false, ticks: null, duration: 1, result: null };
 
 function Metric({ label, value, note }: { label: string; value: string; note: string }) {
   return <div className="rounded-xl border border-[var(--border)] bg-[var(--panel)] p-4">
@@ -37,7 +39,10 @@ export default function Home() {
   const [isLoggedIn, setIsLoggedIn] = useState(false);
   const [runCommand, setRunCommand] = useState<RunCommand | null>(null);
   const [botRunning, setBotRunning] = useState(false);
+  const [executionUi, setExecutionUi] = useState<ExecutionUiState>(EMPTY_EXECUTION_STATE);
   const [loginError, setLoginError] = useState("");
+  const updateExecutionUi = useCallback((state: ExecutionUiState) => setExecutionUi(state), []);
+  const issueRunAction = useCallback((action: RunCommand["action"]) => setRunCommand((current) => ({ id: (current?.id ?? 0) + 1, action })), []);
   const showAccountPicker = useCallback(() => setActiveTab("bot-builder"), []);
   const showLoginError = useCallback((message: string) => setLoginError(message), []);
   const market = useDerivMarket();
@@ -292,6 +297,7 @@ export default function Home() {
               latestTickEpoch={market.latestTick?.epoch ?? null}
               runCommand={runCommand}
               onRunStateChange={setBotRunning}
+              onExecutionUiStateChange={updateExecutionUi}
               onConnectionStatusChange={setDerivConnectionStatus}
               onLoginStateChange={setIsLoggedIn}
               onChooseAccountRequired={showAccountPicker}
@@ -316,11 +322,16 @@ export default function Home() {
     </div>
 
     <BotPerformanceSidebar
-      running={botRunning}
-      onToggleRun={() => setRunCommand((current) => ({
-        id: (current?.id ?? 0) + 1,
-        action: botRunning ? "stop" : "start",
-      }))}
+      running={executionUi.running}
+      paused={executionUi.paused}
+      started={executionUi.started}
+      contractOpen={executionUi.contractOpen}
+      ticks={executionUi.ticks}
+      duration={executionUi.duration}
+      result={executionUi.result}
+      onStartRun={() => issueRunAction("start")}
+      onStopRun={() => issueRunAction("stop")}
+      onTogglePause={() => issueRunAction(executionUi.paused ? "resume" : "pause")}
     />
 
     <footer className="mt-10 border-t border-[var(--border)] py-5 text-xs text-[var(--muted)]">SEMA · Volatility markets</footer>
