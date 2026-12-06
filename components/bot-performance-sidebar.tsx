@@ -155,9 +155,9 @@ export function BotPerformanceSidebar({ running, onToggleRun }: Props) {
 
   return <aside className="bot-performance-sidebar">
     <div className="bot-performance-topbar">
-      <button type="button" className="bot-performance-run" onClick={onToggleRun} title={running ? "Stop the automated run" : "Start the configured bot"}>
-        <span aria-hidden="true">{running ? "■" : "▶"}</span> {running ? "Stop" : "Run"}
-      </button>
+      {!running && <button type="button" className="bot-performance-run" onClick={onToggleRun} title="Start the configured bot">
+        <span aria-hidden="true">▶</span> Run
+      </button>}
       <div className="bot-performance-speed">
         <span><small>Automation</small><strong>{running ? "RUNNING" : "STOPPED"}</strong></span>
       </div>
