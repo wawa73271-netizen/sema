@@ -31,6 +31,7 @@ type Props = {
   runCommand: RunCommand | null;
   onRunStateChange: (running: boolean) => void;
   onConnectionStatusChange: (status: ConnectionStatus) => void;
+  onChooseAccountRequired: () => void;
   onBalanceChange: (accountId: string, balance: number | null, currency: string | null, accountType: "Demo" | "Real" | null) => void;
 };
 
@@ -38,7 +39,7 @@ function accountTypeLabel(accountType: string): "Demo" | "Real" {
   return accountType.toLowerCase().includes("real") ? "Real" : "Demo";
 }
 
-export function DerivAccountPanel({ symbol, stake, targetProfit, stopLoss, durationTicks, mode, tradeSide, strategySignal, latestTickEpoch, runCommand, onRunStateChange, onConnectionStatusChange, onBalanceChange }: Props) {
+export function DerivAccountPanel({ symbol, stake, targetProfit, stopLoss, durationTicks, mode, tradeSide, strategySignal, latestTickEpoch, runCommand, onRunStateChange, onConnectionStatusChange, onChooseAccountRequired, onBalanceChange }: Props) {
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [accountId, setAccountId] = useState("");
   const derivAppIdRef = useRef("");
@@ -53,6 +54,7 @@ export function DerivAccountPanel({ symbol, stake, targetProfit, stopLoss, durat
   const [executionBusy, setExecutionBusy] = useState(false);
   const [autoRunning, setAutoRunning] = useState(false);
   const sessionIdRef = useRef("");
+  const chooseAccountRef = useRef(false);
   const [activeContractId, setActiveContractId] = useState("");
   const socketRef = useRef<WebSocket | null>(null);
   const socketAccountIdRef = useRef("");
@@ -114,20 +116,19 @@ export function DerivAccountPanel({ symbol, stake, targetProfit, stopLoss, durat
       setAccounts(parsed);
 
       const supabase = createSupabaseClient();
-      const { data: { user } } = await supabase.auth.getUser();
-      const linkedAccountId = typeof user?.app_metadata?.deriv_account_key === "string"
-        ? user.app_metadata.deriv_account_key
+      const { data: { user }, error: userError } = await supabase.auth.getUser();
+      if (userError || !user) throw new Error("Login again to connect a trading account.");
+      const { data: profile, error: profileError } = await supabase
+        .from("profiles")
+        .select("deriv_account_id")
+        .eq("user_id", user.id)
+        .maybeSingle();
+      if (profileError) throw new Error("Could not load your saved account selection.");
+      const linkedAccountId = profile?.deriv_account_id ?? "";
+      const accountToConnect = parsed.some((item: Account) => item.account_id === linkedAccountId)
+        ? linkedAccountId
         : "";
-      let accountToConnect = "";
-      if (linkedAccountId && parsed.some((item: Account) => item.account_id === linkedAccountId)) {
-        setAccountId(linkedAccountId);
-        accountToConnect = linkedAccountId;
-      } else {
-        if (user) await supabase.auth.signOut();
-        const onlyAccount = parsed.length === 1 ? parsed[0].account_id : "";
-        setAccountId(onlyAccount);
-        accountToConnect = onlyAccount;
-      }
+      setAccountId(accountToConnect);
       const selectedAccount = parsed.find((account: Account) => account.account_id === accountToConnect);
       onBalanceChange(
         accountToConnect,
@@ -137,48 +138,28 @@ export function DerivAccountPanel({ symbol, stake, targetProfit, stopLoss, durat
       );
       setMessage(accountToConnect
         ? "Account found. Connecting…"
-        : "Choose an account to connect.");
+        : chooseAccountRef.current ? "Choose an account to finish login." : "Choose an account to connect.");
       if (accountToConnect) void connectAccountSocket(accountToConnect);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Could not load accounts.");
     }
   }
 
-  async function ensureSemaIdentity(selectedAccountId: string) {
+  async function saveActiveAccount(selectedAccountId: string) {
     const supabase = createSupabaseClient();
     const { data: { user }, error: userError } = await supabase.auth.getUser();
     if (userError) throw userError;
+    if (!user) throw new Error("Login again to select an account.");
 
-    if (user?.app_metadata?.deriv_account_key === selectedAccountId) {
-      return;
-    }
-
-    if (user) {
-      const { error } = await supabase.auth.signOut();
-      if (error) throw error;
-    }
-
-    try {
-      const response = await fetch("/api/deriv/identity-link", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ accountId: selectedAccountId }),
-        cache: "no-store",
-      });
-      const result = await response.json();
-      if (!response.ok || !result.email || !result.token_hash) {
-        throw new Error(result.error ?? "Could not finish setting up your account.");
-      }
-      const { error } = await supabase.auth.verifyOtp({
-        email: result.email,
-        token_hash: result.token_hash,
-        type: "magiclink",
-      });
-      if (error) throw error;
-      setMessage("Account connected.");
-    } catch (error) {
-      throw error;
-    }
+    const response = await fetch("/api/deriv/identity-link", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ accountId: selectedAccountId }),
+      cache: "no-store",
+    });
+    const result = await response.json();
+    if (!response.ok || !result.ok) throw new Error(result.error ?? "Could not save your selected account.");
+    setMessage("Account selected.");
   }
 
   function requestContractCheck(socket: WebSocket, marketSymbol: string) {
@@ -698,7 +679,7 @@ export function DerivAccountPanel({ symbol, stake, targetProfit, stopLoss, durat
     setContracts(null);
     setMessage("Preparing your account…");
     try {
-      await ensureSemaIdentity(selectedAccountId);
+      await saveActiveAccount(selectedAccountId);
       setMessage("Connecting…");
       const response = await fetch("/api/deriv/otp", {
         method: "POST",
@@ -908,11 +889,6 @@ export function DerivAccountPanel({ symbol, stake, targetProfit, stopLoss, durat
       nextAccount?.currency || null,
       nextAccount ? accountTypeLabel(nextAccount.account_type) : null,
     );
-    try {
-      await createSupabaseClient().auth.signOut();
-    } catch {
-      // A missing or already-cleared Supabase identity is safe to ignore.
-    }
     if (nextAccountId) void connectAccountSocket(nextAccountId);
   }
 
@@ -921,15 +897,18 @@ export function DerivAccountPanel({ symbol, stake, targetProfit, stopLoss, durat
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
-    const error = params.get("deriv_error");
-    const connected = params.get("deriv_connected") === "1";
-    if (error || connected) {
+    const error = params.get("login_error");
+    const loginCompleted = params.get("login") === "success";
+    const chooseAccount = params.get("choose_account") === "1";
+    chooseAccountRef.current = chooseAccount;
+    if (error || loginCompleted || chooseAccount) {
       window.history.replaceState({}, "", window.location.pathname);
     }
     if (error) {
       setMessage(error);
       return;
     }
+    if (chooseAccount) onChooseAccountRequired();
 
     void (async () => {
       try {
@@ -943,7 +922,7 @@ export function DerivAccountPanel({ symbol, stake, targetProfit, stopLoss, durat
         setWsStatus("disconnected");
       }
     })();
-  }, []);
+  }, [onChooseAccountRequired]);
 
   useEffect(() => {
     setQuotes({}); setProposalError("");

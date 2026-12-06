@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useDerivMarket } from "@/hooks/use-deriv-market";
 import { DerivAccountPanel } from "@/components/deriv-account-panel";
 import { BotPersistencePanel } from "@/components/bot-persistence-panel";
@@ -33,6 +33,7 @@ export default function Home() {
   const [derivConnectionStatus, setDerivConnectionStatus] = useState<DerivConnectionStatus>("disconnected");
   const [runCommand, setRunCommand] = useState<RunCommand | null>(null);
   const [botRunning, setBotRunning] = useState(false);
+  const showAccountPicker = useCallback(() => setActiveTab("bot-builder"), []);
   const market = useDerivMarket();
   const total = market.ticks.length;
   const evenPercent = total ? (market.evenCount / total * 100).toFixed(1) : "—";
@@ -262,6 +263,7 @@ export default function Home() {
               runCommand={runCommand}
               onRunStateChange={setBotRunning}
               onConnectionStatusChange={setDerivConnectionStatus}
+              onChooseAccountRequired={showAccountPicker}
               onBalanceChange={(accountId, balance, currency, accountType) => setAccountBalance(
                 accountId && accountType ? { accountId, balance, currency, accountType } : null,
               )}

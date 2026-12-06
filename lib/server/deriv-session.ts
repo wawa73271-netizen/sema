@@ -65,7 +65,7 @@ export async function consumeOAuthCookie() {
   return unseal<{ state: string; verifier: string }>(value);
 }
 
-export type DerivSession = { accessToken: string; expiresAt: number };
+export type DerivSession = { accessToken: string; expiresAt: number; subjectHash?: string };
 
 export async function setDerivSession(session: DerivSession) {
   const jar = await cookies();

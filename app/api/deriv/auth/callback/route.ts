@@ -1,10 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
-import { consumeOAuthCookie, getRedirectUri, setDerivSession } from "@/lib/server/deriv-session";
+import { ensureDerivIdentity, establishSupabaseSession, getDerivAccounts, getDerivSubjectHash } from "@/lib/server/deriv-identity";
+import { clearDerivSession, consumeOAuthCookie, getRedirectUri, setDerivSession } from "@/lib/server/deriv-session";
 
 const TOKEN_URL = "https://auth.deriv.com/oauth2/token";
 
 export async function GET(request: NextRequest) {
   const appUrl = process.env.NEXT_PUBLIC_APP_URL ?? request.nextUrl.origin;
+  let derivSessionCreated = false;
   try {
     const providerError = request.nextUrl.searchParams.get("error");
     if (providerError) {
@@ -37,17 +39,34 @@ export async function GET(request: NextRequest) {
       cache: "no-store",
     });
     const result = await response.json();
-    if (!response.ok || !result.access_token || !result.expires_in) {
+    const expiresIn = Number(result.expires_in);
+    if (!response.ok || typeof result.access_token !== "string" || !Number.isFinite(expiresIn) || expiresIn <= 0) {
       throw new Error(result.error_description ?? result.error ?? "Deriv token exchange failed.");
     }
 
+    const accounts = await getDerivAccounts(result.access_token);
+    if (!accounts.length) throw new Error("No trading accounts were found.");
+    const subjectHash = await getDerivSubjectHash(result.access_token);
+    const identity = await ensureDerivIdentity(subjectHash, accounts);
     await setDerivSession({
       accessToken: result.access_token,
-      expiresAt: Date.now() + Number(result.expires_in) * 1000,
+      expiresAt: Date.now() + expiresIn * 1000,
+      subjectHash,
     });
-    return NextResponse.redirect(new URL("/?deriv_connected=1", appUrl));
+    derivSessionCreated = true;
+    const redirectUrl = new URL("/", appUrl);
+    redirectUrl.searchParams.set("login", "success");
+    if (!identity.activeAccountId && accounts.length > 1) {
+      redirectUrl.searchParams.set("choose_account", "1");
+    }
+    const redirect = NextResponse.redirect(redirectUrl);
+    await establishSupabaseSession(request, redirect, identity);
+    return redirect;
   } catch (error) {
+    if (derivSessionCreated) await clearDerivSession();
     const message = error instanceof Error ? error.message : "Deriv authentication failed.";
-    return NextResponse.redirect(new URL(`/?deriv_error=${encodeURIComponent(message)}`, appUrl));
+    const redirect = new URL("/", appUrl);
+    redirect.searchParams.set("login_error", message);
+    return NextResponse.redirect(redirect);
   }
 }

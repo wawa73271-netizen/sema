@@ -16,12 +16,12 @@ SEMA is a browser-based Deriv Volatility Indices analyzer and bot-builder worksp
 - Authenticated manual Even/Odd purchases and automatic RUN/Strategy execution using fresh proposals; only one unresolved/open contract is allowed at a time.
 - Uncertain-buy recovery through the Deriv account statement, including recovery of pending and open contract records after reconnect.
 - Open-contract streaming through settlement, followed by subscription cleanup and Supabase persistence of contract outcomes, buy/settlement transactions, and balance snapshots.
-- Deriv-to-Supabase identity bridge: the server verifies the selected account against the active Deriv OAuth session, provisions a private Supabase Auth identity, and issues a one-time magic-link token to establish the browser session.
-- Supabase profiles are created automatically when Auth users are created; existing Auth users are backfilled by `supabase/migrations/20261205142000_create_profiles_for_auth_users.sql`.
-- Supabase Auth sessions persist in secure browser cookies and refresh automatically, so reconnecting an authenticated Deriv account reuses the linked SEMA identity instead of generating another sign-in.
-- Selecting a Deriv account establishes the matching SEMA identity and authenticated connection automatically; a separate SEMA sign-in or connect action is not required. If only one account is available, SEMA selects and connects it automatically.
-- The selected account's live balance and account ID stay visible in the application header across Analyzer and Bot Builder tabs while the authenticated connection remains active.
-- Supabase schema for profiles, bot configurations, bot sessions, trading contracts, trade transactions, strategy events and session performance reporting; all six application tables have RLS enabled.
+- Deriv sign-in requests the OpenID Connect `openid` scope, verifies the stable subject through Deriv's UserInfo endpoint, and uses that subject for one Supabase Auth identity across all of the user's trading accounts.
+- Demo and Real accounts are stored as linked accounts under the same SEMA profile. The user chooses an active trading account after login; its account-scoped OTP is used for the WebSocket connection.
+- Supabase profiles are created automatically when Auth users are created. `supabase/migrations/20261206001952_add_deriv_account_to_profiles.sql` links existing account profiles, and `supabase/migrations/20261206001953_link_deriv_accounts_to_subjects.sql` links all Deriv accounts to the OIDC subject and merges existing account history into one profile on the user's next login.
+- Supabase Auth sessions persist in secure browser cookies and refresh automatically, so reconnecting a Deriv identity reuses the same SEMA profile.
+- The selected account's Demo/Real status and live balance stay visible in the header across Analyzer and Bot Builder tabs.
+- Supabase schema for profiles, linked Deriv accounts, bot configurations, bot sessions, trading contracts, trade transactions, strategy events and session performance reporting; all user-owned tables have RLS enabled.
 
 ## Trading configuration
 
@@ -48,9 +48,9 @@ Copy `.env.example` to `.env.local` and configure:
 
 - `NEXT_PUBLIC_SUPABASE_URL`: the Supabase project URL.
 - `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`: the project's publishable key (starts with `sb_publishable_`).
-- `SUPABASE_SECRET_KEY`: server-only Supabase secret key (starts with `sb_secret_`). This is used only by the server-side Deriv identity bridge to provision Auth users and issue one-time sign-in tokens. Never put it in a `NEXT_PUBLIC_*` variable or browser bundle.
+- `SUPABASE_SECRET_KEY`: server-only Supabase secret key (starts with `sb_secret_`). This is used only by the server-side Deriv sign-in flow to provision Auth users and profiles. Never put it in a `NEXT_PUBLIC_*` variable or browser bundle.
 
-The publishable key is intended for public application code. Never expose the secret key in browser code. The database schema snapshot is in `supabase/schema.sql`. All six application tables have RLS enabled. Deriv OAuth is the only intended sign-in flow; the server verifies the chosen account against the active Deriv authorization before issuing a Supabase Auth session. A selected Deriv account maps to its own SEMA identity.
+The publishable key is intended for public application code. Never expose the secret key in browser code. The database schema snapshot is in `supabase/schema.sql`. All user-owned application tables have RLS enabled. Deriv OAuth is the only intended sign-in flow; the server verifies the OIDC subject and links all accounts returned by the active Deriv authorization before issuing a Supabase Auth session.
 
 ### Deriv
 
@@ -59,7 +59,9 @@ The publishable key is intended for public application code. Never expose the se
 - `DERIV_SESSION_SECRET`: a random secret of at least 32 characters; generate one with `openssl rand -base64 48`.
 - `NEXT_PUBLIC_APP_URL`: local or deployed app origin.
 
-Set the matching environment variables in your deployment environment for production. The OAuth callback exchanges the authorization code server-side and stores the access token in an encrypted, HttpOnly cookie. Deriv OAuth tokens are not exposed to client JavaScript. Deriv does not issue refresh tokens, so users must reconnect after token expiry. Never expose OAuth secrets or Supabase secret credentials in browser code.
+The registered OAuth application must permit the `openid` and `trade` scopes. SEMA uses the OIDC subject to identify the person and the Options accounts endpoint to load their Demo/Real accounts.
+
+Set the matching environment variables in your deployment environment for production. The OAuth callback exchanges the authorization code server-side, verifies the account, creates the matching Supabase session, and stores the Deriv access token in an encrypted, HttpOnly cookie. Tokens are not exposed to client JavaScript. Deriv does not issue refresh tokens, so users must log in again after token expiry. Never expose OAuth secrets or Supabase secret credentials in browser code.
 
 ### Cloudflare Workers deployment
 
@@ -77,7 +79,7 @@ For local Worker-runtime testing, put local credentials in an ignored `.dev.vars
 
 The authenticated WebSocket subscribes to balance and requests the current market's `contracts_for` list. SEMA verifies that the chosen duration is in the market's reported range before requesting a proposal. Manual purchases require a fresh proposal; automated runs request a new proposal before each trade. SEMA buys by proposal ID and passes the quoted ask price as the maximum price. Quotes older than 10 seconds are rejected, and only one unresolved or open contract is allowed at a time. If the buy response is uncertain, SEMA checks the account `statement`, matching the authorized app ID, stake, side description and transaction time, and blocks another purchase until the outcome is reconciled. Pending and open contract rows are checked after reconnect; automatic trading itself is never resumed. Confirmed contracts are monitored with `proposal_open_contract`; on settlement SEMA saves the outcome, profit/payout and transactions through the user's RLS-scoped Supabase session. A bot session is created when automation starts or a manual purchase is made.
 
-Existing Supabase deployments must apply `supabase/migrations/20261205130000_allow_tick_durations.sql` and `supabase/migrations/20261205142000_create_profiles_for_auth_users.sql`. Fresh databases should use `supabase/schema.sql`.
+Existing Supabase deployments must apply `supabase/migrations/20261205130000_allow_tick_durations.sql`, `supabase/migrations/20261205142000_create_profiles_for_auth_users.sql`, `supabase/migrations/20261206001952_add_deriv_account_to_profiles.sql`, and `supabase/migrations/20261206001953_link_deriv_accounts_to_subjects.sql`. Fresh databases should use `supabase/schema.sql`.
 
 ## Saved configurations and account history
 

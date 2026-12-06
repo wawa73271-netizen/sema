@@ -23,7 +23,7 @@ export async function GET() {
       response_type: "code",
       client_id: clientId,
       redirect_uri: redirectUri,
-      scope: "trade",
+      scope: "openid trade",
       state,
       code_challenge: challenge,
       code_challenge_method: "S256",
@@ -31,6 +31,8 @@ export async function GET() {
     return NextResponse.redirect(url);
   } catch (error) {
     const message = error instanceof Error ? error.message : "Could not start Deriv authentication.";
-    return NextResponse.redirect(new URL(`/?deriv_error=${encodeURIComponent(message)}`, process.env.NEXT_PUBLIC_APP_URL ?? "http://localhost:3000"));
+    const redirect = new URL("/", process.env.NEXT_PUBLIC_APP_URL ?? "http://localhost:3000");
+    redirect.searchParams.set("login_error", message);
+    return NextResponse.redirect(redirect);
   }
 }
