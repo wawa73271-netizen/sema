@@ -935,8 +935,8 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
               autoProposalRef.current = null;
               const quote = { id: String(proposal.id), askPrice, payout, receivedAt: Date.now() };
               void (async () => {
-                const settlementWrite = settlementPersistRef.current;
-                if (settlementWrite) await settlementWrite;
+                // Settlement persistence runs independently. Do not hold up the next
+                // valid purchase while the previous result is being written to the database.
                 if (!autoRunningRef.current || autoPausedRef.current) {
                   autoTradeInFlightRef.current = false;
                   return;
