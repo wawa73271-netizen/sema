@@ -102,21 +102,6 @@ export default function Home() {
     return greenSide;
   }, [ranked, strongEven, strongOdd, strongDigitMinimum, total, parityTrend]);
 
-  // Entry detection is deliberately independent of the rolling statistics.
-  // The panel compares this sequence trigger with the direction locked at RUN.
-  const strategyEntrySignal = useMemo(() => {
-    const ticks = market.ticks;
-    if (ticks.length < 4) return null;
-    const currentParity = ticks[ticks.length - 1].digit % 2;
-    const precedingParity = 1 - currentParity;
-    let precedingRun = 0;
-    for (let index = ticks.length - 2; index >= 0; index -= 1) {
-      if (ticks[index].digit % 2 !== precedingParity) break;
-      precedingRun += 1;
-    }
-    if (precedingRun !== 3 && precedingRun !== 4) return null;
-    return currentParity === 0 ? "DIGITEVEN" as const : "DIGITODD" as const;
-  }, [market.ticks]);
   return <main className="mx-auto min-h-screen w-full max-w-[1440px] px-4 py-6 sm:px-6 lg:px-8">
     <header className="flex flex-col justify-between gap-5 border-b border-[var(--border)] pb-6 sm:flex-row sm:items-center">
       <div className="flex items-center gap-3">
@@ -345,8 +330,6 @@ export default function Home() {
               mode={mode}
               tradeSide={tradeSide}
               strategyDirection={strategyDirection}
-              strategyEntrySignal={strategyEntrySignal}
-              latestTickEpoch={market.latestTick?.epoch ?? null}
               runCommand={runCommand}
               onRunStateChange={setBotRunning}
               onExecutionUiStateChange={updateExecutionUi}
