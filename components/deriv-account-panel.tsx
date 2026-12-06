@@ -506,10 +506,6 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       setExecutionMessage("Login and connect an account before starting the bot.");
       return;
     }
-    if (mode === "strategy" && !strategyDirection) {
-      setExecutionMessage("Initial strategy analysis is not ready. Wait for a valid 1,000-tick direction before starting.");
-      return;
-    }
     if (!Number.isFinite(amount) || amount < 0.35 || !Number.isFinite(secondAmount) || secondAmount < 0.35 || !Number.isSafeInteger(lossLimit) || lossLimit < 1 || lossLimit > 20 || !Number.isSafeInteger(duration) || duration < 1 || duration > 100) {
       setExecutionMessage("Set a valid stake (minimum 0.35) and duration (1–100 ticks).");
       return;
@@ -538,6 +534,8 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     lastPersistedBalanceRef.current = null;
     autoConfigRef.current = {
       baseStake: amount, secondStake: secondAmount, currentStake: amount, maxConsecutiveLosses: lossLimit, duration, mode, side: tradeSide,
+      // Strategy RUN may begin before the initial 1,000-tick analysis is ready.
+      // Lock the first valid direction later, before allowing any purchase.
       strategySide: mode === "strategy" ? strategyDirection : null,
       targetProfit: parsedTarget, stopLoss: parsedStop, symbol,
     };
@@ -587,6 +585,16 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     else if (runCommand.action === "resume") resumeAutomaticRun();
     else void stopAutomaticRunRef.current();
   }, [runCommand]);
+
+  useEffect(() => {
+    const config = autoConfigRef.current;
+    if (!autoRunningRef.current || autoPausedRef.current || config?.mode !== "strategy" ||
+      config.strategySide || !strategyDirection) return;
+    // Start monitoring immediately; capture the first valid initial direction
+    // once the rolling 1,000-tick analysis is ready. Never change it mid-run.
+    config.strategySide = strategyDirection;
+    setExecutionMessage(`Strategy direction locked: ${strategyDirection === "DIGITEVEN" ? "EVEN" : "ODD"}. Monitoring for the entry pattern.`);
+  }, [strategyDirection, autoRunning, autoPaused]);
 
   useEffect(() => {
     const config = autoConfigRef.current;
