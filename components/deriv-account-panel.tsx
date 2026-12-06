@@ -16,7 +16,7 @@ const AUTO_PROPOSAL_REQ_ID = 9301;
 type PendingBuy = { side: DigitContractType; proposalId: string; price: number; stake: number; currency: string; symbol: string; sentAt: number; rowId: string; sessionId: string; automated: boolean };
 type RunCommand = { id: number; action: "start" | "stop" | "pause" | "resume" };
 type ExecutionUiState = { started: boolean; running: boolean; paused: boolean; contractOpen: boolean; ticks: number | null; duration: number; result: "won" | "lost" | null };
-type RunConfig = { baseStake: number; secondStake: number; currentStake: number; maxConsecutiveLosses: number; duration: number; mode: "run" | "strategy"; side: DigitContractType; targetProfit: number | null; stopLoss: number | null; symbol: string };
+type RunConfig = { baseStake: number; secondStake: number; currentStake: number; maxConsecutiveLosses: number; duration: number; mode: "run" | "strategy"; side: DigitContractType; strategySide: DigitContractType | null; targetProfit: number | null; stopLoss: number | null; symbol: string };
 type AutoProposal = { side: DigitContractType; stake: number };
 type ConnectionStatus = "connected" | "connecting" | "error" | "disconnected";
 type Props = {
@@ -29,7 +29,8 @@ type Props = {
   durationTicks: string;
   mode: "run" | "strategy";
   tradeSide: DigitContractType;
-  strategySignal: DigitContractType | null;
+  strategyDirection: DigitContractType | null;
+  strategyEntrySignal: DigitContractType | null;
   latestTickEpoch: number | null;
   runCommand: RunCommand | null;
   onRunStateChange: (running: boolean) => void;
@@ -45,7 +46,7 @@ function accountTypeLabel(accountType: string): "Demo" | "Real" {
   return accountType.toLowerCase().includes("real") ? "Real" : "Demo";
 }
 
-export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses, targetProfit, stopLoss, durationTicks, mode, tradeSide, strategySignal, latestTickEpoch, runCommand, onRunStateChange, onExecutionUiStateChange, onConnectionStatusChange, onLoginStateChange, onChooseAccountRequired, onLoginError, onBalanceChange }: Props) {
+export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses, targetProfit, stopLoss, durationTicks, mode, tradeSide, strategyDirection, strategyEntrySignal, latestTickEpoch, runCommand, onRunStateChange, onExecutionUiStateChange, onConnectionStatusChange, onLoginStateChange, onChooseAccountRequired, onLoginError, onBalanceChange }: Props) {
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [accountId, setAccountId] = useState("");
   const derivAppIdRef = useRef("");
@@ -505,6 +506,10 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       setExecutionMessage("Login and connect an account before starting the bot.");
       return;
     }
+    if (mode === "strategy" && !strategyDirection) {
+      setExecutionMessage("Initial strategy analysis is not ready. Wait for a valid 1,000-tick direction before starting.");
+      return;
+    }
     if (!Number.isFinite(amount) || amount < 0.35 || !Number.isFinite(secondAmount) || secondAmount < 0.35 || !Number.isSafeInteger(lossLimit) || lossLimit < 1 || lossLimit > 20 || !Number.isSafeInteger(duration) || duration < 1 || duration > 100) {
       setExecutionMessage("Set a valid stake (minimum 0.35) and duration (1–100 ticks).");
       return;
@@ -533,6 +538,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     lastPersistedBalanceRef.current = null;
     autoConfigRef.current = {
       baseStake: amount, secondStake: secondAmount, currentStake: amount, maxConsecutiveLosses: lossLimit, duration, mode, side: tradeSide,
+      strategySide: mode === "strategy" ? strategyDirection : null,
       targetProfit: parsedTarget, stopLoss: parsedStop, symbol,
     };
     autoProposalRef.current = null;
@@ -583,13 +589,15 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
   }, [runCommand]);
 
   useEffect(() => {
-    if (!autoRunningRef.current || autoPausedRef.current || autoConfigRef.current?.mode !== "strategy" ||
-      !strategySignal || latestTickEpoch === null || lastStrategyTriggerEpochRef.current === latestTickEpoch) return;
-    // The target-parity tick is the trigger: request its quote immediately.
-    lastStrategyTriggerEpochRef.current = latestTickEpoch;
     const config = autoConfigRef.current;
-    if (config) requestAutomaticProposalRef.current(strategySignal, config.currentStake);
-  }, [strategySignal, latestTickEpoch]);
+    if (!autoRunningRef.current || autoPausedRef.current || config?.mode !== "strategy" ||
+      !config.strategySide || strategyEntrySignal !== config.strategySide || latestTickEpoch === null ||
+      lastStrategyTriggerEpochRef.current === latestTickEpoch) return;
+    // The locked initial direction is matched against the newest opposite-parity
+    // run. No rolling frequency/trend re-analysis is performed for later trades.
+    lastStrategyTriggerEpochRef.current = latestTickEpoch;
+    requestAutomaticProposalRef.current(config.strategySide, config.currentStake);
+  }, [strategyEntrySignal, latestTickEpoch]);
   async function settleContract(contract: Record<string, unknown>) {
     const contractId = String(contract.contract_id ?? "");
     if (!contractId || settledContractsRef.current.has(contractId)) return;
