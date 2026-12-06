@@ -352,6 +352,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
         const prepared = autoPendingRowPromiseRef.current;
         if (!prepared) throw new Error("The trade record was not prepared. Request a fresh price.");
         ({ rowId, sessionId: currentSessionId } = await prepared);
+        if (autoPendingRowPromiseRef.current === prepared) autoPendingRowPromiseRef.current = null;
       } else {
         currentSessionId = await ensureTradingSession();
         const supabase = createSupabaseClient();
