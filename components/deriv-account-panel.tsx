@@ -31,6 +31,7 @@ type Props = {
   runCommand: RunCommand | null;
   onRunStateChange: (running: boolean) => void;
   onConnectionStatusChange: (status: ConnectionStatus) => void;
+  onLoginStateChange: (loggedIn: boolean) => void;
   onChooseAccountRequired: () => void;
   onLoginError: (message: string) => void;
   onBalanceChange: (accountId: string, balance: number | null, currency: string | null, accountType: "Demo" | "Real" | null) => void;
@@ -40,7 +41,7 @@ function accountTypeLabel(accountType: string): "Demo" | "Real" {
   return accountType.toLowerCase().includes("real") ? "Real" : "Demo";
 }
 
-export function DerivAccountPanel({ symbol, stake, targetProfit, stopLoss, durationTicks, mode, tradeSide, strategySignal, latestTickEpoch, runCommand, onRunStateChange, onConnectionStatusChange, onChooseAccountRequired, onLoginError, onBalanceChange }: Props) {
+export function DerivAccountPanel({ symbol, stake, targetProfit, stopLoss, durationTicks, mode, tradeSide, strategySignal, latestTickEpoch, runCommand, onRunStateChange, onConnectionStatusChange, onLoginStateChange, onChooseAccountRequired, onLoginError, onBalanceChange }: Props) {
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [accountId, setAccountId] = useState("");
   const derivAppIdRef = useRef("");
@@ -118,7 +119,11 @@ export function DerivAccountPanel({ symbol, stake, targetProfit, stopLoss, durat
 
       const supabase = createSupabaseClient();
       const { data: { user }, error: userError } = await supabase.auth.getUser();
-      if (userError || !user) throw new Error("Login again to connect a trading account.");
+      if (userError || !user) {
+        onLoginStateChange(false);
+        throw new Error("Login again to connect a trading account.");
+      }
+      onLoginStateChange(true);
       const { data: profile, error: profileError } = await supabase
         .from("profiles")
         .select("deriv_account_id")
@@ -847,6 +852,7 @@ export function DerivAccountPanel({ symbol, stake, targetProfit, stopLoss, durat
     socketAccountIdRef.current = "";
     await fetch("/api/deriv/auth/logout", { method: "POST" });
     try { await createSupabaseClient().auth.signOut(); } catch { /* Supabase identity may not have been configured. */ }
+    onLoginStateChange(false);
     setAccounts([]);
     setAccountId("");
     onBalanceChange("", null, null, null);

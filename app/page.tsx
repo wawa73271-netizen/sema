@@ -31,6 +31,7 @@ export default function Home() {
   const [mode, setMode] = useState<Mode>("strategy");
   const [accountBalance, setAccountBalance] = useState<AccountBalance | null>(null);
   const [derivConnectionStatus, setDerivConnectionStatus] = useState<DerivConnectionStatus>("disconnected");
+  const [isLoggedIn, setIsLoggedIn] = useState(false);
   const [runCommand, setRunCommand] = useState<RunCommand | null>(null);
   const [botRunning, setBotRunning] = useState(false);
   const [loginError, setLoginError] = useState("");
@@ -76,6 +77,7 @@ export default function Home() {
           </strong>
         </div>
       </div> : derivConnectionStatus === "connecting" ? <span role="status" className="rounded-full border border-amber-200 bg-amber-50 px-4 py-2 text-xs font-semibold text-amber-800">Connecting…</span>
+        : isLoggedIn ? <button type="button" onClick={() => setActiveTab("bot-builder")} className="rounded-lg border border-emerald-600 px-5 py-3 text-sm font-semibold text-emerald-800">{accountBalance?.accountId ? "Reconnect account" : "Choose account"}</button>
         : <a href="/api/deriv/auth/start" className="rounded-lg bg-emerald-600 px-5 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-emerald-700">Login</a>}
     </header>
 
@@ -272,6 +274,7 @@ export default function Home() {
               runCommand={runCommand}
               onRunStateChange={setBotRunning}
               onConnectionStatusChange={setDerivConnectionStatus}
+              onLoginStateChange={setIsLoggedIn}
               onChooseAccountRequired={showAccountPicker}
               onLoginError={showLoginError}
               onBalanceChange={(accountId, balance, currency, accountType) => setAccountBalance(

@@ -216,7 +216,8 @@ export async function ensureDerivIdentity(subjectHash: string, accounts: DerivAc
 
   const activeAccountId = profile.deriv_account_id && accountIds.includes(profile.deriv_account_id)
     ? profile.deriv_account_id
-    : accounts.length === 1 ? accounts[0].accountId : null;
+    : accounts.find((account) => account.accountType === "demo")?.accountId
+      ?? (accounts.length === 1 ? accounts[0].accountId : null);
   if (profile.deriv_account_id !== activeAccountId) {
     const { error: accountError } = await admin
       .from("profiles")
