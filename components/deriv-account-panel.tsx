@@ -432,7 +432,6 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     }
     if (!pendingBuyRef.current && !activeContractRef.current) {
       sessionIdRef.current = "";
-      setHasStartedRun(false);
     }
     setExecutionMessage(reason);
     autoStopInProgressRef.current = false;
@@ -641,10 +640,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
         if (config.mode === "run" && !autoPausedRef.current) requestAutomatedProposal(config.side, config.currentStake);
         else if (autoPausedRef.current) setExecutionMessage(`Trade ${status}: ${Number.isFinite(profit) ? profit.toFixed(2) : "—"} ${selectedAccountRef.current?.currency ?? ""}. Automation is paused.`);
       }
-      if (settledTrade?.automated && !autoRunningRef.current) {
-        sessionIdRef.current = "";
-        setHasStartedRun(false);
-      }
+      if (settledTrade?.automated && !autoRunningRef.current) sessionIdRef.current = "";
     } catch (error) {
       settledContractsRef.current.delete(contractId);
       setExecutionMessage(error instanceof Error ? error.message : "Could not save the trade result.");
@@ -883,6 +879,12 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
             if (Number(contract.is_sold) === 1) void settleContract(contract);
           }
           if (data.msg_type === "proposal" && data.req_id === AUTO_PROPOSAL_REQ_ID) {
+            if (autoPausedRef.current) {
+              autoProposalRef.current = null;
+              autoTradeInFlightRef.current = false;
+              setExecutionMessage("Automation paused. No new contract was purchased.");
+              return;
+            }
             const proposal = data.proposal;
             const expected = autoProposalRef.current;
             const askPrice = Number(proposal?.ask_price);
@@ -1088,7 +1090,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
         <p className="mt-1 text-xs text-[var(--muted)]">{autoRunning ? (autoPaused ? "Bot paused · current contract will still be monitored." : "Bot is running · one trade at a time.") : activeContractId ? "Automation stopped · monitoring the open contract." : "Only one open trade at a time."}</p>
       </div>
       <div className="mt-3 flex items-center gap-3">
-        {!autoRunning && !hasStartedRun ? (
+        {!autoRunning ? (
           <button type="button" aria-label="Run bot" onClick={() => void startAutomaticRun()}
             disabled={executionBusy || !!pendingBuyRef.current || !!activeContractId}
             className="shrink-0 rounded-lg bg-emerald-400 px-4 py-2.5 text-xs font-bold text-slate-950 disabled:opacity-40">RUN</button>
@@ -1096,9 +1098,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
           <button type="button" aria-label={autoPaused ? "Resume bot" : "Pause bot"}
             onClick={autoPaused ? resumeAutomaticRun : pauseAutomaticRun}
             className="shrink-0 rounded-lg border border-amber-300 px-4 py-2.5 text-xs font-bold text-amber-100">{autoPaused ? "RESUME" : "PAUSE"}</button>
-        ) : (
-          <button type="button" disabled className="shrink-0 rounded-lg border border-[var(--border)] px-4 py-2.5 text-xs font-bold opacity-50">STOPPED</button>
-        )}
+undefined
         {hasStartedRun && (
           <div className="min-w-0 flex-1" role="progressbar" aria-label="Contract execution progress"
             aria-valuemin={0} aria-valuemax={100}
