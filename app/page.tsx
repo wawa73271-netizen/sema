@@ -33,7 +33,9 @@ export default function Home() {
   const [derivConnectionStatus, setDerivConnectionStatus] = useState<DerivConnectionStatus>("disconnected");
   const [runCommand, setRunCommand] = useState<RunCommand | null>(null);
   const [botRunning, setBotRunning] = useState(false);
+  const [loginError, setLoginError] = useState("");
   const showAccountPicker = useCallback(() => setActiveTab("bot-builder"), []);
+  const showLoginError = useCallback((message: string) => setLoginError(message), []);
   const market = useDerivMarket();
   const total = market.ticks.length;
   const evenPercent = total ? (market.evenCount / total * 100).toFixed(1) : "—";
@@ -84,6 +86,13 @@ export default function Home() {
         {tab === "analyzer" ? "Analyzer" : "Bot Builder"}
       </button>)}
     </nav>
+
+    {loginError && <div role="alert" className="mt-4 rounded-lg border border-rose-400/40 bg-rose-50 px-4 py-3 text-sm text-rose-900">
+      <div className="flex items-start justify-between gap-3">
+        <p><strong>Login failed:</strong> {loginError}</p>
+        <button type="button" aria-label="Dismiss login error" onClick={() => setLoginError("")} className="font-semibold">Dismiss</button>
+      </div>
+    </div>}
 
     <section className="mt-7 flex flex-col justify-between gap-4 lg:flex-row lg:items-end">
       <div><p className="text-xs font-bold uppercase tracking-[0.16em] text-emerald-800">{activeTab === "analyzer" ? "Market intelligence" : "Automation workspace"}</p>
@@ -264,6 +273,7 @@ export default function Home() {
               onRunStateChange={setBotRunning}
               onConnectionStatusChange={setDerivConnectionStatus}
               onChooseAccountRequired={showAccountPicker}
+              onLoginError={showLoginError}
               onBalanceChange={(accountId, balance, currency, accountType) => setAccountBalance(
                 accountId && accountType ? { accountId, balance, currency, accountType } : null,
               )}

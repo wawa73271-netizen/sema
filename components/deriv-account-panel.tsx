@@ -32,6 +32,7 @@ type Props = {
   onRunStateChange: (running: boolean) => void;
   onConnectionStatusChange: (status: ConnectionStatus) => void;
   onChooseAccountRequired: () => void;
+  onLoginError: (message: string) => void;
   onBalanceChange: (accountId: string, balance: number | null, currency: string | null, accountType: "Demo" | "Real" | null) => void;
 };
 
@@ -39,7 +40,7 @@ function accountTypeLabel(accountType: string): "Demo" | "Real" {
   return accountType.toLowerCase().includes("real") ? "Real" : "Demo";
 }
 
-export function DerivAccountPanel({ symbol, stake, targetProfit, stopLoss, durationTicks, mode, tradeSide, strategySignal, latestTickEpoch, runCommand, onRunStateChange, onConnectionStatusChange, onChooseAccountRequired, onBalanceChange }: Props) {
+export function DerivAccountPanel({ symbol, stake, targetProfit, stopLoss, durationTicks, mode, tradeSide, strategySignal, latestTickEpoch, runCommand, onRunStateChange, onConnectionStatusChange, onChooseAccountRequired, onLoginError, onBalanceChange }: Props) {
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [accountId, setAccountId] = useState("");
   const derivAppIdRef = useRef("");
@@ -906,6 +907,7 @@ export function DerivAccountPanel({ symbol, stake, targetProfit, stopLoss, durat
     }
     if (error) {
       setMessage(error);
+      onLoginError(error);
       return;
     }
     if (chooseAccount) onChooseAccountRequired();
@@ -922,7 +924,7 @@ export function DerivAccountPanel({ symbol, stake, targetProfit, stopLoss, durat
         setWsStatus("disconnected");
       }
     })();
-  }, [onChooseAccountRequired]);
+  }, [onChooseAccountRequired, onLoginError]);
 
   useEffect(() => {
     setQuotes({}); setProposalError("");
