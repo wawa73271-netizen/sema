@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useDerivMarket } from "@/hooks/use-deriv-market";
 import { DerivAccountPanel } from "@/components/deriv-account-panel";
 import { BotPersistencePanel } from "@/components/bot-persistence-panel";
@@ -49,6 +49,30 @@ export default function Home() {
   const total = market.ticks.length;
   const evenPercent = total ? (market.evenCount / total * 100).toFixed(1) : "—";
   const oddPercent = total ? (market.oddCount / total * 100).toFixed(1) : "—";
+  type ParityTrend = "DIGITEVEN" | "DIGITODD" | "NEUTRAL";
+  const paritySnapshotsRef = useRef<Array<{ evenPercent: number; oddPercent: number }>>([]);
+  const [parityTrend, setParityTrend] = useState<ParityTrend>("NEUTRAL");
+  useEffect(() => {
+    if (total < 1000) {
+      paritySnapshotsRef.current = [];
+      setParityTrend("NEUTRAL");
+      return;
+    }
+    const snapshot = {
+      evenPercent: market.evenCount / total * 100,
+      oddPercent: market.oddCount / total * 100,
+    };
+    const snapshots = [...paritySnapshotsRef.current, snapshot].slice(-6);
+    paritySnapshotsRef.current = snapshots;
+    if (snapshots.length < 6) {
+      setParityTrend("NEUTRAL");
+      return;
+    }
+    // Compare the current rolling 1,000-tick balance with its value five
+    // incoming ticks earlier, so rapid shifts and reversals are detected.
+    const movement = snapshot.evenPercent - snapshots[0].evenPercent;
+    setParityTrend(movement >= 0.2 ? "DIGITEVEN" : movement <= -0.2 ? "DIGITODD" : "NEUTRAL");
+  }, [market.ticks, market.evenCount, market.oddCount, total]);
   const ranked = useMemo(() => [...market.stats].sort((a, b) => b.count - a.count), [market.stats]);
   const greenDigit = total ? ranked[0]?.digit : undefined;
   const blueDigit = total ? ranked[1]?.digit : undefined;
@@ -65,6 +89,8 @@ export default function Home() {
 
     // The frequency filter establishes the permitted trade direction.
     const greenSide = green.digit % 2 === 0 ? "DIGITEVEN" as const : "DIGITODD" as const;
+    // Require the higher-frequency side to be gaining in the live rolling window.
+    if (parityTrend !== greenSide) return null;
     const greenBlueGroup = [green, blue].filter((item): item is NonNullable<typeof item> => Boolean(item) &&
       item.count >= strongDigitMinimum && item.digit % 2 === green.digit % 2);
     if (!greenBlueGroup.some((item) => item.digit === green.digit)) return null;
@@ -85,7 +111,7 @@ export default function Home() {
       precedingRun += 1;
     }
     return precedingRun === 3 || precedingRun === 4 ? triggerSide : null;
-  }, [market.ticks, ranked, strongEven, strongOdd, strongDigitMinimum, total]);
+  }, [market.ticks, ranked, strongEven, strongOdd, strongDigitMinimum, total, parityTrend]);
   return <main className="mx-auto min-h-screen w-full max-w-[1440px] px-4 py-6 sm:px-6 lg:px-8">
     <header className="flex flex-col justify-between gap-5 border-b border-[var(--border)] pb-6 sm:flex-row sm:items-center">
       <div className="flex items-center gap-3">
@@ -203,6 +229,14 @@ export default function Home() {
           <div className="mt-5 grid grid-cols-2 gap-3">
             <div className="rounded-lg bg-[var(--panel-soft)] p-3"><p className="text-xs text-[var(--muted)]">Strong Even digits</p><p className="mt-1 text-xl font-semibold tabular-nums">{strongEven}</p></div>
             <div className="rounded-lg bg-[var(--panel-soft)] p-3"><p className="text-xs text-[var(--muted)]">Strong Odd digits</p><p className="mt-1 text-xl font-semibold tabular-nums">{strongOdd}</p></div>
+          </div>
+          <div className="mt-4 rounded-lg border border-[var(--border)] p-3">
+            <p className="text-xs font-semibold text-[var(--muted)]">LIVE FREQUENCY TREND · 1,000-TICK WINDOW</p>
+            <div className="mt-2 flex flex-wrap items-center gap-3 text-sm">
+              <span className={parityTrend === "DIGITEVEN" ? "font-semibold text-emerald-700" : parityTrend === "DIGITODD" ? "text-slate-500" : "text-slate-500"}>Even {parityTrend === "DIGITEVEN" ? "↑ Increasing" : parityTrend === "DIGITODD" ? "↓ Decreasing" : "— Neutral / collecting"}</span>
+              <span className={parityTrend === "DIGITODD" ? "font-semibold text-sky-700" : parityTrend === "DIGITEVEN" ? "text-slate-500" : "text-slate-500"}>Odd {parityTrend === "DIGITODD" ? "↑ Increasing" : parityTrend === "DIGITEVEN" ? "↓ Decreasing" : "— Neutral / collecting"}</span>
+            </div>
+            <p className="mt-2 text-[11px] text-[var(--muted)]">Trend compares the current balance with its reading five incoming ticks earlier. Changes below 0.2 percentage points are neutral.</p>
           </div>
           <p className="mt-4 text-xs text-[var(--muted)]">Strong digit threshold: 10% of the current observation window.</p>
         </section>
