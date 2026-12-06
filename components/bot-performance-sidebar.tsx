@@ -41,7 +41,7 @@ const EMPTY_PERFORMANCE: Performance = {
   currency: null,
 };
 
-type Props = { running: boolean; onToggleRun: () => void };
+type Props = { running: boolean; paused: boolean; started: boolean; contractOpen: boolean; ticks: number | null; duration: number; result: "won" | "lost" | null; onStartRun: () => void; onStopRun: () => void; onTogglePause: () => void };
 
 function amount(value: number, currency: string | null) {
   return `${Number(value ?? 0).toFixed(2)} ${currency ?? ""}`.trim();
@@ -51,7 +51,7 @@ function dateTime(value: string) {
   return new Date(value).toLocaleString();
 }
 
-export function BotPerformanceSidebar({ running, onToggleRun }: Props) {
+export function BotPerformanceSidebar({ running, paused, started, contractOpen, ticks, duration, result, onStartRun, onStopRun, onTogglePause }: Props) {
   const [collapsed, setCollapsed] = useState(false);
   const [collapsePreferenceLoaded, setCollapsePreferenceLoaded] = useState(false);
   const [tab, setTab] = useState<Tab>("summary");
@@ -155,14 +155,27 @@ export function BotPerformanceSidebar({ running, onToggleRun }: Props) {
 
   return <aside className="bot-performance-sidebar">
     <div className="bot-performance-topbar">
-      {!running && <button type="button" className="bot-performance-run" onClick={onToggleRun} title="Start the configured bot">
-        <span aria-hidden="true">▶</span> Run
-      </button>}
+      {!running && (!started || !contractOpen) ? <button type="button" className="bot-performance-run" onClick={onStartRun} title="Start the configured bot">
+        <span aria-hidden="true">▶</span> RUN
+      </button> : running ? <button type="button" className="bot-performance-run" onClick={onTogglePause} title={paused ? "Resume automation" : "Pause automation"}>
+        {paused ? "RESUME" : "PAUSE"}
+      </button> : <span className="bot-performance-run" aria-label="Automation stopped">STOPPED</span>}
       <div className="bot-performance-speed">
-        <span><small>Automation</small><strong>{running ? "RUNNING" : "STOPPED"}</strong></span>
+        <span><small>Automation</small><strong>{running ? (paused ? "PAUSED" : "RUNNING") : contractOpen ? "SETTLING" : "STOPPED"}</strong></span>
       </div>
-      <button type="button" className="bot-performance-collapse" onClick={() => setCollapsed(true)} aria-label="Collapse bot performance panel" aria-expanded="true" title="Collapse performance panel">›</button>
+      {running && <button type="button" className="bot-performance-run" onClick={onStopRun} title="Stop new purchases">STOP</button>}
+      <button type="button" className="bot-performance-collapse" onClick={() => setCollapsed(true)} aria-label="Collapse performance panel" aria-expanded="true" title="Collapse performance panel">›</button>
     </div>
+    {started && <div className="px-3 pb-3">
+      <div className="h-3 overflow-hidden rounded-full bg-slate-200" role="progressbar" aria-label="Contract execution progress" aria-valuemin={0} aria-valuemax={100}
+        aria-valuenow={result ? 100 : ticks === null ? undefined : Math.round(Math.min(ticks, duration) / Math.max(1, duration) * 100)}>
+        <div className={`h-full rounded-full transition-all duration-300 ${result === "won" ? "bg-emerald-500" : result === "lost" ? "bg-rose-500" : "bg-sky-500"} ${contractOpen && ticks === null ? "w-1/3 animate-pulse" : ""}`}
+          style={{ width: contractOpen && ticks === null ? undefined : `${result ? 100 : Math.round(Math.min(ticks ?? 0, duration) / Math.max(1, duration) * 100)}%` }} />
+      </div>
+      <p className="mt-1 text-center text-[10px] text-[var(--muted)]">
+        {result ? (result === "won" ? "Contract settled · profit" : "Contract settled · loss") : contractOpen ? `Contract progress · ${ticks ?? 0}/${duration} ticks` : running && paused ? "Paused · monitoring any open contract" : "Waiting for next contract"}
+      </p>
+    </div>}
 
     <div className="bot-performance-tabs" role="tablist" aria-label="Bot activity">
       {(["summary", "transactions", "journal"] as const).map((value) => <button key={value} type="button" role="tab" aria-selected={tab === value}
