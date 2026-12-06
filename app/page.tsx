@@ -101,6 +101,22 @@ export default function Home() {
     if (sideStrong <= oppositeStrong) return null;
     return greenSide;
   }, [ranked, strongEven, strongOdd, strongDigitMinimum, total, parityTrend]);
+  // First-entry trigger: exactly 3 or 4 opposite-parity digits, followed by
+  // the locked direction. Five or more opposite digits are rejected.
+  const strategyEntrySignal = useMemo(() => {
+    const ticks = market.ticks;
+    if (ticks.length < 4) return null;
+    const currentParity = ticks[ticks.length - 1].digit % 2;
+    const precedingParity = 1 - currentParity;
+    let precedingRun = 0;
+    for (let index = ticks.length - 2; index >= 0; index -= 1) {
+      if (ticks[index].digit % 2 !== precedingParity) break;
+      precedingRun += 1;
+    }
+    if (precedingRun !== 3 && precedingRun !== 4) return null;
+    return currentParity === 0 ? "DIGITEVEN" as const : "DIGITODD" as const;
+  }, [market.ticks]);
+  const strategyTickEpoch = Number(market.latestTick?.epoch ?? 0);
 
   return <main className="mx-auto min-h-screen w-full max-w-[1440px] px-4 py-6 sm:px-6 lg:px-8">
     <header className="flex flex-col justify-between gap-5 border-b border-[var(--border)] pb-6 sm:flex-row sm:items-center">
@@ -330,6 +346,8 @@ export default function Home() {
               mode={mode}
               tradeSide={tradeSide}
               strategyDirection={strategyDirection}
+              strategyEntrySignal={strategyEntrySignal}
+              strategyTickEpoch={strategyTickEpoch}
               runCommand={runCommand}
               onRunStateChange={setBotRunning}
               onExecutionUiStateChange={updateExecutionUi}
