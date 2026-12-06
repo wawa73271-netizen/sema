@@ -24,6 +24,8 @@ function Metric({ label, value, note }: { label: string; value: string; note: st
 export default function Home() {
   const [activeTab, setActiveTab] = useState<Tab>("analyzer");
   const [stake, setStake] = useState("0.35");
+  const [stake2, setStake2] = useState("0.70");
+  const [candleInterval, setCandleInterval] = useState("1");
   const [targetProfit, setTargetProfit] = useState("");
   const [stopLoss, setStopLoss] = useState("");
   const [durationTicks, setDurationTicks] = useState("1");
@@ -51,12 +53,21 @@ export default function Home() {
   const strongOdd = total ? market.stats.filter((x) => x.digit % 2 === 1 && x.count >= strongDigitMinimum).length : 0;
   const strategySignal = useMemo(() => {
     if (total < 1000) return null;
-    const mostFrequent = ranked[0];
-    if (!mostFrequent) return null;
-    if (mostFrequent.digit % 2 === 0 && strongEven > strongOdd) return "DIGITEVEN" as const;
-    if (mostFrequent.digit % 2 === 1 && strongOdd > strongEven) return "DIGITODD" as const;
-    return null;
-  }, [ranked, strongEven, strongOdd, total]);
+    const green = ranked[0];
+    const blue = ranked[1];
+    if (!green || green.count < 100) return null;
+
+    // Green is mandatory. Blue is included as a second supporting digit only
+    // when it belongs to the same Even/Odd group; a tie always remains WAIT.
+    const greenSide = green.digit % 2 === 0 ? "DIGITEVEN" as const : "DIGITODD" as const;
+    const greenBlueGroup = [green, blue].filter((item): item is (typeof green) => Boolean(item) &&
+      item.count >= strongDigitMinimum && item.digit % 2 === green.digit % 2);
+    const greenSideEligible = greenBlueGroup.some((item) => item.digit === green.digit);
+    if (!greenSideEligible) return null;
+    const sideStrong = greenSide === "DIGITEVEN" ? strongEven : strongOdd;
+    const oppositeStrong = greenSide === "DIGITEVEN" ? strongOdd : strongEven;
+    return sideStrong > oppositeStrong ? greenSide : null;
+  }, [ranked, strongEven, strongOdd, strongDigitMinimum, total]);
   return <main className="mx-auto min-h-screen w-full max-w-[1440px] px-4 py-6 sm:px-6 lg:px-8">
     <header className="flex flex-col justify-between gap-5 border-b border-[var(--border)] pb-6 sm:flex-row sm:items-center">
       <div className="flex items-center gap-3">
@@ -191,67 +202,66 @@ export default function Home() {
         <div className="bot-builder-main">
         <div className="bot-builder-canvas">
         <BotBuilderWorkspace>
-        <BotWidget id="trade-parameters" title="Trade setup">
+        <BotWidget id="trade-parameters" title="Trade parameter">
           <div className="bot-block-body">
+            <div className="bot-row"><span>Provider / Source:</span><strong>Deriv</strong></div>
+            <div className="bot-row"><span>Market category:</span><strong>Continuous Indices</strong></div>
             <div className="bot-row">
-              <label htmlFor="active-market">Market:</label>
-              <select id="active-market" aria-label="Market" value={market.selectedSymbol} onChange={(event) => market.setSelectedSymbol(event.target.value)} disabled={!market.markets.length || botRunning} className="bot-select bot-select-wide">
+              <label htmlFor="active-market">Volatility market:</label>
+              <select id="active-market" aria-label="Volatility market" value={market.selectedSymbol} onChange={(event) => market.setSelectedSymbol(event.target.value)} disabled={!market.markets.length || botRunning} className="bot-select bot-select-wide">
                 {market.markets.length ? market.markets.map((item) => <option key={item.symbol} value={item.symbol}>{item.name}</option>) : <option value="">Loading markets…</option>}
               </select>
             </div>
+            <div className="bot-row"><span>Trade type:</span><strong>Digit</strong></div>
             <div className="bot-row">
-              <span>How it works:</span>
-              <span className="bot-note">Run repeats your choice. Strategy waits for a signal.</span>
-            </div>
-            <div className="bot-row">
-              <label htmlFor="trade-side">Trade:</label>
-              <select id="trade-side" aria-label="Trade side" value={tradeSide} onChange={(event) => setTradeSide(event.target.value as "DIGITEVEN" | "DIGITODD")} disabled={botRunning} className="bot-select">
-                <option value="DIGITEVEN">Even</option>
-                <option value="DIGITODD">Odd</option>
+              <label htmlFor="trade-side">Even / Odd:</label>
+              <select id="trade-side" aria-label="Even or Odd" value={tradeSide} onChange={(event) => setTradeSide(event.target.value as "DIGITEVEN" | "DIGITODD")} disabled={botRunning} className="bot-select">
+                <option value="DIGITEVEN">Even</option><option value="DIGITODD">Odd</option>
               </select>
             </div>
-            <p className="bot-note">The bot asks before it starts and only places one trade at a time.</p>
+            <div className="bot-row">
+              <label htmlFor="candle-interval">Candle interval:</label>
+              <select id="candle-interval" value={candleInterval} onChange={(event) => setCandleInterval(event.target.value)} disabled={botRunning} className="bot-select">
+                <option value="1">1</option><option value="5">5</option><option value="15">15</option><option value="30">30</option><option value="60">60</option>
+              </select>
+            </div>
+            <p className="bot-note">The live analyzer currently evaluates tick data; this interval is saved as a bot setting and does not convert the analyzer to candle data.</p>
           </div>
         </BotWidget>
 
-        <BotWidget id="run-once" title="Bot settings">
+        <BotWidget id="run-once" title="Run once at start">
           <div className="bot-block-body">
+            <label className="bot-row"><span>Target profit</span>
+              <input aria-label="Target profit" type="number" min="0.01" step="0.01" value={targetProfit} onChange={(event) => setTargetProfit(event.target.value)} placeholder="Not set" disabled={botRunning} className="bot-number" />
+            </label>
+            <label className="bot-row"><span>Stop loss</span>
+              <input aria-label="Stop loss" type="number" min="0.01" step="0.01" value={stopLoss} onChange={(event) => setStopLoss(event.target.value)} placeholder="Not set" disabled={botRunning} className="bot-number" />
+            </label>
+            <label className="bot-row"><span>Stake 1</span>
+              <input aria-label="Stake 1" type="number" min="0.35" step="0.01" value={stake} onChange={(event) => setStake(event.target.value)} disabled={botRunning} className="bot-number" />
+              <span className="bot-note">Minimum 0.35</span>
+            </label>
+            <label className="bot-row"><span>Stake 2</span>
+              <input aria-label="Stake 2" type="number" min="0.35" step="0.01" value={stake2} onChange={(event) => setStake2(event.target.value)} disabled={botRunning} className="bot-number" />
+              <span className="bot-note">Used after one loss</span>
+            </label>
             <div className="bot-row">
               <label htmlFor="execution-mode">Mode:</label>
               <select id="execution-mode" value={mode} onChange={(event) => setMode(event.target.value as Mode)} disabled={botRunning} className="bot-select">
                 <option value="run">RUN</option><option value="strategy">Strategy</option>
               </select>
             </div>
-            <label className="bot-row">
-              <span>Set Loss to</span>
-              <input aria-label="Stop loss" type="number" min="0.01" step="0.01" value={stopLoss} onChange={(event) => setStopLoss(event.target.value)} placeholder="Not set" disabled={botRunning} className="bot-number" />
-            </label>
-            <label className="bot-row">
-              <span>Set Target Profit to</span>
-              <input aria-label="Target profit" type="number" min="0.01" step="0.01" value={targetProfit} onChange={(event) => setTargetProfit(event.target.value)} placeholder="Not set" disabled={botRunning} className="bot-number" />
-            </label>
-            <label className="bot-row">
-              <span>Set Stake to</span>
-              <input aria-label="Stake" type="number" min="0.35" step="0.01" value={stake} onChange={(event) => setStake(event.target.value)} disabled={botRunning} className="bot-number" />
-              <span className="bot-note">minimum 0.35</span>
-            </label>
-            <label className="bot-row">
-              <span>After a loss:</span>
-              <span className="bot-note">Double the stake. Reset after a win. Stop after two losses.</span>
-            </label>
+            <p className="bot-note">Stake 1 is used first; Stake 2 follows a loss; a win resets to Stake 1. A second consecutive loss stops automation.</p>
           </div>
         </BotWidget>
 
         <BotWidget id="trade-options" title="Trade options">
           <div className="bot-block-body">
             <div className="bot-row">
-              <label htmlFor="duration-ticks">Duration:</label>
-              <span>Ticks</span>
+              <label htmlFor="duration-ticks">Duration:</label><span>Ticks</span>
               <select id="duration-ticks" value={durationTicks} onChange={(event) => setDurationTicks(event.target.value)} disabled={botRunning} className="bot-select">
                 <option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="5">5</option><option value="10">10</option><option value="15">15</option><option value="20">20</option><option value="30">30</option><option value="50">50</option><option value="100">100</option>
               </select>
-              <span>Stake:</span>
-              <strong>{accountBalance?.currency ?? "—"}</strong>
             </div>
           </div>
         </BotWidget>
@@ -264,6 +274,7 @@ export default function Home() {
             <DerivAccountPanel
               symbol={market.selectedSymbol}
               stake={stake}
+              stake2={stake2}
               targetProfit={targetProfit}
               stopLoss={stopLoss}
               durationTicks={durationTicks}
@@ -290,7 +301,7 @@ export default function Home() {
           </section>
         </div>
         <section className="bot-support-panel">
-          <BotPersistencePanel disabled={botRunning} stake={stake} setStake={setStake} targetProfit={targetProfit} setTargetProfit={setTargetProfit} stopLoss={stopLoss} setStopLoss={setStopLoss} durationTicks={durationTicks} setDurationTicks={setDurationTicks} contractType={tradeSide} setContractType={setTradeSide} symbol={market.selectedSymbol} setSymbol={market.setSelectedSymbol} mode={mode} setMode={setMode} />
+          <BotPersistencePanel disabled={botRunning} stake={stake} setStake={setStake} stake2={stake2} setStake2={setStake2} candleInterval={candleInterval} setCandleInterval={setCandleInterval} targetProfit={targetProfit} setTargetProfit={setTargetProfit} stopLoss={stopLoss} setStopLoss={setStopLoss} durationTicks={durationTicks} setDurationTicks={setDurationTicks} contractType={tradeSide} setContractType={setTradeSide} symbol={market.selectedSymbol} setSymbol={market.setSelectedSymbol} mode={mode} setMode={setMode} />
         </section>
         </div>
       </div>
