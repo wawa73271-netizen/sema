@@ -25,6 +25,7 @@ export default function Home() {
   const [activeTab, setActiveTab] = useState<Tab>("analyzer");
   const [stake, setStake] = useState("0.35");
   const [stake2, setStake2] = useState("0.70");
+  const [maxConsecutiveLosses, setMaxConsecutiveLosses] = useState("2");
   const [candleInterval, setCandleInterval] = useState("1");
   const [targetProfit, setTargetProfit] = useState("");
   const [stopLoss, setStopLoss] = useState("");
@@ -246,12 +247,18 @@ export default function Home() {
               <span className="bot-note">Used after one loss</span>
             </label>
             <div className="bot-row">
+              <label htmlFor="max-consecutive-losses">Stop after consecutive losses:</label>
+              <select id="max-consecutive-losses" aria-label="Stop after consecutive losses" value={maxConsecutiveLosses} onChange={(event) => setMaxConsecutiveLosses(event.target.value)} disabled={botRunning} className="bot-select">
+                <option value="1">1 loss</option><option value="2">2 losses</option><option value="3">3 losses</option><option value="4">4 losses</option><option value="5">5 losses</option><option value="10">10 losses</option><option value="15">15 losses</option><option value="20">20 losses</option>
+              </select>
+            </div>
+            <div className="bot-row">
               <label htmlFor="execution-mode">Mode:</label>
               <select id="execution-mode" value={mode} onChange={(event) => setMode(event.target.value as Mode)} disabled={botRunning} className="bot-select">
                 <option value="run">RUN</option><option value="strategy">Strategy</option>
               </select>
             </div>
-            <p className="bot-note">Stake 1 is used first; Stake 2 follows a loss; a win resets to Stake 1. A second consecutive loss stops automation.</p>
+            <p className="bot-note">Stake 1 is used first; Stake 2 follows a loss; a win resets to Stake 1. Automation stops at your selected consecutive-loss limit.</p>
           </div>
         </BotWidget>
 
@@ -275,6 +282,7 @@ export default function Home() {
               symbol={market.selectedSymbol}
               stake={stake}
               stake2={stake2}
+              maxConsecutiveLosses={maxConsecutiveLosses}
               targetProfit={targetProfit}
               stopLoss={stopLoss}
               durationTicks={durationTicks}
@@ -296,12 +304,12 @@ export default function Home() {
           <section className="bot-support-panel">
             <h3 className="font-semibold text-slate-900">Before you run the bot</h3>
             <p className="mt-1 text-xs text-slate-600">Strategy watches the last 1,000 ticks and waits for a signal.</p>
-            <p className="mt-3 rounded bg-amber-50 p-2 text-xs text-amber-900">Check your stake and limits before starting. The bot stops after two losses or if your balance is too low. You’ll confirm before any real-money run.</p>
+            <p className="mt-3 rounded bg-amber-50 p-2 text-xs text-amber-900">Check your stake and limits before starting. The bot stops at your selected consecutive-loss limit or if your balance is too low. You’ll confirm before any real-money run.</p>
             <p className="mt-3 text-xs text-slate-600">The bot stops if you disconnect or reload the page.</p>
           </section>
         </div>
         <section className="bot-support-panel">
-          <BotPersistencePanel disabled={botRunning} stake={stake} setStake={setStake} stake2={stake2} setStake2={setStake2} candleInterval={candleInterval} setCandleInterval={setCandleInterval} targetProfit={targetProfit} setTargetProfit={setTargetProfit} stopLoss={stopLoss} setStopLoss={setStopLoss} durationTicks={durationTicks} setDurationTicks={setDurationTicks} contractType={tradeSide} setContractType={setTradeSide} symbol={market.selectedSymbol} setSymbol={market.setSelectedSymbol} mode={mode} setMode={setMode} />
+          <BotPersistencePanel disabled={botRunning} stake={stake} setStake={setStake} stake2={stake2} setStake2={setStake2} maxConsecutiveLosses={maxConsecutiveLosses} setMaxConsecutiveLosses={setMaxConsecutiveLosses} candleInterval={candleInterval} setCandleInterval={setCandleInterval} targetProfit={targetProfit} setTargetProfit={setTargetProfit} stopLoss={stopLoss} setStopLoss={setStopLoss} durationTicks={durationTicks} setDurationTicks={setDurationTicks} contractType={tradeSide} setContractType={setTradeSide} symbol={market.selectedSymbol} setSymbol={market.setSelectedSymbol} mode={mode} setMode={setMode} />
         </section>
         </div>
       </div>
