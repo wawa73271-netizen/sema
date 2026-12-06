@@ -30,8 +30,6 @@ type Props = {
   mode: "run" | "strategy";
   tradeSide: DigitContractType;
   strategyDirection: DigitContractType | null;
-  strategyEntrySignal: DigitContractType | null;
-  latestTickEpoch: number | null;
   runCommand: RunCommand | null;
   onRunStateChange: (running: boolean) => void;
   onExecutionUiStateChange: (state: ExecutionUiState) => void;
@@ -46,7 +44,7 @@ function accountTypeLabel(accountType: string): "Demo" | "Real" {
   return accountType.toLowerCase().includes("real") ? "Real" : "Demo";
 }
 
-export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses, targetProfit, stopLoss, durationTicks, mode, tradeSide, strategyDirection, strategyEntrySignal, latestTickEpoch, runCommand, onRunStateChange, onExecutionUiStateChange, onConnectionStatusChange, onLoginStateChange, onChooseAccountRequired, onLoginError, onBalanceChange }: Props) {
+export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses, targetProfit, stopLoss, durationTicks, mode, tradeSide, strategyDirection, runCommand, onRunStateChange, onExecutionUiStateChange, onConnectionStatusChange, onLoginStateChange, onChooseAccountRequired, onLoginError, onBalanceChange }: Props) {
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [accountId, setAccountId] = useState("");
   const derivAppIdRef = useRef("");
@@ -94,7 +92,6 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
   const autoTradeInFlightRef = useRef(false);
   const consecutiveLossesRef = useRef(0);
   const sessionProfitRef = useRef(0);
-  const lastStrategyTriggerEpochRef = useRef<number | null>(null);
   const activeContractRef = useRef("");
   const activeTradeRef = useRef<{ automated: boolean; stake: number; side: DigitContractType } | null>(null);
   const startAutomaticRunRef = useRef<() => Promise<void>>(async () => {});
@@ -437,7 +434,6 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     autoConfigRef.current = null;
     autoProposalRef.current = null;
     autoTradeInFlightRef.current = false;
-    lastStrategyTriggerEpochRef.current = null;
     const sessionId = sessionIdRef.current;
     if (sessionId) {
       try {
@@ -464,7 +460,6 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     setAutoPaused(true);
     autoProposalRef.current = null;
     autoTradeInFlightRef.current = false;
-    lastStrategyTriggerEpochRef.current = null;
     setExecutionMessage("Automation paused. Any purchased contract will still be monitored to settlement.");
   }
 
@@ -474,8 +469,9 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     setAutoPaused(false);
     setExecutionMessage("Automation resumed.");
     const config = autoConfigRef.current;
-    if (config?.mode === "run" && !activeContractRef.current && !pendingBuyRef.current) {
-      requestAutomatedProposal(config.side, config.currentStake);
+    if (config && !activeContractRef.current && !pendingBuyRef.current) {
+      const nextSide = config.mode === "strategy" ? config.strategySide : config.side;
+      if (nextSide) requestAutomatedProposal(nextSide, config.currentStake);
     }
   }
 
@@ -543,7 +539,6 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     autoTradeInFlightRef.current = false;
     consecutiveLossesRef.current = 0;
     sessionProfitRef.current = 0;
-    lastStrategyTriggerEpochRef.current = null;
     autoPausedRef.current = false;
     setAutoPaused(false);
     setHasStartedRun(true);
@@ -552,6 +547,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     try {
       const sessionReady = ensureTradingSession();
       if (mode === "run") requestAutomatedProposal(tradeSide, amount);
+      else if (strategyDirection) requestAutomatedProposal(strategyDirection, amount);
       await sessionReady;
       if (!autoRunningRef.current) {
         const stoppedSessionId = sessionIdRef.current;
@@ -590,22 +586,12 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     const config = autoConfigRef.current;
     if (!autoRunningRef.current || autoPausedRef.current || config?.mode !== "strategy" ||
       config.strategySide || !strategyDirection) return;
-    // Start monitoring immediately; capture the first valid initial direction
-    // once the rolling 1,000-tick analysis is ready. Never change it mid-run.
+    // Lock the first valid 1,000-tick direction once, then place Trade 1 immediately.
+    // The locked side is reused for every subsequent trade in this Strategy run.
     config.strategySide = strategyDirection;
-    setExecutionMessage(`Strategy direction locked: ${strategyDirection === "DIGITEVEN" ? "EVEN" : "ODD"}. Monitoring for the entry pattern.`);
+    setExecutionMessage(`Strategy direction locked: ${strategyDirection === "DIGITEVEN" ? "EVEN" : "ODD"}. Preparing the first trade.`);
+    requestAutomaticProposalRef.current(strategyDirection, config.currentStake);
   }, [strategyDirection, autoRunning, autoPaused]);
-
-  useEffect(() => {
-    const config = autoConfigRef.current;
-    if (!autoRunningRef.current || autoPausedRef.current || config?.mode !== "strategy" ||
-      !config.strategySide || strategyEntrySignal !== config.strategySide || latestTickEpoch === null ||
-      lastStrategyTriggerEpochRef.current === latestTickEpoch) return;
-    // The locked initial direction is matched against the newest opposite-parity
-    // run. No rolling frequency/trend re-analysis is performed for later trades.
-    lastStrategyTriggerEpochRef.current = latestTickEpoch;
-    requestAutomaticProposalRef.current(config.strategySide, config.currentStake);
-  }, [strategyEntrySignal, latestTickEpoch]);
   async function settleContract(contract: Record<string, unknown>) {
     const contractId = String(contract.contract_id ?? "");
     if (!contractId || settledContractsRef.current.has(contractId)) return;
@@ -674,12 +660,16 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
             await finishAutomaticRun("Automation stopped after " + config.maxConsecutiveLosses + " consecutive losses.");
           } else {
             config.currentStake = config.secondStake;
-            if (config.mode === "run" && !autoPausedRef.current) requestAutomatedProposal(config.side, config.currentStake);
+            const nextSide = config.mode === "strategy" ? config.strategySide : config.side;
+            if (!autoPausedRef.current && nextSide) requestAutomatedProposal(nextSide, config.currentStake);
+            else if (!nextSide) await finishAutomaticRun("Strategy direction was not locked.", "error");
           }
         } else if (status === "won") {
           consecutiveLossesRef.current = 0;
           config.currentStake = config.baseStake;
-          if (config.mode === "run" && !autoPausedRef.current) requestAutomatedProposal(config.side, config.currentStake);
+          const nextSide = config.mode === "strategy" ? config.strategySide : config.side;
+          if (!autoPausedRef.current && nextSide) requestAutomatedProposal(nextSide, config.currentStake);
+          else if (!nextSide) await finishAutomaticRun("Strategy direction was not locked.", "error");
         } else {
           await finishAutomaticRun("Automation stopped after an unexpected " + status + " settlement.", "error");
         }
