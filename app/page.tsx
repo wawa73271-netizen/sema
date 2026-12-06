@@ -87,7 +87,15 @@ export default function Home() {
     const blue = ranked[1];
     if (!green || green.count < 100) return null;
 
+    // A tie for the highest frequency is acceptable when every tied digit
+    // belongs to the same parity. If the tie spans Even and Odd, there is
+    // no unambiguous leading side, so wait for the ranking to separate.
+    const leadingDigits = ranked.filter((item) => item.count === green.count);
+    const leadingParities = new Set(leadingDigits.map((item) => item.digit % 2));
+    if (leadingParities.size > 1) return null;
+
     // The frequency filter establishes the permitted trade direction.
+    // Same-parity ties remain eligible because they agree on this side.
     const greenSide = green.digit % 2 === 0 ? "DIGITEVEN" as const : "DIGITODD" as const;
     // Require the higher-frequency side to be gaining in the live rolling window.
     if (parityTrend !== greenSide) return null;
