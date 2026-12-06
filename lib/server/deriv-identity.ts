@@ -262,7 +262,6 @@ export async function establishSupabaseSession(
     },
   });
   const { error } = await supabase.auth.verifyOtp({
-    email: identity.email,
     token_hash: identity.tokenHash,
     type: "magiclink",
   });
