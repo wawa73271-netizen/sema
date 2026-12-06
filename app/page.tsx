@@ -344,7 +344,8 @@ export default function Home() {
               durationTicks={durationTicks}
               mode={mode}
               tradeSide={tradeSide}
-              strategyDirection={strategyDirection}\n              strategyEntrySignal={strategyEntrySignal}
+              strategyDirection={strategyDirection}
+              strategyEntrySignal={strategyEntrySignal}
               latestTickEpoch={market.latestTick?.epoch ?? null}
               runCommand={runCommand}
               onRunStateChange={setBotRunning}
