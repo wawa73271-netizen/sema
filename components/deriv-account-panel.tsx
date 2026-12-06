@@ -14,7 +14,8 @@ const STATEMENT_REQ_ID = 9202;
 const OPEN_CONTRACT_REQ_ID = 9203;
 const AUTO_PROPOSAL_REQ_ID = 9301;
 type PendingBuy = { side: DigitContractType; proposalId: string; price: number; stake: number; currency: string; symbol: string; sentAt: number; rowId: string; sessionId: string; automated: boolean };
-type RunCommand = { id: number; action: "start" | "stop" };
+type RunCommand = { id: number; action: "start" | "stop" | "pause" | "resume" };
+type ExecutionUiState = { started: boolean; running: boolean; paused: boolean; contractOpen: boolean; ticks: number | null; duration: number; result: "won" | "lost" | null };
 type RunConfig = { baseStake: number; secondStake: number; currentStake: number; maxConsecutiveLosses: number; duration: number; mode: "run" | "strategy"; side: DigitContractType; targetProfit: number | null; stopLoss: number | null; symbol: string };
 type AutoProposal = { side: DigitContractType; stake: number };
 type ConnectionStatus = "connected" | "connecting" | "error" | "disconnected";
@@ -32,6 +33,7 @@ type Props = {
   latestTickEpoch: number | null;
   runCommand: RunCommand | null;
   onRunStateChange: (running: boolean) => void;
+  onExecutionUiStateChange: (state: ExecutionUiState) => void;
   onConnectionStatusChange: (status: ConnectionStatus) => void;
   onLoginStateChange: (loggedIn: boolean) => void;
   onChooseAccountRequired: () => void;
@@ -43,7 +45,7 @@ function accountTypeLabel(accountType: string): "Demo" | "Real" {
   return accountType.toLowerCase().includes("real") ? "Real" : "Demo";
 }
 
-export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses, targetProfit, stopLoss, durationTicks, mode, tradeSide, strategySignal, latestTickEpoch, runCommand, onRunStateChange, onConnectionStatusChange, onLoginStateChange, onChooseAccountRequired, onLoginError, onBalanceChange }: Props) {
+export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses, targetProfit, stopLoss, durationTicks, mode, tradeSide, strategySignal, latestTickEpoch, runCommand, onRunStateChange, onExecutionUiStateChange, onConnectionStatusChange, onLoginStateChange, onChooseAccountRequired, onLoginError, onBalanceChange }: Props) {
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [accountId, setAccountId] = useState("");
   const derivAppIdRef = useRef("");
@@ -94,6 +96,10 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
   const startAutomaticRunRef = useRef<() => Promise<void>>(async () => {});
   const stopAutomaticRunRef = useRef<() => Promise<void>>(async () => {});
   const requestAutomaticProposalRef = useRef<(side: DigitContractType, amount: number) => void>(() => {});
+
+  useEffect(() => {
+    onExecutionUiStateChange({ started: hasStartedRun, running: autoRunning, paused: autoPaused, contractOpen: Boolean(activeContractId), ticks: executionProgress.ticks, duration: executionProgress.duration, result: executionProgress.result });
+  }, [hasStartedRun, autoRunning, autoPaused, activeContractId, executionProgress, onExecutionUiStateChange]);
 
   function setAutomaticRunning(running: boolean) {
     autoRunningRef.current = running;
@@ -554,6 +560,8 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     if (!runCommand || runCommand.id === processedRunCommandRef.current) return;
     processedRunCommandRef.current = runCommand.id;
     if (runCommand.action === "start") void startAutomaticRunRef.current();
+    else if (runCommand.action === "pause") pauseAutomaticRun();
+    else if (runCommand.action === "resume") resumeAutomaticRun();
     else void stopAutomaticRunRef.current();
   }, [runCommand]);
 
