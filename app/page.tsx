@@ -58,22 +58,34 @@ export default function Home() {
   const strongEven = total ? market.stats.filter((x) => x.digit % 2 === 0 && x.count >= strongDigitMinimum).length : 0;
   const strongOdd = total ? market.stats.filter((x) => x.digit % 2 === 1 && x.count >= strongDigitMinimum).length : 0;
   const strategySignal = useMemo(() => {
-    if (total < 1000) return null;
+    if (total < 1000 || market.ticks.length < 4) return null;
     const green = ranked[0];
     const blue = ranked[1];
     if (!green || green.count < 100) return null;
 
-    // Green is mandatory. Blue is included as a second supporting digit only
-    // when it belongs to the same Even/Odd group; a tie always remains WAIT.
+    // The frequency filter establishes the permitted trade direction.
     const greenSide = green.digit % 2 === 0 ? "DIGITEVEN" as const : "DIGITODD" as const;
     const greenBlueGroup = [green, blue].filter((item): item is NonNullable<typeof item> => Boolean(item) &&
       item.count >= strongDigitMinimum && item.digit % 2 === green.digit % 2);
-    const greenSideEligible = greenBlueGroup.some((item) => item.digit === green.digit);
-    if (!greenSideEligible) return null;
+    if (!greenBlueGroup.some((item) => item.digit === green.digit)) return null;
     const sideStrong = greenSide === "DIGITEVEN" ? strongEven : strongOdd;
     const oppositeStrong = greenSide === "DIGITEVEN" ? strongOdd : strongEven;
-    return sideStrong > oppositeStrong ? greenSide : null;
-  }, [ranked, strongEven, strongOdd, strongDigitMinimum, total]);
+    if (sideStrong <= oppositeStrong) return null;
+
+    // Trigger on the current target-parity tick after exactly 3 or 4
+    // consecutive opposite-parity ticks. No extra confirmation tick is needed.
+    const ticks = market.ticks;
+    const currentParity = ticks[ticks.length - 1].digit % 2;
+    const triggerSide = currentParity === 0 ? "DIGITEVEN" as const : "DIGITODD" as const;
+    if (triggerSide !== greenSide) return null;
+    const precedingParity = 1 - currentParity;
+    let precedingRun = 0;
+    for (let index = ticks.length - 2; index >= 0; index -= 1) {
+      if (ticks[index].digit % 2 !== precedingParity) break;
+      precedingRun += 1;
+    }
+    return precedingRun === 3 || precedingRun === 4 ? triggerSide : null;
+  }, [market.ticks, ranked, strongEven, strongOdd, strongDigitMinimum, total]);
   return <main className="mx-auto min-h-screen w-full max-w-[1440px] px-4 py-6 sm:px-6 lg:px-8">
     <header className="flex flex-col justify-between gap-5 border-b border-[var(--border)] pb-6 sm:flex-row sm:items-center">
       <div className="flex items-center gap-3">
