@@ -1094,11 +1094,11 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
           <button type="button" aria-label="Run bot" onClick={() => void startAutomaticRun()}
             disabled={executionBusy || !!pendingBuyRef.current || !!activeContractId}
             className="shrink-0 rounded-lg bg-emerald-400 px-4 py-2.5 text-xs font-bold text-slate-950 disabled:opacity-40">RUN</button>
-        ) : autoRunning ? (
+        ) : (
           <button type="button" aria-label={autoPaused ? "Resume bot" : "Pause bot"}
             onClick={autoPaused ? resumeAutomaticRun : pauseAutomaticRun}
             className="shrink-0 rounded-lg border border-amber-300 px-4 py-2.5 text-xs font-bold text-amber-100">{autoPaused ? "RESUME" : "PAUSE"}</button>
-undefined
+        )}
         {hasStartedRun && (
           <div className="min-w-0 flex-1" role="progressbar" aria-label="Contract execution progress"
             aria-valuemin={0} aria-valuemax={100}
