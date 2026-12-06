@@ -12,13 +12,13 @@ type SessionRow = {
   id: string; underlying_symbol: string; operating_mode: Mode; status: string;
   started_at: string | null; ended_at: string | null; currency: string | null;
 };
-type Props = { disabled: boolean; stake: string; setStake: (value: string) => void; stake2: string; setStake2: (value: string) => void; candleInterval: string; setCandleInterval: (value: string) => void; targetProfit: string; setTargetProfit: (value: string) => void; stopLoss: string; setStopLoss: (value: string) => void; durationTicks: string; setDurationTicks: (value: string) => void; contractType: "DIGITEVEN" | "DIGITODD"; setContractType: (value: "DIGITEVEN" | "DIGITODD") => void; symbol: string; setSymbol: (value: string) => void; mode: Mode; setMode: (value: Mode) => void };
+type Props = { disabled: boolean; stake: string; setStake: (value: string) => void; stake2: string; setStake2: (value: string) => void; maxConsecutiveLosses: string; setMaxConsecutiveLosses: (value: string) => void; candleInterval: string; setCandleInterval: (value: string) => void; targetProfit: string; setTargetProfit: (value: string) => void; stopLoss: string; setStopLoss: (value: string) => void; durationTicks: string; setDurationTicks: (value: string) => void; contractType: "DIGITEVEN" | "DIGITODD"; setContractType: (value: "DIGITEVEN" | "DIGITODD") => void; symbol: string; setSymbol: (value: string) => void; mode: Mode; setMode: (value: Mode) => void };
 
 function formatDate(value: string | null) {
   return value ? new Date(value).toLocaleString() : "Not started";
 }
 
-export function BotPersistencePanel({ disabled, stake, setStake, stake2, setStake2, candleInterval, setCandleInterval, targetProfit, setTargetProfit, stopLoss, setStopLoss, durationTicks, setDurationTicks, contractType, setContractType, symbol, setSymbol, mode, setMode }: Props) {
+export function BotPersistencePanel({ disabled, stake, setStake, stake2, setStake2, maxConsecutiveLosses, setMaxConsecutiveLosses, candleInterval, setCandleInterval, targetProfit, setTargetProfit, stopLoss, setStopLoss, durationTicks, setDurationTicks, contractType, setContractType, symbol, setSymbol, mode, setMode }: Props) {
   const [userId, setUserId] = useState<string | null>(null);
   const [configs, setConfigs] = useState<SavedConfig[]>([]);
   const [sessions, setSessions] = useState<SessionRow[]>([]);
@@ -70,8 +70,10 @@ export function BotPersistencePanel({ disabled, stake, setStake, stake2, setStak
     if (!userId || saving) return;
     const parsedStake = Number(stake);
     const parsedStake2 = Number(stake2);
+    const parsedLossLimit = Number(maxConsecutiveLosses);
     const parsedCandleInterval = Number(candleInterval);
     if (!Number.isFinite(parsedStake) || parsedStake < 0.35 || !Number.isFinite(parsedStake2) || parsedStake2 < 0.35) { setMessage("Stake 1 and Stake 2 must each be at least 0.35 in your account currency."); return; }
+    if (!Number.isSafeInteger(parsedLossLimit) || parsedLossLimit < 1 || parsedLossLimit > 20) { setMessage("Choose a consecutive-loss limit between 1 and 20."); return; }
     if (!Number.isSafeInteger(parsedCandleInterval) || parsedCandleInterval < 1) { setMessage("Choose a valid candle interval."); return; }
     if (!symbol) { setMessage("Select an available Volatility market before saving."); return; }
     setSaving(true); setMessage("");
@@ -80,8 +82,8 @@ export function BotPersistencePanel({ disabled, stake, setStake, stake2, setStak
         user_id: userId, name: configName.trim() || "My Even/Odd bot", underlying_symbol: symbol,
         stake: parsedStake, contract_type: contractType, operating_mode: mode, duration: Number(durationTicks), duration_unit: "t", amount_basis: "stake",
         strategy_settings: { strategy: "even_odd", observation_window: 1000, strong_digit_percent: 10,
-          strong_digit_minimum_count: 100, green_digit_required: true, blue_digit_support: true, tie_behavior: "wait", stake_2: parsedStake2, candle_interval: parsedCandleInterval, stake_progression: "stake_1_then_stake_2_reset_on_win_stop_after_two_losses",
-          max_consecutive_losses: 2, target_profit: targetProfit === "" ? null : Number(targetProfit),
+          strong_digit_minimum_count: 100, green_digit_required: true, blue_digit_support: true, tie_behavior: "wait", stake_2: parsedStake2, candle_interval: parsedCandleInterval, stake_progression: "stake_1_then_stake_2_reset_on_win",
+          max_consecutive_losses: parsedLossLimit, target_profit: targetProfit === "" ? null : Number(targetProfit),
           stop_loss: stopLoss === "" ? null : Number(stopLoss) },
       });
       if (error) throw error;
@@ -96,7 +98,7 @@ export function BotPersistencePanel({ disabled, stake, setStake, stake2, setStak
     const config = configs.find((item) => item.id === selectedConfigId);
     if (!config) return;
     const settings = config.strategy_settings ?? {};
-    setStake(String(config.stake)); setStake2(settings.stake_2 == null ? String(config.stake * 2) : String(settings.stake_2)); setCandleInterval(settings.candle_interval == null ? "1" : String(settings.candle_interval)); setMode(config.operating_mode); if (config.underlying_symbol) setSymbol(config.underlying_symbol);
+    setStake(String(config.stake)); setStake2(settings.stake_2 == null ? String(config.stake * 2) : String(settings.stake_2)); setMaxConsecutiveLosses(settings.max_consecutive_losses == null ? "2" : String(settings.max_consecutive_losses)); setCandleInterval(settings.candle_interval == null ? "1" : String(settings.candle_interval)); setMode(config.operating_mode); if (config.underlying_symbol) setSymbol(config.underlying_symbol);
     setTargetProfit(settings.target_profit == null ? "" : String(settings.target_profit));
     setStopLoss(settings.stop_loss == null ? "" : String(settings.stop_loss));
     setDurationTicks(String(config.duration ?? 1));
