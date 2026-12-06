@@ -60,7 +60,7 @@ export default function Home() {
     // Green is mandatory. Blue is included as a second supporting digit only
     // when it belongs to the same Even/Odd group; a tie always remains WAIT.
     const greenSide = green.digit % 2 === 0 ? "DIGITEVEN" as const : "DIGITODD" as const;
-    const greenBlueGroup = [green, blue].filter((item): item is (typeof green) => Boolean(item) &&
+    const greenBlueGroup = [green, blue].filter((item): item is NonNullable<typeof item> => Boolean(item) &&
       item.count >= strongDigitMinimum && item.digit % 2 === green.digit % 2);
     const greenSideEligible = greenBlueGroup.some((item) => item.digit === green.digit);
     if (!greenSideEligible) return null;
