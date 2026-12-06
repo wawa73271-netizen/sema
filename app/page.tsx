@@ -71,7 +71,7 @@ export default function Home() {
     // Compare the current rolling 1,000-tick balance with its value five
     // incoming ticks earlier, so rapid shifts and reversals are detected.
     const movement = snapshot.evenPercent - snapshots[0].evenPercent;
-    setParityTrend(movement >= 0.1 ? "DIGITEVEN" : movement <= -0.1 ? "DIGITODD" : "NEUTRAL");
+    setParityTrend(movement >= 0.2 ? "DIGITEVEN" : movement <= -0.2 ? "DIGITODD" : "NEUTRAL");
   }, [market.ticks, market.evenCount, market.oddCount, total]);
   const ranked = useMemo(() => [...market.stats].sort((a, b) => b.count - a.count), [market.stats]);
   const greenDigit = total ? ranked[0]?.digit : undefined;
@@ -236,7 +236,7 @@ export default function Home() {
               <span className={parityTrend === "DIGITEVEN" ? "font-semibold text-emerald-700" : parityTrend === "DIGITODD" ? "text-slate-500" : "text-slate-500"}>Even {parityTrend === "DIGITEVEN" ? "↑ Increasing" : parityTrend === "DIGITODD" ? "↓ Decreasing" : "— Neutral / collecting"}</span>
               <span className={parityTrend === "DIGITODD" ? "font-semibold text-sky-700" : parityTrend === "DIGITEVEN" ? "text-slate-500" : "text-slate-500"}>Odd {parityTrend === "DIGITODD" ? "↑ Increasing" : parityTrend === "DIGITEVEN" ? "↓ Decreasing" : "— Neutral / collecting"}</span>
             </div>
-            <p className="mt-2 text-[11px] text-[var(--muted)]">Trend compares the current balance with its reading five incoming ticks earlier. Changes below 0.1 percentage points are neutral.</p>
+            <p className="mt-2 text-[11px] text-[var(--muted)]">Trend compares the current balance with its reading five incoming ticks earlier. Changes below 0.2 percentage points are neutral.</p>
           </div>
           <p className="mt-4 text-xs text-[var(--muted)]">Strong digit threshold: 10% of the current observation window.</p>
         </section>
