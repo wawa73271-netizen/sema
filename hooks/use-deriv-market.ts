@@ -20,6 +20,9 @@ type DerivMessage = {
 
 export function useDerivMarket() {
   const socketRef = useRef<WebSocket | null>(null);
+  const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const reconnectAttemptsRef = useRef(0);
+  const intentionallyClosedRef = useRef(new WeakSet<WebSocket>());
   const requestIdRef = useRef(1);
   const subscriptionIdRef = useRef<string | null>(null);
   const marketRef = useRef<VolatilityMarket | null>(null);
@@ -38,13 +41,20 @@ export function useDerivMarket() {
 
   const connect = useCallback(() => {
     if (typeof window === "undefined") return;
-    socketRef.current?.close();
+    if (reconnectTimerRef.current) {
+      clearTimeout(reconnectTimerRef.current);
+      reconnectTimerRef.current = null;
+    }
+    const previousSocket = socketRef.current;
+    if (previousSocket) intentionallyClosedRef.current.add(previousSocket);
+    previousSocket?.close();
     setConnection("connecting");
     setError("");
     const socket = new WebSocket(DERIV_PUBLIC_WS);
     socketRef.current = socket;
 
     socket.onopen = () => {
+      reconnectAttemptsRef.current = 0;
       setConnection("connected");
       socket.send(JSON.stringify({ active_symbols: "full", req_id: requestIdRef.current++ }));
     };
@@ -83,12 +93,25 @@ export function useDerivMarket() {
       setConnection("error");
       setError("Could not connect to the Deriv public market-data service.");
     };
-    socket.onclose = () => setConnection("disconnected");
+    socket.onclose = () => {
+      if (socketRef.current !== socket) return;
+      if (intentionallyClosedRef.current.has(socket)) return;
+      setConnection("disconnected");
+      const delay = Math.min(30000, 1000 * (2 ** reconnectAttemptsRef.current));
+      reconnectAttemptsRef.current += 1;
+      reconnectTimerRef.current = setTimeout(() => connect(), delay);
+    };
   }, []);
 
   useEffect(() => {
+    const intentionallyClosed = intentionallyClosedRef.current;
     connect();
-    return () => socketRef.current?.close();
+    return () => {
+      if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
+      const socket = socketRef.current;
+      if (socket) intentionallyClosed.add(socket);
+      socket?.close();
+    };
   }, [connect]);
 
   useEffect(() => {

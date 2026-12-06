@@ -59,6 +59,9 @@ export function DerivAccountPanel({ symbol, stake, targetProfit, stopLoss, durat
   const chooseAccountRef = useRef(false);
   const [activeContractId, setActiveContractId] = useState("");
   const socketRef = useRef<WebSocket | null>(null);
+  const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const reconnectAttemptsRef = useRef(0);
+  const intentionallyClosedRef = useRef(new WeakSet<WebSocket>());
   const socketAccountIdRef = useRef("");
   const accountIdRef = useRef("");
   const selectedAccountRef = useRef<Account | undefined>(undefined);
@@ -681,6 +684,10 @@ export function DerivAccountPanel({ symbol, stake, targetProfit, stopLoss, durat
 
   async function connectAccountSocket(selectedAccountId = accountId) {
     if (!selectedAccountId) return;
+    if (reconnectTimerRef.current) {
+      clearTimeout(reconnectTimerRef.current);
+      reconnectTimerRef.current = null;
+    }
     setWsStatus("connecting");
     setContracts(null);
     setMessage("Preparing your account…");
@@ -695,11 +702,14 @@ export function DerivAccountPanel({ symbol, stake, targetProfit, stopLoss, durat
       const result = await response.json();
       if (!response.ok || !result.url) throw new Error(result.error ?? "Could not connect your account.");
       derivAppIdRef.current = String(result.app_id ?? "");
-      socketRef.current?.close();
+      const previousSocket = socketRef.current;
+      if (previousSocket) intentionallyClosedRef.current.add(previousSocket);
+      previousSocket?.close();
       const socket = new WebSocket(result.url);
       socketRef.current = socket;
       socketAccountIdRef.current = selectedAccountId;
       socket.onopen = () => {
+        reconnectAttemptsRef.current = 0;
         setWsStatus("connected");
         socket.send(JSON.stringify({ balance: 1, subscribe: 1, req_id: 1 }));
         requestContractCheck(socket, symbol);
@@ -713,12 +723,20 @@ export function DerivAccountPanel({ symbol, stake, targetProfit, stopLoss, durat
       };
       socket.onclose = () => {
         if (socketRef.current !== socket) return;
+        if (intentionallyClosedRef.current.has(socket)) return;
         setWsStatus("disconnected");
         if (autoRunningRef.current) void finishAutomaticRun("Connection closed. Bot stopped.", "error");
         if (pendingBuyRef.current) {
           if (buyGuardRef.current.currentState === "pending") buyGuardRef.current.markUncertain();
           setExecutionMessage("Connection lost before the trade was confirmed. Reconnect before trying again.");
         }
+        const delay = Math.min(30000, 1000 * (2 ** reconnectAttemptsRef.current));
+        reconnectAttemptsRef.current += 1;
+        setMessage("Connection lost. Reconnecting…");
+        reconnectTimerRef.current = setTimeout(() => {
+          reconnectTimerRef.current = null;
+          void connectAccountSocket(selectedAccountId);
+        }, delay);
       };
       socket.onmessage = (event) => {
         try {
@@ -847,6 +865,11 @@ export function DerivAccountPanel({ symbol, stake, targetProfit, stopLoss, durat
 
   async function disconnect() {
     if (autoRunningRef.current) await finishAutomaticRun("Bot stopped because you logged out.");
+    if (reconnectTimerRef.current) {
+      clearTimeout(reconnectTimerRef.current);
+      reconnectTimerRef.current = null;
+    }
+    if (socketRef.current) intentionallyClosedRef.current.add(socketRef.current);
     socketRef.current?.close();
     socketRef.current = null;
     socketAccountIdRef.current = "";
@@ -876,6 +899,11 @@ export function DerivAccountPanel({ symbol, stake, targetProfit, stopLoss, durat
       return;
     }
     if (!nextAccountId) return;
+    if (reconnectTimerRef.current) {
+      clearTimeout(reconnectTimerRef.current);
+      reconnectTimerRef.current = null;
+    }
+    if (socketRef.current) intentionallyClosedRef.current.add(socketRef.current);
     socketRef.current?.close();
     socketRef.current = null;
     socketAccountIdRef.current = "";
@@ -944,7 +972,11 @@ export function DerivAccountPanel({ symbol, stake, targetProfit, stopLoss, durat
 
   useEffect(() => { setQuotes({}); setProposalError(""); }, [stake, durationTicks, accountId]);
 
-  useEffect(() => () => socketRef.current?.close(), []);
+  useEffect(() => () => {
+    if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
+    if (socketRef.current) intentionallyClosedRef.current.add(socketRef.current);
+    socketRef.current?.close();
+  }, []);
 
   const selected = accounts.find((account) => account.account_id === accountId);
   accountIdRef.current = accountId;
