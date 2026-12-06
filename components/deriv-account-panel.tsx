@@ -394,7 +394,10 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     const socket = socketRef.current;
     const config = autoConfigRef.current;
     const currentAccount = selectedAccountRef.current;
-    if (!autoRunningRef.current || autoPausedRef.current || !config || autoTradeInFlightRef.current) return;
+    // Strategy signals are not queued while a proposal, purchase, or contract is active.
+    // After settlement clears these refs, the next qualifying tick can start the next trade.
+    if (!autoRunningRef.current || autoPausedRef.current || !config || autoTradeInFlightRef.current ||
+      pendingBuyRef.current || activeContractRef.current) return;
     if (!socket || socket.readyState !== WebSocket.OPEN || socketAccountIdRef.current !== accountIdRef.current) {
       void finishAutomaticRun("Connection lost.", "error");
       return;
