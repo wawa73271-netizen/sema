@@ -5,7 +5,7 @@ import { useEffect, useMemo, useState, type DragEvent, type MouseEvent, type Rea
 type WidgetProps = { id: string; title: string; children: ReactNode };
 type LayoutState = { order: string[]; hidden: string[] };
 
-const STORAGE_KEY = "sema-bot-builder-layout-v1";
+const STORAGE_KEY = "sema-bot-builder-layout-v2";
 
 export function BotWidget({ children }: WidgetProps) {
   return <>{children}</>;
