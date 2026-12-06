@@ -23,7 +23,7 @@ export async function GET() {
       response_type: "code",
       client_id: clientId,
       redirect_uri: redirectUri,
-      scope: "openid trade",
+      scope: "trade",
       state,
       code_challenge: challenge,
       code_challenge_method: "S256",
