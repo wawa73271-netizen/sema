@@ -60,6 +60,8 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
   const [executionBusy, setExecutionBusy] = useState(false);
   const [autoRunning, setAutoRunning] = useState(false);
   const sessionIdRef = useRef("");
+  const sessionUserIdRef = useRef("");
+  const sessionCreationPromiseRef = useRef<Promise<string> | null>(null);
   const chooseAccountRef = useRef(false);
   const [activeContractId, setActiveContractId] = useState("");
   const [hasStartedRun, setHasStartedRun] = useState(false);
@@ -213,19 +215,26 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
 
   async function ensureTradingSession(): Promise<string> {
     if (sessionIdRef.current) return sessionIdRef.current;
-    const supabase = createSupabaseClient();
-    const { data: { user }, error: userError } = await supabase.auth.getUser();
-    if (userError) throw userError;
-    if (!user) throw new Error("Login before placing a trade.");
-    const { data, error } = await supabase.from("bot_sessions").insert({
-      user_id: user.id, operating_mode: autoConfigRef.current?.mode ?? mode, underlying_symbol: autoConfigRef.current?.symbol ?? symbol, status: "running",
-      start_balance: selectedAccountRef.current?.balance ?? balanceRef.current, currency: selectedAccountRef.current?.currency ?? null,
-      started_at: new Date().toISOString(),
-      metadata: { execution: autoRunningRef.current ? "automatic_run" : "manual_confirmed_buy", duration: autoConfigRef.current?.duration ?? Number(durationTicks), duration_unit: "t", amount_basis: "stake" },
-    }).select("id").single();
-    if (error) throw error;
-    sessionIdRef.current = data.id;
-    return data.id;
+    if (sessionCreationPromiseRef.current) return sessionCreationPromiseRef.current;
+    const creation = (async () => {
+      const supabase = createSupabaseClient();
+      const { data: { user }, error: userError } = await supabase.auth.getUser();
+      if (userError) throw userError;
+      if (!user) throw new Error("Login before placing a trade.");
+      sessionUserIdRef.current = user.id;
+      const { data, error } = await supabase.from("bot_sessions").insert({
+        user_id: user.id, operating_mode: autoConfigRef.current?.mode ?? mode, underlying_symbol: autoConfigRef.current?.symbol ?? symbol, status: "running",
+        start_balance: selectedAccountRef.current?.balance ?? balanceRef.current, currency: selectedAccountRef.current?.currency ?? null,
+        started_at: new Date().toISOString(),
+        metadata: { execution: autoRunningRef.current ? "automatic_run" : "manual_confirmed_buy", duration: autoConfigRef.current?.duration ?? Number(durationTicks), duration_unit: "t", amount_basis: "stake" },
+      }).select("id").single();
+      if (error) throw error;
+      sessionIdRef.current = data.id;
+      return data.id;
+    })();
+    sessionCreationPromiseRef.current = creation;
+    try { return await creation; }
+    finally { if (sessionCreationPromiseRef.current === creation) sessionCreationPromiseRef.current = null; }
   }
 
   async function recordConfirmedBuy(buy: Record<string, unknown>, recovered = false) {
@@ -342,10 +351,11 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
         return;
       }
       const supabase = createSupabaseClient();
-      const { data: { user }, error: userError } = await supabase.auth.getUser();
-      if (userError || !user) throw userError ?? new Error("SEMA sign-in is required.");
+      const userId = sessionUserIdRef.current || (await supabase.auth.getUser()).data.user?.id;
+      if (!userId) throw new Error("SEMA sign-in is required.");
+      sessionUserIdRef.current = userId;
       const { data: row, error: rowError } = await supabase.from("trading_contracts").insert({
-        user_id: user.id, session_id: currentSessionId, contract_type: type, underlying_symbol: automated ? autoConfigRef.current?.symbol : symbol,
+        user_id: userId, session_id: currentSessionId, contract_type: type, underlying_symbol: automated ? autoConfigRef.current?.symbol : symbol,
         stake: amount, currency: currentAccount.currency, status: "pending",
         details: { proposal_id: quote.id, quote_ask_price: quote.askPrice, quote_received_at: new Date(quote.receivedAt).toISOString(), automated },
       }).select("id").single();
@@ -514,6 +524,8 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     if (!window.confirm(confirmation)) return;
 
     sessionIdRef.current = "";
+    sessionUserIdRef.current = "";
+    sessionCreationPromiseRef.current = null;
     lastPersistedBalanceRef.current = null;
     autoConfigRef.current = {
       baseStake: amount, secondStake: secondAmount, currentStake: amount, maxConsecutiveLosses: lossLimit, duration, mode, side: tradeSide,
@@ -530,7 +542,9 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     setExecutionProgress({ ticks: null, duration, result: null });
     setAutomaticRunning(true);
     try {
-      await ensureTradingSession();
+      const sessionReady = ensureTradingSession();
+      if (mode === "run") requestAutomatedProposal(tradeSide, amount);
+      await sessionReady;
       if (!autoRunningRef.current) {
         const stoppedSessionId = sessionIdRef.current;
         if (stoppedSessionId) {
@@ -543,8 +557,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
         }
         return;
       }
-      setExecutionMessage(mode === "run" ? "Bot started." : "Strategy is waiting for a signal.");
-      if (mode === "run") requestAutomatedProposal(tradeSide, amount);
+      setExecutionMessage(mode === "run" ? "Bot started. Preparing the first trade." : "Strategy is waiting for a signal.");
     } catch (error) {
       const reason = error instanceof Error ? error.message : "Could not start the bot.";
       if (autoRunningRef.current) await finishAutomaticRun(reason, "error");
