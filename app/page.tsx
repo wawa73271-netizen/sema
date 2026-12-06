@@ -81,23 +81,17 @@ export default function Home() {
   const strongDigitMinimum = Math.ceil(total * 0.1);
   const strongEven = total ? market.stats.filter((x) => x.digit % 2 === 0 && x.count >= strongDigitMinimum).length : 0;
   const strongOdd = total ? market.stats.filter((x) => x.digit % 2 === 1 && x.count >= strongDigitMinimum).length : 0;
-  const strategySignal = useMemo(() => {
-    if (total < 1000 || market.ticks.length < 4) return null;
+  // Statistical analysis is performed continuously for display/readiness,
+  // but Strategy mode captures this direction once when RUN is pressed.
+  const strategyDirection = useMemo(() => {
+    if (total < 1000) return null;
     const green = ranked[0];
     const blue = ranked[1];
     if (!green || green.count < 100) return null;
-
-    // A tie for the highest frequency is acceptable when every tied digit
-    // belongs to the same parity. If the tie spans Even and Odd, there is
-    // no unambiguous leading side, so wait for the ranking to separate.
     const leadingDigits = ranked.filter((item) => item.count === green.count);
     const leadingParities = new Set(leadingDigits.map((item) => item.digit % 2));
     if (leadingParities.size > 1) return null;
-
-    // The frequency filter establishes the permitted trade direction.
-    // Same-parity ties remain eligible because they agree on this side.
     const greenSide = green.digit % 2 === 0 ? "DIGITEVEN" as const : "DIGITODD" as const;
-    // Require the higher-frequency side to be gaining in the live rolling window.
     if (parityTrend !== greenSide) return null;
     const greenBlueGroup = [green, blue].filter((item): item is NonNullable<typeof item> => Boolean(item) &&
       item.count >= strongDigitMinimum && item.digit % 2 === green.digit % 2);
@@ -105,21 +99,24 @@ export default function Home() {
     const sideStrong = greenSide === "DIGITEVEN" ? strongEven : strongOdd;
     const oppositeStrong = greenSide === "DIGITEVEN" ? strongOdd : strongEven;
     if (sideStrong <= oppositeStrong) return null;
+    return greenSide;
+  }, [ranked, strongEven, strongOdd, strongDigitMinimum, total, parityTrend]);
 
-    // Trigger on the current target-parity tick after exactly 3 or 4
-    // consecutive opposite-parity ticks. No extra confirmation tick is needed.
+  // Entry detection is deliberately independent of the rolling statistics.
+  // The panel compares this sequence trigger with the direction locked at RUN.
+  const strategyEntrySignal = useMemo(() => {
     const ticks = market.ticks;
+    if (ticks.length < 4) return null;
     const currentParity = ticks[ticks.length - 1].digit % 2;
-    const triggerSide = currentParity === 0 ? "DIGITEVEN" as const : "DIGITODD" as const;
-    if (triggerSide !== greenSide) return null;
     const precedingParity = 1 - currentParity;
     let precedingRun = 0;
     for (let index = ticks.length - 2; index >= 0; index -= 1) {
       if (ticks[index].digit % 2 !== precedingParity) break;
       precedingRun += 1;
     }
-    return precedingRun === 3 || precedingRun === 4 ? triggerSide : null;
-  }, [market.ticks, ranked, strongEven, strongOdd, strongDigitMinimum, total, parityTrend]);
+    if (precedingRun !== 3 && precedingRun !== 4) return null;
+    return currentParity === 0 ? "DIGITEVEN" as const : "DIGITODD" as const;
+  }, [market.ticks]);
   return <main className="mx-auto min-h-screen w-full max-w-[1440px] px-4 py-6 sm:px-6 lg:px-8">
     <header className="flex flex-col justify-between gap-5 border-b border-[var(--border)] pb-6 sm:flex-row sm:items-center">
       <div className="flex items-center gap-3">
@@ -347,7 +344,7 @@ export default function Home() {
               durationTicks={durationTicks}
               mode={mode}
               tradeSide={tradeSide}
-              strategySignal={strategySignal}
+              strategyDirection={strategyDirection}\n              strategyEntrySignal={strategyEntrySignal}
               latestTickEpoch={market.latestTick?.epoch ?? null}
               runCommand={runCommand}
               onRunStateChange={setBotRunning}
