@@ -50,7 +50,10 @@ export async function getDerivSubjectHash(accessToken: string): Promise<string> 
   });
   const payload = await response.json();
   if (!response.ok || typeof payload?.sub !== "string" || !payload.sub) {
-    throw new Error("Deriv did not return a valid sign-in identity. Please retry.");
+    console.error("Deriv OIDC identity lookup failed", { status: response.status });
+    throw new Error(
+      "Deriv did not provide a stable user identity for this login. The OAuth app must support an identity claim before SEMA can finish signing you in.",
+    );
   }
   return hmac(`deriv-subject:${payload.sub}`);
 }
@@ -83,8 +86,16 @@ export async function getDerivAccounts(accessToken: string): Promise<DerivAccoun
 
 async function getMagicLink(admin: ReturnType<typeof getSupabaseAdmin>, email: string) {
   const link = await admin.auth.admin.generateLink({ type: "magiclink", email });
-  if (link.error || !link.data.properties?.hashed_token || !link.data.user?.id) {
-    throw new Error("Could not finish login. Please try again.");
+  if (link.error) {
+    console.error("SEMA login link generation failed", {
+      code: link.error.code,
+      message: link.error.message,
+    });
+    throw new Error(`Could not create your SEMA login session (Supabase Auth ${link.error.code ?? "error"}).`);
+  }
+  if (!link.data.properties?.hashed_token || !link.data.user?.id) {
+    console.error("SEMA login link generation returned incomplete data");
+    throw new Error("Supabase Auth did not return a valid SEMA login session.");
   }
   return { tokenHash: link.data.properties.hashed_token, userId: link.data.user.id };
 }
@@ -255,5 +266,12 @@ export async function establishSupabaseSession(
     token_hash: identity.tokenHash,
     type: "magiclink",
   });
-  if (error) throw new Error("Could not finish login. Please try again.");
+  if (error) {
+    console.error("SEMA login session verification failed", {
+      code: error.code,
+      message: error.message,
+      status: error.status,
+    });
+    throw new Error(`Could not establish your SEMA login session (Supabase Auth ${error.code ?? "error"}).`);
+  }
 }
