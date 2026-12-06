@@ -79,7 +79,7 @@ For local Worker-runtime testing, put local credentials in an ignored `.dev.vars
 
 The authenticated WebSocket subscribes to balance and requests the current market's `contracts_for` list. SEMA verifies that the chosen duration is in the market's reported range before requesting a proposal. Manual purchases require a fresh proposal; automated runs request a new proposal before each trade. SEMA buys by proposal ID and passes the quoted ask price as the maximum price. Quotes older than 10 seconds are rejected, and only one unresolved or open contract is allowed at a time. If the buy response is uncertain, SEMA checks the account `statement`, matching the authorized app ID, stake, side description and transaction time, and blocks another purchase until the outcome is reconciled. Pending and open contract rows are checked after reconnect; automatic trading itself is never resumed. Confirmed contracts are monitored with `proposal_open_contract`; on settlement SEMA saves the outcome, profit/payout and transactions through the user's RLS-scoped Supabase session. A bot session is created when automation starts or a manual purchase is made.
 
-Existing Supabase deployments with the earlier migrations applied should apply `supabase/migrations/20261206001953_link_deriv_accounts_to_subjects.sql`. Fresh databases should apply `supabase/schema.sql`, then that migration.
+Existing Supabase deployments with the earlier migrations applied should apply `supabase/migrations/20261206001953_link_deriv_accounts_to_subjects.sql` and `supabase/migrations/20261206014615_grant_server_profile_access.sql`. Fresh databases should apply `supabase/schema.sql`, then both migrations.
 
 ## Saved configurations and account history
 
