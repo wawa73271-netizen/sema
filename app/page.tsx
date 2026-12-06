@@ -33,6 +33,8 @@ export default function Home() {
   const [stopLoss, setStopLoss] = useState("");
   const [durationTicks, setDurationTicks] = useState("1");
   const [tradeSide, setTradeSide] = useState<"DIGITEVEN" | "DIGITODD">("DIGITEVEN");
+  const [contractFamily, setContractFamily] = useState<"even_odd" | "over_under">("even_odd");
+  const [predictionDigit, setPredictionDigit] = useState("");
   const [mode, setMode] = useState<Mode>("strategy");
   const [accountBalance, setAccountBalance] = useState<AccountBalance | null>(null);
   const [derivConnectionStatus, setDerivConnectionStatus] = useState<DerivConnectionStatus>("disconnected");
@@ -272,11 +274,27 @@ export default function Home() {
             </div>
             <div className="bot-row"><span>Trade type:</span><strong>Digit</strong></div>
             <div className="bot-row">
-              <label htmlFor="trade-side">Even / Odd:</label>
-              <select id="trade-side" aria-label="Even or Odd" value={tradeSide} onChange={(event) => setTradeSide(event.target.value as "DIGITEVEN" | "DIGITODD")} disabled={botRunning} className="bot-select">
-                <option value="DIGITEVEN">Even</option><option value="DIGITODD">Odd</option>
+              <label htmlFor="contract-family">Contract type:</label>
+              <select id="contract-family" aria-label="Contract type" value={contractFamily} onChange={(event) => { setContractFamily(event.target.value as "even_odd" | "over_under"); setPredictionDigit(""); }} disabled={botRunning} className="bot-select">
+                <option value="even_odd">Even/Odd</option><option value="over_under">Over/Under</option>
               </select>
             </div>
+            {contractFamily === "even_odd" ? (
+              <div className="bot-row">
+                <label htmlFor="trade-side">Prediction:</label>
+                <select id="trade-side" aria-label="Even or Odd prediction" value={tradeSide} onChange={(event) => setTradeSide(event.target.value as "DIGITEVEN" | "DIGITODD")} disabled={botRunning} className="bot-select">
+                  <option value="DIGITEVEN">Even</option><option value="DIGITODD">Odd</option>
+                </select>
+              </div>
+            ) : (
+              <div className="bot-row">
+                <label htmlFor="prediction-digit">Prediction digit:</label>
+                <select id="prediction-digit" aria-label="Prediction digit threshold" value={predictionDigit} onChange={(event) => setPredictionDigit(event.target.value)} disabled={botRunning} className="bot-select">
+                  <option value="">Select threshold…</option>
+                  {Array.from({ length: 10 }, (_, digit) => <option key={digit} value={String(digit)}>{digit}</option>)}
+                </select>
+              </div>
+            )}
             <div className="bot-row">
               <label htmlFor="candle-interval">Candle interval:</label>
               <select id="candle-interval" value={candleInterval} onChange={(event) => setCandleInterval(event.target.value)} disabled={botRunning} className="bot-select">
