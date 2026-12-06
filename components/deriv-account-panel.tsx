@@ -93,7 +93,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
   const autoTradeInFlightRef = useRef(false);
   const consecutiveLossesRef = useRef(0);
   const sessionProfitRef = useRef(0);
-  const queuedSignalRef = useRef<{ side: DigitContractType; epoch: number } | null>(null);
+  const lastStrategyTriggerEpochRef = useRef<number | null>(null);
   const activeContractRef = useRef("");
   const activeTradeRef = useRef<{ automated: boolean; stake: number; side: DigitContractType } | null>(null);
   const startAutomaticRunRef = useRef<() => Promise<void>>(async () => {});
@@ -433,7 +433,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     autoConfigRef.current = null;
     autoProposalRef.current = null;
     autoTradeInFlightRef.current = false;
-    queuedSignalRef.current = null;
+    lastStrategyTriggerEpochRef.current = null;
     const sessionId = sessionIdRef.current;
     if (sessionId) {
       try {
@@ -460,7 +460,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     setAutoPaused(true);
     autoProposalRef.current = null;
     autoTradeInFlightRef.current = false;
-    queuedSignalRef.current = null;
+    lastStrategyTriggerEpochRef.current = null;
     setExecutionMessage("Automation paused. Any purchased contract will still be monitored to settlement.");
   }
 
@@ -536,7 +536,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     autoTradeInFlightRef.current = false;
     consecutiveLossesRef.current = 0;
     sessionProfitRef.current = 0;
-    queuedSignalRef.current = null;
+    lastStrategyTriggerEpochRef.current = null;
     autoPausedRef.current = false;
     setAutoPaused(false);
     setHasStartedRun(true);
@@ -580,17 +580,12 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
   }, [runCommand]);
 
   useEffect(() => {
-    if (!autoRunningRef.current || autoPausedRef.current || autoConfigRef.current?.mode !== "strategy" || latestTickEpoch === null) return;
-    const queued = queuedSignalRef.current;
-    if (queued && latestTickEpoch > queued.epoch) {
-      queuedSignalRef.current = null;
-      const config = autoConfigRef.current;
-      if (config) requestAutomaticProposalRef.current(queued.side, config.currentStake);
-      return;
-    }
-    if (strategySignal && (!queued || queued.side !== strategySignal)) {
-      queuedSignalRef.current = { side: strategySignal, epoch: latestTickEpoch };
-    }
+    if (!autoRunningRef.current || autoPausedRef.current || autoConfigRef.current?.mode !== "strategy" ||
+      !strategySignal || latestTickEpoch === null || lastStrategyTriggerEpochRef.current === latestTickEpoch) return;
+    // The target-parity tick is the trigger: request its quote immediately.
+    lastStrategyTriggerEpochRef.current = latestTickEpoch;
+    const config = autoConfigRef.current;
+    if (config) requestAutomaticProposalRef.current(strategySignal, config.currentStake);
   }, [strategySignal, latestTickEpoch]);
   async function settleContract(contract: Record<string, unknown>) {
     const contractId = String(contract.contract_id ?? "");
