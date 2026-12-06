@@ -37,7 +37,7 @@ export function BotPersistencePanel({ disabled, stake, setStake, targetProfit, s
       if (userError) throw userError;
       if (!user) {
         setUserId(null); setConfigs([]); setSessions([]);
-        setMessage("Authorize with Deriv and sign in to SEMA to save bot settings and view account history.");
+        setMessage("Login to save your bot and view your history.");
         return;
       }
       setUserId(user.id);
@@ -50,7 +50,7 @@ export function BotPersistencePanel({ disabled, stake, setStake, targetProfit, s
       setConfigs((configResult.data ?? []) as SavedConfig[]);
       setSessions((sessionResult.data ?? []) as SessionRow[]);
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : "Could not load your saved SEMA data.");
+      setMessage(error instanceof Error ? error.message : "Could not load your saved data.");
     } finally {
       setLoading(false);
     }
@@ -69,7 +69,7 @@ export function BotPersistencePanel({ disabled, stake, setStake, targetProfit, s
   async function saveConfig() {
     if (!userId || saving) return;
     const parsedStake = Number(stake);
-    if (!Number.isFinite(parsedStake) || parsedStake < 0.35) { setMessage("Stake must be at least 0.35 in your Deriv account currency."); return; }
+    if (!Number.isFinite(parsedStake) || parsedStake < 0.35) { setMessage("Stake must be at least 0.35 in your account currency."); return; }
     if (!symbol) { setMessage("Select an available Volatility market before saving."); return; }
     setSaving(true); setMessage("");
     try {
@@ -82,7 +82,7 @@ export function BotPersistencePanel({ disabled, stake, setStake, targetProfit, s
           stop_loss: stopLoss === "" ? null : Number(stopLoss) },
       });
       if (error) throw error;
-      setMessage("Bot configuration saved to your SEMA account.");
+      setMessage("Bot saved.");
       await refresh();
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Could not save bot configuration.");
@@ -103,14 +103,13 @@ export function BotPersistencePanel({ disabled, stake, setStake, targetProfit, s
 
   return <section className="rounded-xl border border-[var(--border)] bg-[var(--panel)] p-5 xl:col-span-2">
     <div className="flex flex-wrap items-start justify-between gap-3">
-      <div><h3 className="font-semibold">Saved bot configurations & account history</h3><p className="mt-1 text-sm text-[var(--muted)]">Your settings and session records are stored under your signed-in SEMA identity.</p></div>
-      <span className="rounded-full border border-[var(--border)] px-3 py-1.5 text-xs">{userId ? "SEMA SIGNED IN" : "SIGN-IN REQUIRED"}</span>
+      <div><h3 className="font-semibold">Saved bots & history</h3><p className="mt-1 text-sm text-[var(--muted)]">Save your settings and review past activity.</p></div>
     </div>
     <div className="mt-5 grid gap-3 md:grid-cols-[1fr_1fr_auto] md:items-end">
-      <label className="flex flex-col gap-2 text-xs text-[var(--muted)]">CONFIGURATION NAME
+      <label className="flex flex-col gap-2 text-xs text-[var(--muted)]">BOT NAME
         <input value={configName} onChange={(event) => setConfigName(event.target.value)} maxLength={60} disabled={disabled} className="rounded-lg border border-[var(--border)] bg-[var(--panel-soft)] px-3 py-3 text-sm text-white" />
       </label>
-      <label className="flex flex-col gap-2 text-xs text-[var(--muted)]">SAVED CONFIGURATIONS
+      <label className="flex flex-col gap-2 text-xs text-[var(--muted)]">SAVED BOTS
         <select value={selectedConfigId} onChange={(event) => setSelectedConfigId(event.target.value)} disabled={disabled} className="rounded-lg border border-[var(--border)] bg-[var(--panel-soft)] px-3 py-3 text-sm text-white">
           <option value="">Choose a saved configuration…</option>
           {configs.map((config) => <option key={config.id} value={config.id}>{config.name} · {config.stake} · {config.operating_mode}</option>)}
@@ -118,24 +117,24 @@ export function BotPersistencePanel({ disabled, stake, setStake, targetProfit, s
       </label>
       <div className="flex gap-2">
         <button onClick={loadConfig} disabled={disabled || !selectedConfigId} className="rounded-lg border border-[var(--border)] px-4 py-3 text-sm disabled:opacity-40">Load</button>
-        <button onClick={saveConfig} disabled={disabled || !userId || saving} className="rounded-lg bg-emerald-400 px-4 py-3 text-sm font-semibold text-slate-950 disabled:opacity-40">{saving ? "Saving…" : "Save config"}</button>
+        <button onClick={saveConfig} disabled={disabled || !userId || saving} className="rounded-lg bg-emerald-400 px-4 py-3 text-sm font-semibold text-slate-950 disabled:opacity-40">{saving ? "Saving…" : "Save bot"}</button>
       </div>
     </div>
     <div className="mt-5 grid gap-3 sm:grid-cols-3">
-      <div className="rounded-lg bg-[var(--panel-soft)] p-3"><p className="text-xs text-[var(--muted)]">Saved configurations</p><p className="mt-1 text-xl font-semibold">{configs.length}</p></div>
-      <div className="rounded-lg bg-[var(--panel-soft)] p-3"><p className="text-xs text-[var(--muted)]">Recorded bot sessions</p><p className="mt-1 text-xl font-semibold">{sessions.length}</p></div>
+      <div className="rounded-lg bg-[var(--panel-soft)] p-3"><p className="text-xs text-[var(--muted)]">Saved bots</p><p className="mt-1 text-xl font-semibold">{configs.length}</p></div>
+      <div className="rounded-lg bg-[var(--panel-soft)] p-3"><p className="text-xs text-[var(--muted)]">Previous runs</p><p className="mt-1 text-xl font-semibold">{sessions.length}</p></div>
       <div className="rounded-lg bg-[var(--panel-soft)] p-3"><p className="text-xs text-[var(--muted)]">Current market</p><p className="mt-1 truncate text-sm font-semibold">{symbol || "Waiting for market"}</p></div>
     </div>
     <div className="mt-5">
-      <div className="flex items-center justify-between gap-3"><h4 className="text-sm font-semibold">Recent bot sessions</h4><button onClick={() => void refresh()} className="text-xs text-emerald-300 underline">Refresh</button></div>
+      <div className="flex items-center justify-between gap-3"><h4 className="text-sm font-semibold">Recent runs</h4><button onClick={() => void refresh()} className="text-xs text-emerald-300 underline">Refresh</button></div>
       {sessions.length ? <div className="mt-3 overflow-x-auto"><table className="w-full min-w-[560px] text-left text-xs">
         <thead className="text-[var(--muted)]"><tr><th className="pb-2">Market</th><th className="pb-2">Mode</th><th className="pb-2">Status</th><th className="pb-2">Started</th><th className="pb-2">Currency</th></tr></thead>
         <tbody>{sessions.map((session) => <tr key={session.id} className="border-t border-[var(--border)]">
           <td className="py-3">{session.underlying_symbol}</td><td className="py-3">{session.operating_mode}</td><td className="py-3">{session.status}</td><td className="py-3">{formatDate(session.started_at)}</td><td className="py-3">{session.currency ?? "—"}</td>
         </tr>)}</tbody>
-      </table></div> : <p className="mt-3 rounded-lg border border-dashed border-[var(--border)] p-4 text-sm text-[var(--muted)]">No bot sessions have been recorded yet. Session history will populate when the execution lifecycle is connected.</p>}
+      </table></div> : <p className="mt-3 rounded-lg border border-dashed border-[var(--border)] p-4 text-sm text-[var(--muted)]">No trading history yet.</p>}
     </div>
     {message && <p role="status" className="mt-4 text-sm text-[var(--muted)]">{message}</p>}
-    {loading && <p className="mt-2 text-xs text-[var(--muted)]">Loading your SEMA account data…</p>}
+    {loading && <p className="mt-2 text-xs text-[var(--muted)]">Loading…</p>}
   </section>;
 }

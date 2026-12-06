@@ -85,7 +85,7 @@ export function BotPerformanceSidebar({ running, onToggleRun }: Props) {
         setRuns(0);
         setTransactions([]);
         setJournal([]);
-        setMessage("Sign in through Deriv to view your bot activity.");
+        setMessage("Login to view your activity.");
         return;
       }
 
@@ -135,7 +135,7 @@ export function BotPerformanceSidebar({ running, onToggleRun }: Props) {
       });
       subscription = data.subscription;
     } catch {
-      setMessage("Supabase is not configured.");
+      setMessage("App setup is incomplete.");
       setLoading(false);
     }
     return () => subscription?.unsubscribe();
@@ -166,21 +166,21 @@ export function BotPerformanceSidebar({ running, onToggleRun }: Props) {
 
     <div className="bot-performance-tabs" role="tablist" aria-label="Bot activity">
       {(["summary", "transactions", "journal"] as const).map((value) => <button key={value} type="button" role="tab" aria-selected={tab === value}
-        onClick={() => setTab(value)}>{value[0].toUpperCase() + value.slice(1)}</button>)}
+        onClick={() => setTab(value)}>{value === "journal" ? "Activity" : value[0].toUpperCase() + value.slice(1)}</button>)}
     </div>
 
     <div className="bot-performance-content">
       {tab === "summary" && <>
         <div className="bot-performance-empty">
           <p>{running ? "Automatic trading is active." : "Configure the bot, then click Run to start."}</p>
-          <p>Run makes repeated trades; Strategy waits for a qualifying 1,000-tick signal.</p>
+          <p>Run repeats your choice. Strategy waits for a signal.</p>
         </div>
         <div className="bot-performance-metrics">
           <div><strong>Total stake</strong><span>{amount(performance.total_stake, performance.currency)}</span></div>
           <div><strong>Total payout</strong><span>{amount(performance.total_payout, performance.currency)}</span></div>
-          <div><strong>No. of runs</strong><span>{runs}</span></div>
-          <div><strong>Contracts lost</strong><span>{performance.contracts_lost}</span></div>
-          <div><strong>Contracts won</strong><span>{performance.contracts_won}</span></div>
+          <div><strong>Runs</strong><span>{runs}</span></div>
+          <div><strong>Trades lost</strong><span>{performance.contracts_lost}</span></div>
+          <div><strong>Trades won</strong><span>{performance.contracts_won}</span></div>
           <div><strong>Total profit/loss</strong><span className={performance.total_profit >= 0 ? "text-emerald-700" : "text-rose-700"}>{amount(performance.total_profit, performance.currency)}</span></div>
         </div>
       </>}

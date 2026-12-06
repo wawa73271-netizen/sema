@@ -88,9 +88,17 @@ export async function POST(request: NextRequest) {
       return json({ error: "Could not establish the secure SEMA session." }, 500);
     }
 
+    const { error: metadataError } = await admin.auth.admin.updateUserById(
+      link.data.user.id,
+      { app_metadata: { auth_provider: "deriv", deriv_account_key: accountId } },
+    );
+    if (metadataError) {
+      return json({ error: "Could not update the linked Deriv account metadata." }, 500);
+    }
+
     const { error: profileError } = await admin.from("profiles").upsert(
-      { user_id: link.data.user.id },
-      { onConflict: "user_id", ignoreDuplicates: true },
+      { user_id: link.data.user.id, deriv_account_id: accountId },
+      { onConflict: "user_id" },
     );
     if (profileError) {
       return json({ error: "Could not create the SEMA profile. Check the Supabase database schema and permissions." }, 500);

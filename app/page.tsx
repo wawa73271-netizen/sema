@@ -9,7 +9,8 @@ import { BotBuilderWorkspace, BotWidget } from "@/components/bot-builder-workspa
 
 type Tab = "analyzer" | "bot-builder";
 type Mode = "run" | "strategy";
-type AccountBalance = { accountId: string; balance: number | null; currency: string | null };
+type DerivConnectionStatus = "connected" | "connecting" | "error" | "disconnected";
+type AccountBalance = { accountId: string; balance: number | null; currency: string | null; accountType: "Demo" | "Real" };
 type RunCommand = { id: number; action: "start" | "stop" };
 
 function Metric({ label, value, note }: { label: string; value: string; note: string }) {
@@ -29,6 +30,7 @@ export default function Home() {
   const [tradeSide, setTradeSide] = useState<"DIGITEVEN" | "DIGITODD">("DIGITEVEN");
   const [mode, setMode] = useState<Mode>("strategy");
   const [accountBalance, setAccountBalance] = useState<AccountBalance | null>(null);
+  const [derivConnectionStatus, setDerivConnectionStatus] = useState<DerivConnectionStatus>("disconnected");
   const [runCommand, setRunCommand] = useState<RunCommand | null>(null);
   const [botRunning, setBotRunning] = useState(false);
   const market = useDerivMarket();
@@ -51,29 +53,27 @@ export default function Home() {
     if (mostFrequent.digit % 2 === 1 && strongOdd > strongEven) return "DIGITODD" as const;
     return null;
   }, [ranked, strongEven, strongOdd, total]);
-  const connectionLabel = market.connection === "connected" ? "CONNECTED" :
-    market.connection === "connecting" ? "CONNECTING" :
-    market.connection === "error" ? "CONNECTION ERROR" : "DISCONNECTED";
-
   return <main className="mx-auto min-h-screen w-full max-w-[1440px] px-4 py-6 sm:px-6 lg:px-8">
     <header className="flex flex-col justify-between gap-5 border-b border-[var(--border)] pb-6 sm:flex-row sm:items-center">
       <div className="flex items-center gap-3">
         <div className="grid size-10 place-items-center rounded-xl bg-emerald-100 text-lg font-black text-emerald-800">S</div>
-        <div><h1 className="text-xl font-bold tracking-[0.18em]">SEMA</h1><p className="text-xs text-[var(--muted)]">DERIV VOLATILITY SYSTEM</p></div>
+        <div><h1 className="text-xl font-bold tracking-[0.18em]">SEMA</h1><p className="text-xs text-[var(--muted)]">VOLATILITY TRADING</p></div>
       </div>
-      <div className="flex flex-wrap items-center gap-3 text-xs">
-        <div className="rounded-full border border-[var(--border)] bg-[var(--panel)] px-3 py-1.5">
-          <span className="text-[var(--muted)]">ACCOUNT BALANCE</span>
+      {derivConnectionStatus === "connected" ? <div className="flex items-center gap-3">
+        <span className={`flex items-center gap-2 rounded-full border px-3 py-2 text-xs font-semibold ${accountBalance?.accountType === "Real" ? "border-amber-200 bg-amber-50 text-amber-900" : "border-emerald-200 bg-emerald-50 text-emerald-800"}`}>
+          <span aria-hidden="true" className={`size-2 rounded-full ${accountBalance?.accountType === "Real" ? "bg-amber-500" : "bg-emerald-500"}`} />
+          {accountBalance?.accountType ?? "Connected"}
+        </span>
+        <div className="rounded-full border border-[var(--border)] bg-[var(--panel)] px-4 py-2">
+          <span className="text-xs text-[var(--muted)]">Balance</span>
           <strong className="ml-2 text-sm text-slate-900">
             {accountBalance?.balance === null || accountBalance?.balance === undefined
               ? "—"
               : `${accountBalance.balance.toFixed(2)} ${accountBalance.currency ?? ""}`}
           </strong>
-          {accountBalance?.accountId && <span className="ml-2 text-[var(--muted)]">{accountBalance.accountId}</span>}
         </div>
-        <span className={`rounded-full border px-3 py-1.5 ${market.connection === "connected" ? "border-emerald-200 bg-emerald-50 text-emerald-800" : "border-amber-200 bg-amber-50 text-amber-800"}`}>{connectionLabel}</span>
-        <span className="rounded-full border border-[var(--border)] px-3 py-1.5 text-[var(--muted)]">PUBLIC MARKET DATA</span>
-      </div>
+      </div> : derivConnectionStatus === "connecting" ? <span role="status" className="rounded-full border border-amber-200 bg-amber-50 px-4 py-2 text-xs font-semibold text-amber-800">Connecting…</span>
+        : <a href="/api/deriv/auth/start" className="rounded-lg bg-emerald-600 px-5 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-emerald-700">Login</a>}
     </header>
 
     <nav aria-label="Main navigation" className="mt-6 flex w-full gap-2 rounded-xl border border-[var(--border)] bg-[var(--panel)] p-1 sm:w-fit">
@@ -87,7 +87,7 @@ export default function Home() {
     <section className="mt-7 flex flex-col justify-between gap-4 lg:flex-row lg:items-end">
       <div><p className="text-xs font-bold uppercase tracking-[0.16em] text-emerald-800">{activeTab === "analyzer" ? "Market intelligence" : "Automation workspace"}</p>
         <h2 className="mt-2 text-2xl font-semibold sm:text-3xl">{activeTab === "analyzer" ? "Volatility Analyzer" : "Bot Builder"}</h2>
-        <p className="mt-2 max-w-2xl text-sm text-[var(--muted)]">{activeTab === "analyzer" ? "Live digit distribution, Even/Odd balance and recent tick behaviour." : "Configure your Even/Odd execution mode, stake and strategy settings."}</p>
+        <p className="mt-2 max-w-2xl text-sm text-[var(--muted)]">{activeTab === "analyzer" ? "Live digit patterns and Even/Odd balance." : "Choose a trade, stake, and limits for your bot."}</p>
       </div>
       {activeTab === "analyzer" && <label className="flex min-w-64 flex-col gap-2 text-xs font-bold uppercase tracking-[0.08em] text-slate-700">ACTIVE VOLATILITY MARKET
         <select value={market.selectedSymbol} onChange={(e) => market.setSelectedSymbol(e.target.value)} disabled={!market.markets.length || botRunning}
@@ -179,53 +179,33 @@ export default function Home() {
         <div className="bot-builder-main">
         <div className="bot-builder-canvas">
         <BotBuilderWorkspace>
-        <BotWidget id="trade-parameters" title="1. Trade parameters">
+        <BotWidget id="trade-parameters" title="Trade setup">
           <div className="bot-block-body">
             <div className="bot-row">
-              <span>Market:</span>
-              <select aria-label="Market provider" value="Deriv" disabled className="bot-select"><option>Deriv</option></select>
-              <select aria-label="Market category" value="continuous_indices" disabled className="bot-select"><option value="continuous_indices">Continuous Indices</option></select>
-              <select aria-label="Volatility market" value={market.selectedSymbol} onChange={(event) => market.setSelectedSymbol(event.target.value)} disabled={!market.markets.length || botRunning} className="bot-select bot-select-wide">
+              <label htmlFor="active-market">Market:</label>
+              <select id="active-market" aria-label="Market" value={market.selectedSymbol} onChange={(event) => market.setSelectedSymbol(event.target.value)} disabled={!market.markets.length || botRunning} className="bot-select bot-select-wide">
                 {market.markets.length ? market.markets.map((item) => <option key={item.symbol} value={item.symbol}>{item.name}</option>) : <option value="">Loading markets…</option>}
               </select>
             </div>
             <div className="bot-row">
-              <span>Virtual Hook:</span>
-              <span className="bot-note">RUN automates the selected side; Strategy follows the 1,000-tick signal.</span>
+              <span>How it works:</span>
+              <span className="bot-note">Run repeats your choice. Strategy waits for a signal.</span>
             </div>
             <div className="bot-row">
-              <span>Trade type:</span>
-              <select aria-label="Trade type" value="Digits" disabled className="bot-select"><option>Digits</option></select>
-              <select aria-label="Even or odd" value={tradeSide} onChange={(event) => setTradeSide(event.target.value as "DIGITEVEN" | "DIGITODD")} disabled={botRunning} className="bot-select">
-                <option value="DIGITEVEN">Even/Odd · Even</option>
-                <option value="DIGITODD">Even/Odd · Odd</option>
+              <label htmlFor="trade-side">Trade:</label>
+              <select id="trade-side" aria-label="Trade side" value={tradeSide} onChange={(event) => setTradeSide(event.target.value as "DIGITEVEN" | "DIGITODD")} disabled={botRunning} className="bot-select">
+                <option value="DIGITEVEN">Even</option>
+                <option value="DIGITODD">Odd</option>
               </select>
             </div>
-            <div className="bot-row">
-              <label htmlFor="contract-type">Contract Type:</label>
-              <select id="contract-type" value={tradeSide === "DIGITEVEN" ? "Even" : "Odd"} onChange={(event) => setTradeSide(event.target.value === "Even" ? "DIGITEVEN" : "DIGITODD")} disabled={botRunning} className="bot-select">
-                <option>Even</option><option>Odd</option>
-              </select>
-            </div>
-            <label className="bot-row bot-check-row">
-              <input type="checkbox" checked readOnly />
-              <span>One explicit confirmation before automated trading starts</span>
-            </label>
-            <label className="bot-row bot-check-row">
-              <input type="checkbox" checked readOnly />
-              <span>Only one unresolved or open contract at a time</span>
-            </label>
+            <p className="bot-note">The bot asks before it starts and only places one trade at a time.</p>
           </div>
         </BotWidget>
 
-        <BotWidget id="run-once" title="Run once at start">
+        <BotWidget id="run-once" title="Bot settings">
           <div className="bot-block-body">
             <div className="bot-row">
-              <span>Execution:</span>
-              <span className="bot-note">Automatic proposals, purchases, settlement tracking</span>
-            </div>
-            <div className="bot-row">
-              <label htmlFor="execution-mode">Execution mode:</label>
+              <label htmlFor="execution-mode">Mode:</label>
               <select id="execution-mode" value={mode} onChange={(event) => setMode(event.target.value as Mode)} disabled={botRunning} className="bot-select">
                 <option value="run">RUN</option><option value="strategy">Strategy</option>
               </select>
@@ -244,8 +224,8 @@ export default function Home() {
               <span className="bot-note">minimum 0.35</span>
             </label>
             <label className="bot-row">
-              <span>Martingale:</span>
-              <span className="bot-note">Double after a loss · reset to Stake 1 after a win · stop after 2 consecutive losses</span>
+              <span>After a loss:</span>
+              <span className="bot-note">Double the stake. Reset after a win. Stop after two losses.</span>
             </label>
           </div>
         </BotWidget>
@@ -260,8 +240,6 @@ export default function Home() {
               </select>
               <span>Stake:</span>
               <strong>{accountBalance?.currency ?? "—"}</strong>
-              <span>Amount basis:</span>
-              <span className="bot-value">Stake</span>
             </div>
           </div>
         </BotWidget>
@@ -270,7 +248,7 @@ export default function Home() {
 
         <div className="grid gap-4 xl:grid-cols-2">
           <section className="bot-support-panel">
-            <h3 className="font-semibold text-slate-900">Deriv account & execution</h3>
+            <h3 className="font-semibold text-slate-900">Trading account</h3>
             <DerivAccountPanel
               symbol={market.selectedSymbol}
               stake={stake}
@@ -283,16 +261,17 @@ export default function Home() {
               latestTickEpoch={market.latestTick?.epoch ?? null}
               runCommand={runCommand}
               onRunStateChange={setBotRunning}
-              onBalanceChange={(accountId, balance, currency) => setAccountBalance(
-                accountId ? { accountId, balance, currency } : null,
+              onConnectionStatusChange={setDerivConnectionStatus}
+              onBalanceChange={(accountId, balance, currency, accountType) => setAccountBalance(
+                accountId && accountType ? { accountId, balance, currency, accountType } : null,
               )}
             />
           </section>
           <section className="bot-support-panel">
-            <h3 className="font-semibold text-slate-900">Strategy & risk notes</h3>
-            <p className="mt-1 text-xs text-slate-600">Strategy checks the 1,000-tick window. It enters on the next tick when the most frequent digit is on the leading strong-digit side; ties wait.</p>
-              <p className="mt-3 rounded bg-amber-50 p-2 text-xs text-amber-900">Run automates purchases after one start confirmation. Target profit and stop loss are optional; the bot also stops after two consecutive losses or when the next doubled stake exceeds the live balance.</p>
-              <p className="mt-3 text-xs text-slate-600">Automatic runs are browser-session only and stop on disconnect. Real accounts show a prominent start confirmation; purchases after start do not prompt individually.</p>
+            <h3 className="font-semibold text-slate-900">Before you run the bot</h3>
+            <p className="mt-1 text-xs text-slate-600">Strategy watches the last 1,000 ticks and waits for a signal.</p>
+            <p className="mt-3 rounded bg-amber-50 p-2 text-xs text-amber-900">Check your stake and limits before starting. The bot stops after two losses or if your balance is too low. You’ll confirm before any real-money run.</p>
+            <p className="mt-3 text-xs text-slate-600">The bot stops if you disconnect or reload the page.</p>
           </section>
         </div>
         <section className="bot-support-panel">
@@ -310,6 +289,6 @@ export default function Home() {
       }))}
     />
 
-    <footer className="mt-10 border-t border-[var(--border)] py-5 text-xs text-[var(--muted)]">SEMA · Volatility indices only · Analyzer uses public market data.</footer>
+    <footer className="mt-10 border-t border-[var(--border)] py-5 text-xs text-[var(--muted)]">SEMA · Volatility markets</footer>
   </main>;
 }

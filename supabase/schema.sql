@@ -17,10 +17,15 @@ $$;
 
 create table public.profiles (
   user_id uuid primary key references auth.users(id) on delete cascade,
+  deriv_account_id text,
   display_name text,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+
+create unique index profiles_deriv_account_uidx
+  on public.profiles (deriv_account_id)
+  where deriv_account_id is not null;
 
 create trigger profiles_set_updated_at
 before update on public.profiles
@@ -33,7 +38,8 @@ security definer
 set search_path = ''
 as $$
 begin
-  insert into public.profiles (user_id) values (new.id)
+  insert into public.profiles (user_id, deriv_account_id)
+  values (new.id, nullif(new.raw_app_meta_data ->> 'deriv_account_key', ''))
   on conflict (user_id) do nothing;
   return new;
 end;

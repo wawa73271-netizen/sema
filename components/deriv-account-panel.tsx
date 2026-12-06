@@ -17,6 +17,7 @@ type PendingBuy = { side: DigitContractType; proposalId: string; price: number; 
 type RunCommand = { id: number; action: "start" | "stop" };
 type RunConfig = { baseStake: number; currentStake: number; duration: number; mode: "run" | "strategy"; side: DigitContractType; targetProfit: number | null; stopLoss: number | null; symbol: string };
 type AutoProposal = { side: DigitContractType; stake: number };
+type ConnectionStatus = "connected" | "connecting" | "error" | "disconnected";
 type Props = {
   symbol: string;
   stake: string;
@@ -29,16 +30,19 @@ type Props = {
   latestTickEpoch: number | null;
   runCommand: RunCommand | null;
   onRunStateChange: (running: boolean) => void;
-  onBalanceChange: (accountId: string, balance: number | null, currency: string | null) => void;
+  onConnectionStatusChange: (status: ConnectionStatus) => void;
+  onBalanceChange: (accountId: string, balance: number | null, currency: string | null, accountType: "Demo" | "Real" | null) => void;
 };
 
-export function DerivAccountPanel({ symbol, stake, targetProfit, stopLoss, durationTicks, mode, tradeSide, strategySignal, latestTickEpoch, runCommand, onRunStateChange, onBalanceChange }: Props) {
+function accountTypeLabel(accountType: string): "Demo" | "Real" {
+  return accountType.toLowerCase().includes("real") ? "Real" : "Demo";
+}
+
+export function DerivAccountPanel({ symbol, stake, targetProfit, stopLoss, durationTicks, mode, tradeSide, strategySignal, latestTickEpoch, runCommand, onRunStateChange, onConnectionStatusChange, onBalanceChange }: Props) {
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [accountId, setAccountId] = useState("");
-  const [authStatus, setAuthStatus] = useState("disconnected");
   const derivAppIdRef = useRef("");
-  const [wsStatus, setWsStatus] = useState("disconnected");
-  const [identityStatus, setIdentityStatus] = useState("not linked");
+  const [wsStatus, setWsStatus] = useState<ConnectionStatus>("disconnected");
   const [message, setMessage] = useState("");
   const [contracts, setContracts] = useState<AvailableDigitContracts | null>(null);
   const [contractsSymbol, setContractsSymbol] = useState("");
@@ -50,7 +54,6 @@ export function DerivAccountPanel({ symbol, stake, targetProfit, stopLoss, durat
   const [autoRunning, setAutoRunning] = useState(false);
   const sessionIdRef = useRef("");
   const [activeContractId, setActiveContractId] = useState("");
-  const [lastBalance, setLastBalance] = useState<number | null>(null);
   const socketRef = useRef<WebSocket | null>(null);
   const socketAccountIdRef = useRef("");
   const accountIdRef = useRef("");
@@ -85,17 +88,20 @@ export function DerivAccountPanel({ symbol, stake, targetProfit, stopLoss, durat
     onRunStateChange(running);
   }
 
+  useEffect(() => {
+    onConnectionStatusChange(wsStatus);
+  }, [wsStatus, onConnectionStatusChange]);
+
   async function loadAccounts() {
     if (autoRunningRef.current) {
-      setMessage("Stop automation before refreshing or changing the connected account.");
+      setMessage("Stop the bot before refreshing or changing accounts.");
       return;
     }
-    setAuthStatus("loading");
     setMessage("");
     try {
       const response = await fetch("/api/deriv/accounts", { cache: "no-store" });
       const payload = await response.json();
-      if (!response.ok) throw new Error(payload.error ?? "Unable to retrieve Deriv accounts.");
+      if (!response.ok) throw new Error(payload.error ?? "Could not load your accounts.");
       const root = payload.data ?? payload;
       const rows = Array.isArray(root) ? root : Array.isArray(root.accounts) ? root.accounts : [];
       const parsed = rows.map((item: Record<string, unknown>) => ({
@@ -104,7 +110,7 @@ export function DerivAccountPanel({ symbol, stake, targetProfit, stopLoss, durat
         currency: String(item.currency ?? ""),
         balance: typeof item.balance === "number" ? item.balance : undefined,
       })).filter((item: Account) => item.account_id);
-      if (!parsed.length) throw new Error("No Options accounts were returned. Check the Deriv app permissions.");
+      if (!parsed.length) throw new Error("No trading accounts found. Check your account and try again.");
       setAccounts(parsed);
 
       const supabase = createSupabaseClient();
@@ -115,24 +121,25 @@ export function DerivAccountPanel({ symbol, stake, targetProfit, stopLoss, durat
       let accountToConnect = "";
       if (linkedAccountId && parsed.some((item: Account) => item.account_id === linkedAccountId)) {
         setAccountId(linkedAccountId);
-        setIdentityStatus("linked");
         accountToConnect = linkedAccountId;
       } else {
         if (user) await supabase.auth.signOut();
         const onlyAccount = parsed.length === 1 ? parsed[0].account_id : "";
         setAccountId(onlyAccount);
-        setIdentityStatus("not linked");
         accountToConnect = onlyAccount;
       }
-      setAuthStatus("connected");
       const selectedAccount = parsed.find((account: Account) => account.account_id === accountToConnect);
-      onBalanceChange(accountToConnect, selectedAccount?.balance ?? null, selectedAccount?.currency || null);
+      onBalanceChange(
+        accountToConnect,
+        selectedAccount?.balance ?? null,
+        selectedAccount?.currency || null,
+        selectedAccount ? accountTypeLabel(selectedAccount.account_type) : null,
+      );
       setMessage(accountToConnect
-        ? "Account list retrieved. Connecting the selected Deriv account…"
-        : "Choose the Deriv account you want SEMA to connect.");
+        ? "Account found. Connecting…"
+        : "Choose an account to connect.");
       if (accountToConnect) void connectAccountSocket(accountToConnect);
     } catch (error) {
-      setAuthStatus("error");
       setMessage(error instanceof Error ? error.message : "Could not load accounts.");
     }
   }
@@ -143,7 +150,6 @@ export function DerivAccountPanel({ symbol, stake, targetProfit, stopLoss, durat
     if (userError) throw userError;
 
     if (user?.app_metadata?.deriv_account_key === selectedAccountId) {
-      setIdentityStatus("linked");
       return;
     }
 
@@ -152,7 +158,6 @@ export function DerivAccountPanel({ symbol, stake, targetProfit, stopLoss, durat
       if (error) throw error;
     }
 
-    setIdentityStatus("linking");
     try {
       const response = await fetch("/api/deriv/identity-link", {
         method: "POST",
@@ -162,7 +167,7 @@ export function DerivAccountPanel({ symbol, stake, targetProfit, stopLoss, durat
       });
       const result = await response.json();
       if (!response.ok || !result.email || !result.token_hash) {
-        throw new Error(result.error ?? "Could not link your SEMA identity.");
+        throw new Error(result.error ?? "Could not finish setting up your account.");
       }
       const { error } = await supabase.auth.verifyOtp({
         email: result.email,
@@ -170,10 +175,8 @@ export function DerivAccountPanel({ symbol, stake, targetProfit, stopLoss, durat
         type: "magiclink",
       });
       if (error) throw error;
-      setIdentityStatus("linked");
-      setMessage(`Connected to Deriv account ${result.account_id}.`);
+      setMessage("Account connected.");
     } catch (error) {
-      setIdentityStatus("error");
       throw error;
     }
   }
@@ -189,11 +192,11 @@ export function DerivAccountPanel({ symbol, stake, targetProfit, stopLoss, durat
     const socket = socketRef.current;
     const amount = Number(stake);
     const duration = Number(durationTicks);
-    if (!socket || socket.readyState !== WebSocket.OPEN) { setProposalError("Connect the authenticated Deriv account first."); return; }
-    if (!selected?.currency) { setProposalError("Waiting for the selected account currency from the balance subscription."); return; }
-    if (!Number.isFinite(amount) || amount < 0.35) { setProposalError("Stake must be at least 0.35 in the selected account currency."); return; }
+    if (!socket || socket.readyState !== WebSocket.OPEN) { setProposalError("Connect your account first."); return; }
+    if (!selected?.currency) { setProposalError("Waiting for your balance."); return; }
+    if (!Number.isFinite(amount) || amount < 0.35) { setProposalError("Stake must be at least 0.35."); return; }
     if (!contracts || !supportsContractDuration(contracts, "DIGITEVEN", duration) || !supportsContractDuration(contracts, "DIGITODD", duration)) {
-      setProposalError(`The selected market has not confirmed ${duration}-tick support for both Even and Odd.`);
+      setProposalError(`Even and Odd trades aren't available for ${duration} ticks on this market.`);
       return;
     }
     try {
@@ -211,7 +214,7 @@ export function DerivAccountPanel({ symbol, stake, targetProfit, stopLoss, durat
     const supabase = createSupabaseClient();
     const { data: { user }, error: userError } = await supabase.auth.getUser();
     if (userError) throw userError;
-    if (!user) throw new Error("Sign in to SEMA through Deriv before purchasing.");
+    if (!user) throw new Error("Login before placing a trade.");
     const { data, error } = await supabase.from("bot_sessions").insert({
       user_id: user.id, operating_mode: autoConfigRef.current?.mode ?? mode, underlying_symbol: autoConfigRef.current?.symbol ?? symbol, status: "running",
       start_balance: selectedAccountRef.current?.balance ?? balanceRef.current, currency: selectedAccountRef.current?.currency ?? null,
@@ -227,7 +230,7 @@ export function DerivAccountPanel({ symbol, stake, targetProfit, stopLoss, durat
     const pending = pendingBuyRef.current;
     if (!pending) return;
     const contractId = String(buy.contract_id ?? "");
-    if (!/^\d+$/.test(contractId)) throw new Error("Deriv confirmed a buy without a valid contract ID.");
+    if (!/^\d+$/.test(contractId)) throw new Error("Trade confirmation was incomplete.");
     const supabase = createSupabaseClient();
     const buyPrice = Number(buy.buy_price ?? pending.price);
     const payout = Number(buy.payout);
@@ -240,7 +243,7 @@ export function DerivAccountPanel({ symbol, stake, targetProfit, stopLoss, durat
     }).eq("id", pending.rowId);
     if (contractError) throw contractError;
     const { data: { user } } = await supabase.auth.getUser();
-    if (!user) throw new Error("SEMA session expired while recording the purchase.");
+    if (!user) throw new Error("Your session expired. Login again.");
     const balanceAfter = Number(buy.balance_after);
     if (transactionId) {
       const { data: existingTx, error: lookupError } = await supabase.from("trade_transactions").select("id")
@@ -270,7 +273,7 @@ export function DerivAccountPanel({ symbol, stake, targetProfit, stopLoss, durat
     if (statementTimerRef.current) clearTimeout(statementTimerRef.current);
     activeTradeRef.current = { automated: pending.automated, stake: pending.stake, side: pending.side };
     activeContractRef.current = contractId;
-    setExecutionBusy(false); setActiveContractId(contractId); setExecutionMessage(`Purchase confirmed: contract ${contractId}. Monitoring settlement.`);
+    setExecutionBusy(false); setActiveContractId(contractId); setExecutionMessage("Trade placed. Waiting for the result.");
     const socket = socketRef.current;
     if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ ...buildOpenContractSubscription(Number(contractId)), req_id: OPEN_CONTRACT_REQ_ID }));
   }
@@ -280,11 +283,11 @@ export function DerivAccountPanel({ symbol, stake, targetProfit, stopLoss, durat
     const socket = socketRef.current;
     if (!pending) return;
     if (!socket || socket.readyState !== WebSocket.OPEN) {
-      setExecutionMessage("Buy outcome is uncertain. Reconnect and reconcile before attempting another purchase.");
+      setExecutionMessage("Trade status is unclear. Reconnect before trying again.");
       return;
     }
     if (buyGuardRef.current.currentState === "pending") buyGuardRef.current.markUncertain();
-    setExecutionMessage("Buy response not received. Checking Deriv statement; another purchase is blocked.");
+    setExecutionMessage("Checking your activity. Another trade is blocked until this one is confirmed.");
     socket.send(JSON.stringify({ statement: 1, action_type: "buy", date_from: Math.max(0, Math.floor(pending.sentAt / 1000) - 10), description: 1, limit: 50, req_id: STATEMENT_REQ_ID }));
   }
 
@@ -292,30 +295,30 @@ export function DerivAccountPanel({ symbol, stake, targetProfit, stopLoss, durat
     const socket = socketRef.current;
     const currentAccount = selectedAccountRef.current;
     if (!automated && autoRunningRef.current) {
-      setExecutionMessage("Stop automation before placing a manual purchase.");
+      setExecutionMessage("Stop the bot before placing a manual trade.");
       return;
     }
     if (executionBusy || pendingBuyRef.current || activeContractRef.current) {
-      if (!automated) setExecutionMessage("Wait for the current contract to settle before another manual purchase.");
+      if (!automated) setExecutionMessage("Wait for this trade to finish before placing another.");
       return;
     }
     if (!socket || socket.readyState !== WebSocket.OPEN || socketAccountIdRef.current !== accountIdRef.current) {
-      if (automated) void finishAutomaticRun("Deriv connection was lost.", "error");
-      else setExecutionMessage("Connect the selected Deriv account before purchasing.");
+      if (automated) void finishAutomaticRun("Connection lost.", "error");
+      else setExecutionMessage("Connect your account before placing a trade.");
       return;
     }
-    if (!quote || Date.now() - quote.receivedAt > 10_000) { setExecutionMessage("Request a fresh quote before buying. SEMA accepts quotes for 10 seconds."); return; }
+    if (!quote || Date.now() - quote.receivedAt > 10_000) { setExecutionMessage("Get a new price before buying."); return; }
     const activeContracts = contractsRef.current;
     const activeSymbol = contractsSymbolRef.current;
     const duration = automated ? autoConfigRef.current?.duration : Number(durationTicks);
     if (!activeContracts || activeSymbol !== (automated ? autoConfigRef.current?.symbol : symbol) ||
       !supportsContractDuration(activeContracts, type, Number(duration))) {
-      setExecutionMessage(`This contract is not verified as available for ${duration} ticks on the selected market.`);
+      setExecutionMessage(`This trade isn't available for ${duration} ticks on this market.`);
       if (automated) void finishAutomaticRun("Selected contract duration is unavailable.", "error");
       return;
     }
     if (!Number.isFinite(amount) || amount < 0.35 || !currentAccount?.currency) {
-      setExecutionMessage("A valid stake of at least 0.35 and account currency are required.");
+      setExecutionMessage("Enter a stake of at least 0.35 and wait for your balance to load.");
       if (automated) void finishAutomaticRun("Invalid stake or account currency.", "error");
       return;
     }
@@ -359,15 +362,15 @@ export function DerivAccountPanel({ symbol, stake, targetProfit, stopLoss, durat
       activeTradeRef.current = { automated, stake: amount, side: type };
       socket.send(JSON.stringify({ ...buildProposalBuy(quote.id, quote.askPrice), req_id: BUY_REQ_ID }));
       statementTimerRef.current = setTimeout(() => { void reconcileUncertainBuy(); }, 8000);
-      setExecutionMessage(`${automated ? "Automated " : ""}purchase request sent. Waiting for Deriv confirmation.`);
+      setExecutionMessage("Trade request sent. Waiting for confirmation.");
     } catch (error) {
       if (pendingBuyRef.current && buyGuardRef.current.currentState === "pending") {
         buyGuardRef.current.markUncertain();
-        setExecutionMessage("Purchase send outcome is uncertain. Reconnect and reconcile before another purchase.");
+        setExecutionMessage("Trade status is unclear. Reconnect before trying again.");
       } else {
         setExecutionBusy(false);
-        setExecutionMessage(error instanceof Error ? error.message : "Could not submit purchase.");
-        if (automated) void finishAutomaticRun(error instanceof Error ? error.message : "Could not submit automated purchase.", "error");
+        setExecutionMessage(error instanceof Error ? error.message : "Could not place the trade.");
+        if (automated) void finishAutomaticRun(error instanceof Error ? error.message : "Could not place the trade.", "error");
       }
     }
   }
@@ -378,7 +381,7 @@ export function DerivAccountPanel({ symbol, stake, targetProfit, stopLoss, durat
     const currentAccount = selectedAccountRef.current;
     if (!autoRunningRef.current || !config || autoTradeInFlightRef.current) return;
     if (!socket || socket.readyState !== WebSocket.OPEN || socketAccountIdRef.current !== accountIdRef.current) {
-      void finishAutomaticRun("Deriv connection was lost.", "error");
+      void finishAutomaticRun("Connection lost.", "error");
       return;
     }
     if (balanceRef.current === null || amount > balanceRef.current) {
@@ -399,10 +402,10 @@ export function DerivAccountPanel({ symbol, stake, targetProfit, stopLoss, durat
       autoProposalRef.current = { side, stake: amount };
       autoTradeInFlightRef.current = true;
       socket.send(JSON.stringify({ ...request, req_id: AUTO_PROPOSAL_REQ_ID }));
-      setExecutionMessage(`Requesting fresh ${side === "DIGITEVEN" ? "Even" : "Odd"} proposal for ${amount.toFixed(2)} ${currentAccount.currency}.`);
+      setExecutionMessage(`Getting a price for ${side === "DIGITEVEN" ? "Even" : "Odd"} · ${amount.toFixed(2)} ${currentAccount.currency}.`);
     } catch (error) {
       autoTradeInFlightRef.current = false;
-      void finishAutomaticRun(error instanceof Error ? error.message : "Could not request an automated proposal.", "error");
+      void finishAutomaticRun(error instanceof Error ? error.message : "Could not get a trade price.", "error");
     }
   }
 
@@ -422,7 +425,7 @@ export function DerivAccountPanel({ symbol, stake, targetProfit, stopLoss, durat
         }).eq("id", sessionId);
         if (error) throw error;
       } catch (error) {
-        setExecutionMessage(`${reason} Session update failed: ${error instanceof Error ? error.message : "unknown error"}`);
+        setExecutionMessage(`${reason} Could not save the run status: ${error instanceof Error ? error.message : "unknown error"}`);
         autoStopInProgressRef.current = false;
         return;
       }
@@ -435,17 +438,17 @@ export function DerivAccountPanel({ symbol, stake, targetProfit, stopLoss, durat
   async function executeBuy(type: DigitContractType) {
     const quote = quotes[type];
     const amount = Number(stake);
-    if (!quote) { setExecutionMessage("Request a fresh quote before buying."); return; }
+    if (!quote) { setExecutionMessage("Get a new price before buying."); return; }
     await submitPurchase(type, quote, amount, false);
   }
 
   async function startAutomaticRun() {
     if (autoStopInProgressRef.current) {
-      setExecutionMessage("Wait for the previous bot session to stop before starting another.");
+      setExecutionMessage("Wait for the bot to stop before starting it again.");
       return;
     }
     if (autoRunningRef.current || executionBusy || pendingBuyRef.current || activeContractRef.current) {
-      setExecutionMessage("Resolve the current purchase or contract before starting automation.");
+      setExecutionMessage("Finish the current trade before starting the bot.");
       return;
     }
     const amount = Number(stake);
@@ -454,7 +457,7 @@ export function DerivAccountPanel({ symbol, stake, targetProfit, stopLoss, durat
     const parsedStop = stopLoss === "" ? null : Number(stopLoss);
     const currentAccount = selectedAccountRef.current;
     if (!currentAccount || !accountId || wsStatus !== "connected" || socketAccountIdRef.current !== accountId) {
-      setExecutionMessage("Authorize and connect a Deriv account before starting the bot.");
+      setExecutionMessage("Login and connect an account before starting the bot.");
       return;
     }
     if (!Number.isFinite(amount) || amount < 0.35 || !Number.isSafeInteger(duration) || duration < 1 || duration > 100) {
@@ -463,16 +466,16 @@ export function DerivAccountPanel({ symbol, stake, targetProfit, stopLoss, durat
     }
     if ((parsedTarget !== null && (!Number.isFinite(parsedTarget) || parsedTarget <= 0)) ||
       (parsedStop !== null && (!Number.isFinite(parsedStop) || parsedStop <= 0))) {
-      setExecutionMessage("Target profit and stop loss must be positive values or left blank.");
+      setExecutionMessage("Enter positive amounts for your target profit and stop loss.");
       return;
     }
     if (!contracts || contractsSymbol !== symbol || !supportsContractDuration(contracts, "DIGITEVEN", duration) ||
       !supportsContractDuration(contracts, "DIGITODD", duration)) {
-      setExecutionMessage(`The selected market has not confirmed ${duration}-tick support for both Even and Odd.`);
+      setExecutionMessage(`Even and Odd trades aren't available for ${duration} ticks on this market.`);
       return;
     }
     if (balanceRef.current === null || amount > balanceRef.current) {
-      setExecutionMessage("The starting stake must not exceed the selected account's live balance.");
+      setExecutionMessage("Your stake is higher than your current balance.");
       return;
     }
     const realAccount = currentAccount.account_type.toLowerCase().includes("real");
@@ -505,12 +508,12 @@ export function DerivAccountPanel({ symbol, stake, targetProfit, stopLoss, durat
         }
         return;
       }
-      setExecutionMessage(mode === "run" ? "Automation started." : "Strategy is active and waiting for its next qualifying signal.");
+      setExecutionMessage(mode === "run" ? "Bot started." : "Strategy is waiting for a signal.");
       if (mode === "run") requestAutomatedProposal(tradeSide, amount);
     } catch (error) {
       const reason = error instanceof Error ? error.message : "Could not start the bot.";
       if (autoRunningRef.current) await finishAutomaticRun(reason, "error");
-      else setExecutionMessage(`Could not finalize the stopped run: ${reason}`);
+      else setExecutionMessage(`Could not save the stopped run: ${reason}`);
     }
   }
 
@@ -561,7 +564,7 @@ export function DerivAccountPanel({ symbol, stake, targetProfit, stopLoss, durat
       }).eq("id", rowId);
       if (error) throw error;
       const { data: { user } } = await supabase.auth.getUser();
-      if (!user) throw new Error("SEMA session expired while recording settlement.");
+      if (!user) throw new Error("Your session expired. Login again.");
       const { error: txError } = await supabase.from("trade_transactions").insert({
         user_id: user.id, session_id: sessionIdRef.current || null, contract_id: rowId,
         transaction_type: "settlement", amount: Number.isFinite(profit) ? profit : 0,
@@ -572,7 +575,7 @@ export function DerivAccountPanel({ symbol, stake, targetProfit, stopLoss, durat
       if (openSubIdRef.current && socketRef.current?.readyState === WebSocket.OPEN) socketRef.current.send(JSON.stringify({ forget: openSubIdRef.current }));
       openSubIdRef.current = null; setActiveContractId(""); activeContractRef.current = ""; activeTradeRef.current = null;
       autoTradeInFlightRef.current = false;
-      setExecutionMessage(`Contract ${contractId} settled: ${status.toUpperCase()} · P/L ${Number.isFinite(profit) ? profit.toFixed(2) : "—"} ${selectedAccountRef.current?.currency ?? ""}.`);
+      setExecutionMessage(`Trade ${status}: ${Number.isFinite(profit) ? profit.toFixed(2) : "—"} ${selectedAccountRef.current?.currency ?? ""}.`);
       if (buyGuardRef.current.currentState === "confirmed") buyGuardRef.current.resetAfterSettlement();
       contractRowRef.current = null;
       if (settledTrade?.automated && autoRunningRef.current) {
@@ -609,7 +612,7 @@ export function DerivAccountPanel({ symbol, stake, targetProfit, stopLoss, durat
       if (settledTrade?.automated && !autoRunningRef.current) sessionIdRef.current = "";
     } catch (error) {
       settledContractsRef.current.delete(contractId);
-      setExecutionMessage(error instanceof Error ? error.message : "Could not save contract settlement.");
+      setExecutionMessage(error instanceof Error ? error.message : "Could not save the trade result.");
     }
   }
 
@@ -637,7 +640,7 @@ export function DerivAccountPanel({ symbol, stake, targetProfit, stopLoss, durat
         buyGuardRef.current.begin();
         buyGuardRef.current.markUncertain();
         setExecutionBusy(true);
-        setExecutionMessage("Recovered an unresolved purchase record. Checking Deriv statement before allowing another buy.");
+        setExecutionMessage("A previous trade needs checking. Checking your activity before allowing another.");
         await reconcileUncertainBuy();
         return;
       }
@@ -664,7 +667,7 @@ export function DerivAccountPanel({ symbol, stake, targetProfit, stopLoss, durat
         activeTradeRef.current = { automated: false, stake: Number(open.stake), side: "DIGITEVEN" };
         setActiveContractId(String(contractId));
         socketRef.current?.send(JSON.stringify({ ...buildOpenContractSubscription(contractId), req_id: OPEN_CONTRACT_REQ_ID }));
-        setExecutionMessage(`Recovered open contract ${contractId}; monitoring until settlement.`);
+        setExecutionMessage("Found an open trade. Waiting for the result.");
       }
     } else {
       activeContractRef.current = "";
@@ -693,17 +696,17 @@ export function DerivAccountPanel({ symbol, stake, targetProfit, stopLoss, durat
     if (!selectedAccountId) return;
     setWsStatus("connecting");
     setContracts(null);
-    setMessage("Preparing the selected account…");
+    setMessage("Preparing your account…");
     try {
       await ensureSemaIdentity(selectedAccountId);
-      setMessage("SEMA sign-in ready. Connecting to Deriv…");
+      setMessage("Connecting…");
       const response = await fetch("/api/deriv/otp", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ accountId: selectedAccountId }),
       });
       const result = await response.json();
-      if (!response.ok || !result.url) throw new Error(result.error ?? "Unable to get authenticated WebSocket URL.");
+      if (!response.ok || !result.url) throw new Error(result.error ?? "Could not connect your account.");
       derivAppIdRef.current = String(result.app_id ?? "");
       socketRef.current?.close();
       const socket = new WebSocket(result.url);
@@ -718,30 +721,30 @@ export function DerivAccountPanel({ symbol, stake, targetProfit, stopLoss, durat
       socket.onerror = () => {
         if (socketRef.current !== socket) return;
         setWsStatus("error");
-        setMessage("Authenticated WebSocket connection failed.");
-        if (autoRunningRef.current) void finishAutomaticRun("Deriv connection failed during automation.", "error");
+        setMessage("Could not connect your account.");
+        if (autoRunningRef.current) void finishAutomaticRun("Connection lost.", "error");
       };
       socket.onclose = () => {
         if (socketRef.current !== socket) return;
         setWsStatus("disconnected");
-        if (autoRunningRef.current) void finishAutomaticRun("Deriv connection closed; automation stopped.", "error");
+        if (autoRunningRef.current) void finishAutomaticRun("Connection closed. Bot stopped.", "error");
         if (pendingBuyRef.current) {
           if (buyGuardRef.current.currentState === "pending") buyGuardRef.current.markUncertain();
-          setExecutionMessage("Connection lost during a purchase. Outcome unresolved; reconnect to reconcile before another purchase.");
+          setExecutionMessage("Connection lost before the trade was confirmed. Reconnect before trying again.");
         }
       };
       socket.onmessage = (event) => {
         try {
           const data = JSON.parse(String(event.data));
           if (data.error) {
-            const errorMessage = String(data.error.message ?? "Deriv WebSocket error.");
+            const errorMessage = String(data.error.message ?? "Account connection error.");
             setMessage(errorMessage);
             if (data.req_id === EVEN_PROPOSAL_REQ_ID || data.req_id === ODD_PROPOSAL_REQ_ID) { setProposalError(errorMessage); setRequestingQuotes(false); }
             if (data.req_id === AUTO_PROPOSAL_REQ_ID) {
               autoProposalRef.current = null;
               autoTradeInFlightRef.current = false;
-              setExecutionMessage(`Automated proposal failed: ${errorMessage}`);
-              void finishAutomaticRun(`Automated proposal failed: ${errorMessage}`, "error");
+              setExecutionMessage(`Could not get a trade price: ${errorMessage}`);
+              void finishAutomaticRun(`Could not get a trade price: ${errorMessage}`, "error");
             }
             if (data.req_id === BUY_REQ_ID && pendingBuyRef.current) {
               const pending = pendingBuyRef.current; pendingBuyRef.current = null; contractRowRef.current = null; setExecutionBusy(false); buyGuardRef.current = new BuyAttemptGuard();
@@ -756,8 +759,13 @@ export function DerivAccountPanel({ symbol, stake, targetProfit, stopLoss, durat
             const currency = String(data.balance.currency ?? "");
             const balance = Number(data.balance.balance);
             if (Number.isFinite(balance)) {
-              balanceRef.current = balance; setLastBalance(balance);
-              onBalanceChange(selectedAccountId, balance, currency || null);
+              balanceRef.current = balance;
+              onBalanceChange(
+                selectedAccountId,
+                balance,
+                currency || null,
+                selectedAccountRef.current ? accountTypeLabel(selectedAccountRef.current.account_type) : null,
+              );
               if (sessionIdRef.current && currency && (lastPersistedBalanceRef.current === null || Math.abs(lastPersistedBalanceRef.current - balance) > 0.0000001)) {
                 lastPersistedBalanceRef.current = balance;
                 void (async () => {
@@ -799,15 +807,15 @@ export function DerivAccountPanel({ symbol, stake, targetProfit, stopLoss, durat
             if (match && pending) {
               contractRowRef.current = pending.rowId;
               void recordConfirmedBuy({ contract_id: match.contract_id, transaction_id: match.transaction_id, buy_price: pending.price, balance_after: match.balance_after }, true)
-                .catch((error) => setExecutionMessage(error instanceof Error ? error.message : "Could not persist recovered purchase."));
+                .catch((error) => setExecutionMessage(error instanceof Error ? error.message : "Could not save your trade."));
             } else if (pending && candidates?.length) {
-              setExecutionMessage("A matching buy debit exists, but Deriv's statement did not identify its Even/Odd side. Purchase remains blocked for manual reconciliation.");
+              setExecutionMessage("A trade was found, but its result is unclear. Another trade is blocked until it is checked.");
             } else if (pending) {
               if (buyGuardRef.current.currentState === "uncertain") buyGuardRef.current.resolveUncertain(false);
               pendingBuyRef.current = null; setExecutionBusy(false);
               if (statementTimerRef.current) clearTimeout(statementTimerRef.current);
               void createSupabaseClient().from("trading_contracts").update({ status: "error", details: { reconciliation: "No matching buy transaction found in Deriv statement." } }).eq("id", pending.rowId);
-              setExecutionMessage("Deriv statement shows no matching purchase. You may request a new quote and try again.");
+              setExecutionMessage("No trade was found. Get a new price and try again.");
             }
           }
           if (data.msg_type === "proposal_open_contract" && data.proposal_open_contract) {
@@ -823,7 +831,7 @@ export function DerivAccountPanel({ symbol, stake, targetProfit, stopLoss, durat
             if (!expected || !proposal?.id || !Number.isFinite(askPrice) || !Number.isFinite(payout)) {
               autoProposalRef.current = null;
               autoTradeInFlightRef.current = false;
-              void finishAutomaticRun("Deriv returned an incomplete automated proposal.", "error");
+              void finishAutomaticRun("Could not get a trade price.", "error");
             } else {
               autoProposalRef.current = null;
               void submitPurchase(expected.side, { id: String(proposal.id), askPrice, payout, receivedAt: Date.now() }, expected.stake, true);
@@ -840,18 +848,18 @@ export function DerivAccountPanel({ symbol, stake, targetProfit, stopLoss, durat
                 if (next.DIGITEVEN && next.DIGITODD) setRequestingQuotes(false);
                 return next;
               });
-            } else { setProposalError("Deriv returned an incomplete proposal quote."); setRequestingQuotes(false); }
+            } else { setProposalError("Could not get a complete price. Try again."); setRequestingQuotes(false); }
           }
         } catch { /* Ignore non-JSON messages. */ }
       };
     } catch (error) {
       setWsStatus("error");
-      setMessage(error instanceof Error ? error.message : "Could not connect the selected Deriv account.");
+      setMessage(error instanceof Error ? error.message : "Could not connect your account.");
     }
   }
 
   async function disconnect() {
-    if (autoRunningRef.current) await finishAutomaticRun("Automation stopped because the Deriv account was disconnected.");
+    if (autoRunningRef.current) await finishAutomaticRun("Bot stopped because you logged out.");
     socketRef.current?.close();
     socketRef.current = null;
     socketAccountIdRef.current = "";
@@ -859,26 +867,24 @@ export function DerivAccountPanel({ symbol, stake, targetProfit, stopLoss, durat
     try { await createSupabaseClient().auth.signOut(); } catch { /* Supabase identity may not have been configured. */ }
     setAccounts([]);
     setAccountId("");
-    onBalanceChange("", null, null);
-    setAuthStatus("disconnected");
+    onBalanceChange("", null, null, null);
     setWsStatus("disconnected");
-    setIdentityStatus("not linked");
     derivAppIdRef.current = "";
     sessionIdRef.current = ""; setActiveContractId(""); setExecutionBusy(false); pendingBuyRef.current = null; contractRowRef.current = null; openSubIdRef.current = null; buyGuardRef.current = new BuyAttemptGuard();
     setContracts(null);
     setContractsSymbol("");
     setQuotes({}); setProposalError(""); setRequestingQuotes(false);
     if (statementTimerRef.current) clearTimeout(statementTimerRef.current);
-    setMessage("Deriv session and SEMA sign-in disconnected.");
+    setMessage("Logged out.");
   }
 
   async function switchAccount(nextAccountId: string) {
     if (autoRunningRef.current) {
-      setExecutionMessage("Stop automation before switching accounts.");
+      setExecutionMessage("Stop the bot before switching accounts.");
       return;
     }
     if (pendingBuyRef.current || activeContractRef.current || activeContractId) {
-      setExecutionMessage("Finish or reconcile the current contract before switching accounts.");
+      setExecutionMessage("Finish the current trade before switching accounts.");
       return;
     }
     if (!nextAccountId) return;
@@ -896,8 +902,12 @@ export function DerivAccountPanel({ symbol, stake, targetProfit, stopLoss, durat
     lastPersistedBalanceRef.current = null;
     setAccountId(nextAccountId);
     const nextAccount = accounts.find((account) => account.account_id === nextAccountId);
-    onBalanceChange(nextAccountId, nextAccount?.balance ?? null, nextAccount?.currency || null);
-    setIdentityStatus("not linked");
+    onBalanceChange(
+      nextAccountId,
+      nextAccount?.balance ?? null,
+      nextAccount?.currency || null,
+      nextAccount ? accountTypeLabel(nextAccount.account_type) : null,
+    );
     try {
       await createSupabaseClient().auth.signOut();
     } catch {
@@ -917,7 +927,6 @@ export function DerivAccountPanel({ symbol, stake, targetProfit, stopLoss, durat
       window.history.replaceState({}, "", window.location.pathname);
     }
     if (error) {
-      setAuthStatus("error");
       setMessage(error);
       return;
     }
@@ -926,14 +935,12 @@ export function DerivAccountPanel({ symbol, stake, targetProfit, stopLoss, durat
       try {
         const statusResponse = await fetch("/api/deriv/session", { cache: "no-store" });
         if (!statusResponse.ok) {
-          setAuthStatus("disconnected");
           setAccounts([]);
           return;
         }
-        setAuthStatus("loading");
         await loadAccountsRef.current();
       } catch {
-        setAuthStatus("disconnected");
+        setWsStatus("disconnected");
       }
     })();
   }, []);
@@ -960,53 +967,82 @@ export function DerivAccountPanel({ symbol, stake, targetProfit, stopLoss, durat
 
   return <section id="manual-execution" className="rounded-xl border border-[var(--border)] bg-[var(--panel)] p-5 xl:col-span-2">
     <div className="flex flex-wrap items-start justify-between gap-4">
-      <div><h3 className="font-semibold">Deriv authorization</h3><p className="mt-1 text-sm text-[var(--muted)]">Choose an account; SEMA links and connects it automatically.</p></div>
-      <span className="rounded-full border border-[var(--border)] px-3 py-1.5 text-xs">{authStatus.toUpperCase()}</span>
+      <div><h3 className="font-semibold">Trading account</h3><p className="mt-1 text-sm text-[var(--muted)]">Choose an account to get started.</p></div>
     </div>
-    <div className="mt-5 flex flex-wrap gap-3">
-      <a href="/api/deriv/auth/start" aria-disabled={autoRunning} onClick={(event) => {
-        if (autoRunning) { event.preventDefault(); setMessage("Stop automation before authorizing or changing the connected account."); }
-      }} className={`rounded-lg bg-emerald-400 px-4 py-3 text-sm font-semibold text-slate-950 ${autoRunning ? "pointer-events-none opacity-50" : ""}`}>Authorize with Deriv</a>
+    {accounts.length > 0 && <div className="mt-5 flex flex-wrap gap-3">
       <button onClick={() => void loadAccounts()} disabled={autoRunning} className="rounded-lg border border-[var(--border)] px-4 py-3 text-sm disabled:opacity-50">Refresh accounts</button>
       <button onClick={disconnect} className="rounded-lg border border-[var(--border)] px-4 py-3 text-sm">Disconnect</button>
-    </div>
+    </div>}
     {accounts.length > 0 && <div className="mt-5 grid gap-3 sm:grid-cols-[1fr_auto] sm:items-end">
-      <label className="flex flex-col gap-2 text-xs text-[var(--muted)]">DERIV OPTIONS ACCOUNT
+      <label className="flex flex-col gap-2 text-xs text-[var(--muted)]">ACCOUNT
         <select value={accountId} disabled={wsStatus === "connecting"} onChange={(event) => { void switchAccount(event.target.value); }} className="rounded-lg border border-[var(--border)] bg-[var(--panel-soft)] px-3 py-3 text-sm text-white disabled:opacity-50">
           <option value="" disabled>Choose an account…</option>
-          {accounts.map((account) => <option key={account.account_id} value={account.account_id}>{account.account_id} · {account.account_type} · {account.currency || "Currency unavailable"}</option>)}
+          {accounts.map((account) => <option key={account.account_id} value={account.account_id}>
+            {accountTypeLabel(account.account_type)}{account.currency ? ` · ${account.currency}` : ""}
+          </option>)}
         </select>
       </label>
       <div className="flex flex-wrap gap-2">
-        {accountId && wsStatus !== "connected" && wsStatus !== "connecting" && <button onClick={() => { void connectAccountSocket(); }} className="rounded-lg border border-emerald-400/40 px-4 py-3 text-sm font-semibold text-emerald-200">{wsStatus === "error" ? "Retry connection" : "Connect account"}</button>}
+        {accountId && wsStatus !== "connected" && wsStatus !== "connecting" && <button onClick={() => { void connectAccountSocket(); }} className="rounded-lg border border-emerald-400/40 px-4 py-3 text-sm font-semibold text-emerald-200">{wsStatus === "error" ? "Reconnect" : "Connect"}</button>}
       </div>
     </div>}
-    {selected && <p className="mt-3 text-xs text-[var(--muted)]">Currency: <strong className="text-white">{selected.currency || "Awaiting balance subscription"}</strong> · Account type: {selected.account_type}{selected.balance !== undefined ? ` · Balance: ${selected.balance.toFixed(2)} ${selected.currency}` : ""}</p>}
     <div className="mt-4 rounded-lg border border-[var(--border)] bg-[var(--panel-soft)] p-3">
-      <p className="text-xs font-semibold">DIGIT CONTRACT AVAILABILITY · {contractsSymbol || symbol}</p>
+      <p className="text-xs font-semibold">TRADE AVAILABILITY · {contractsSymbol || symbol}</p>
       {contracts ? <div className="mt-2 grid gap-2 text-xs sm:grid-cols-2">
-        <p>Even: <strong className={contracts.even ? "text-emerald-300" : "text-rose-300"}>{contracts.even ? "Listed" : "Not listed"}</strong> · {durationTicks} tick(s): {supportsContractDuration(contracts, "DIGITEVEN", Number(durationTicks)) ? "Supported" : "Not confirmed"}</p>
-        <p>Odd: <strong className={contracts.odd ? "text-emerald-300" : "text-rose-300"}>{contracts.odd ? "Listed" : "Not listed"}</strong> · {durationTicks} tick(s): {supportsContractDuration(contracts, "DIGITODD", Number(durationTicks)) ? "Supported" : "Not confirmed"}</p>
-      </div> : <p className="mt-2 text-xs text-[var(--muted)]">Connect the authenticated WebSocket to check DIGITEVEN and DIGITODD for the selected market. This check does not place an order.</p>}
+        <p>Even: <strong className={contracts.even ? "text-emerald-300" : "text-rose-300"}>{contracts.even ? "Available" : "Unavailable"}</strong> · {durationTicks} ticks: {supportsContractDuration(contracts, "DIGITEVEN", Number(durationTicks)) ? "Supported" : "Not supported"}</p>
+        <p>Odd: <strong className={contracts.odd ? "text-emerald-300" : "text-rose-300"}>{contracts.odd ? "Available" : "Unavailable"}</strong> · {durationTicks} ticks: {supportsContractDuration(contracts, "DIGITODD", Number(durationTicks)) ? "Supported" : "Not supported"}</p>
+      </div> : <p className="mt-2 text-xs text-[var(--muted)]">Connect your account to check which trades are available. This check does not place a trade.</p>}
     </div>
     <div className="mt-4 rounded-lg border border-[var(--border)] bg-[var(--panel-soft)] p-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div><h4 className="text-sm font-semibold">Live proposal preview</h4><p className="mt-1 text-xs text-[var(--muted)]">Fresh {durationTicks}-tick stake quotes for Even and Odd. Preview only — no purchase is made.</p></div>
-        <button onClick={requestProposalQuotes} disabled={requestingQuotes || wsStatus !== "connected" || autoRunning} className="rounded-lg border border-emerald-400/40 px-4 py-2 text-xs font-semibold text-emerald-200 disabled:opacity-50">{requestingQuotes ? "Requesting quotes…" : "Preview Even / Odd prices"}</button>
+        <div><h4 className="text-sm font-semibold">Trade prices</h4><p className="mt-1 text-xs text-[var(--muted)]">Current prices for Even and Odd. Preview only; no trade is placed.</p></div>
+        <button onClick={requestProposalQuotes} disabled={requestingQuotes || wsStatus !== "connected" || autoRunning} className="rounded-lg border border-emerald-400/40 px-4 py-2 text-xs font-semibold text-emerald-200 disabled:opacity-50">{requestingQuotes ? "Getting prices…" : "Get prices"}</button>
       </div>
       <div className="mt-3 grid gap-2 sm:grid-cols-2">
         {(["DIGITEVEN", "DIGITODD"] as const).map((type) => {
           const quote = quotes[type];
           return <div key={type} className="rounded-lg border border-[var(--border)] p-3 text-xs">
             <p className="font-semibold">{type === "DIGITEVEN" ? "Even" : "Odd"}</p>
-            {quote ? <p className="mt-2">Stake cost: <strong>{quote.askPrice.toFixed(2)} {selected?.currency}</strong><br />Potential payout: <strong>{quote.payout.toFixed(2)} {selected?.currency}</strong><br /><span className="text-[var(--muted)]">Quote received {new Date(quote.receivedAt).toLocaleTimeString()}</span></p> : <p className="mt-2 text-[var(--muted)]">No current quote</p>}
+            {quote ? <p className="mt-2">Cost: <strong>{quote.askPrice.toFixed(2)} {selected?.currency}</strong><br />Possible payout: <strong>{quote.payout.toFixed(2)} {selected?.currency}</strong><br /><span className="text-[var(--muted)]">Updated {new Date(quote.receivedAt).toLocaleTimeString()}</span></p> : <p className="mt-2 text-[var(--muted)]">No price yet</p>}
           </div>;
         })}
       </div>
       {proposalError && <p role="alert" className="mt-3 text-xs text-rose-300">{proposalError}</p>}
     </div>
-    <div className="mt-4 rounded-lg border border-amber-400/25 bg-[var(--panel-soft)] p-4"><div className="flex flex-wrap items-center justify-between gap-3"><div><h4 className="text-sm font-semibold">Contract execution</h4><p className="mt-1 text-xs text-[var(--muted)]">{autoRunning ? "Automation active · one open contract at a time." : "Manual purchase confirmation · one unresolved purchase at a time."}</p></div><div className="flex flex-wrap items-center gap-2"><span className="text-xs text-[var(--muted)]">Balance: {lastBalance === null ? "—" : `${lastBalance.toFixed(2)} ${selected?.currency ?? ""}`}</span><button type="button" aria-label={autoRunning ? "Stop bot" : "Run bot"} onClick={() => void (autoRunning ? finishAutomaticRun("Automation stopped by user.") : startAutomaticRun())} disabled={!autoRunning && (executionBusy || !!pendingBuyRef.current || !!activeContractId)} className={`rounded-lg px-3 py-2 text-xs font-bold ${autoRunning ? "border border-rose-300 text-rose-200" : "bg-emerald-400 text-slate-950 disabled:opacity-40"}`}>{autoRunning ? "Stop" : "Run"}</button></div></div><div className="mt-3 grid gap-2 sm:grid-cols-2"><button onClick={() => void executeBuy("DIGITEVEN")} disabled={autoRunning || executionBusy || !!activeContractId || wsStatus !== "connected" || !quotes.DIGITEVEN} className="rounded-lg bg-emerald-400 px-4 py-3 text-sm font-semibold text-slate-950 disabled:opacity-40">Buy Even · {quotes.DIGITEVEN ? quotes.DIGITEVEN.askPrice.toFixed(2) : "Quote needed"}</button><button onClick={() => void executeBuy("DIGITODD")} disabled={autoRunning || executionBusy || !!activeContractId || wsStatus !== "connected" || !quotes.DIGITODD} className="rounded-lg bg-sky-400 px-4 py-3 text-sm font-semibold text-slate-950 disabled:opacity-40">Buy Odd · {quotes.DIGITODD ? quotes.DIGITODD.askPrice.toFixed(2) : "Quote needed"}</button></div>{activeContractId && <p className="mt-3 text-xs text-emerald-200">Monitoring Deriv contract {activeContractId} until settlement.</p>}{executionMessage && <p role="status" className="mt-3 text-xs text-[var(--muted)]">{executionMessage}</p>}{executionBusy && (executionMessage.toLowerCase().includes("uncertain") || executionMessage.toLowerCase().includes("remains blocked")) && <button onClick={() => void reconcileUncertainBuy()} className="mt-2 text-xs text-amber-200 underline">Recheck Deriv statement</button>}<p className="mt-3 text-[11px] text-[var(--muted)]">A buy uses a fresh proposal and ask-price limit. If confirmation is lost, SEMA checks the Deriv statement and blocks another buy until resolved. Purchases and settlement results are saved to your signed-in Supabase account.</p></div>
-    <p className="mt-3 text-xs text-[var(--muted)]">SEMA identity: {identityStatus}. Each selected Deriv account currently has its own SEMA identity. Authenticated WebSocket: {wsStatus}. Automation requires one start confirmation and stops on disconnect.</p>
+    <div className="mt-4 rounded-lg border border-amber-400/25 bg-[var(--panel-soft)] p-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h4 className="text-sm font-semibold">Trade</h4>
+          <p className="mt-1 text-xs text-[var(--muted)]">{autoRunning ? "Bot is running · one trade at a time." : "Only one open trade at a time."}</p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <button type="button" aria-label={autoRunning ? "Stop bot" : "Run bot"}
+            onClick={() => void (autoRunning ? finishAutomaticRun("Automation stopped by user.") : startAutomaticRun())}
+            disabled={!autoRunning && (executionBusy || !!pendingBuyRef.current || !!activeContractId)}
+            className={`rounded-lg px-3 py-2 text-xs font-bold ${autoRunning ? "border border-rose-300 text-rose-200" : "bg-emerald-400 text-slate-950 disabled:opacity-40"}`}>
+            {autoRunning ? "Stop" : "Run"}
+          </button>
+        </div>
+      </div>
+      <div className="mt-3 grid gap-2 sm:grid-cols-2">
+        <button onClick={() => void executeBuy("DIGITEVEN")}
+          disabled={autoRunning || executionBusy || !!activeContractId || wsStatus !== "connected" || !quotes.DIGITEVEN}
+          className="rounded-lg bg-emerald-400 px-4 py-3 text-sm font-semibold text-slate-950 disabled:opacity-40">
+          Buy Even · {quotes.DIGITEVEN ? quotes.DIGITEVEN.askPrice.toFixed(2) : "Get a price"}
+        </button>
+        <button onClick={() => void executeBuy("DIGITODD")}
+          disabled={autoRunning || executionBusy || !!activeContractId || wsStatus !== "connected" || !quotes.DIGITODD}
+          className="rounded-lg bg-sky-400 px-4 py-3 text-sm font-semibold text-slate-950 disabled:opacity-40">
+          Buy Odd · {quotes.DIGITODD ? quotes.DIGITODD.askPrice.toFixed(2) : "Get a price"}
+        </button>
+      </div>
+      {activeContractId && <p className="mt-3 text-xs text-emerald-200">Trade in progress. Waiting for the result.</p>}
+      {executionMessage && <p role="status" className="mt-3 text-xs text-[var(--muted)]">{executionMessage}</p>}
+      {executionBusy && (executionMessage.toLowerCase().includes("unclear") || executionMessage.toLowerCase().includes("uncertain") || executionMessage.toLowerCase().includes("blocked")) &&
+        <button onClick={() => void reconcileUncertainBuy()} className="mt-2 text-xs text-amber-200 underline">Check trade status</button>}
+      <p className="mt-3 text-[11px] text-[var(--muted)]">If a trade result is unclear, SEMA checks before allowing another trade.</p>
+    </div>
+    <p className="mt-3 text-xs text-[var(--muted)]">Automation requires one start confirmation and stops if the connection is lost.</p>
     {message && <p role="status" className="mt-3 text-sm text-[var(--muted)]">{message}</p>}
   </section>;
 }
