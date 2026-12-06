@@ -62,6 +62,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
   const sessionIdRef = useRef("");
   const sessionUserIdRef = useRef("");
   const sessionCreationPromiseRef = useRef<Promise<string> | null>(null);
+  const settlementPersistRef = useRef<Promise<void> | null>(null);
   const chooseAccountRef = useRef(false);
   const [activeContractId, setActiveContractId] = useState("");
   const [hasStartedRun, setHasStartedRun] = useState(false);
@@ -604,7 +605,9 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       : contract.status === "lost" || Number(contract.is_lost) === 1 ? "lost"
       : contract.status === "sold" ? "sold" : "expired";
     const settledAt = new Date().toISOString();
-    try {
+    const settlementSessionId = sessionIdRef.current;
+    const settlementUserId = sessionUserIdRef.current;
+    const settlementPromise = (async () => {
       const supabase = createSupabaseClient();
       const { error } = await supabase.from("trading_contracts").update({
         status, payout: Number.isFinite(payout) ? payout : null, profit: Number.isFinite(profit) ? profit : null,
@@ -613,58 +616,74 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
         settled_at: settledAt, details: { settlement: contract },
       }).eq("id", rowId);
       if (error) throw error;
-      const { data: { user } } = await supabase.auth.getUser();
-      if (!user) throw new Error("Your session expired. Login again.");
+      const userId = settlementUserId || (await supabase.auth.getUser()).data.user?.id;
+      if (!userId) throw new Error("Your session expired. Login again.");
       const { error: txError } = await supabase.from("trade_transactions").insert({
-        user_id: user.id, session_id: sessionIdRef.current || null, contract_id: rowId,
+        user_id: userId, session_id: settlementSessionId || null, contract_id: rowId,
         transaction_type: "settlement", amount: Number.isFinite(profit) ? profit : 0,
         currency: selectedAccountRef.current?.currency ?? "USD", balance_after: balanceRef.current,
         details: { contract_id: contractId, payout, profit, status },
       });
       if (txError) throw txError;
-      if (openSubIdRef.current && socketRef.current?.readyState === WebSocket.OPEN) socketRef.current.send(JSON.stringify({ forget: openSubIdRef.current }));
-      openSubIdRef.current = null; setActiveContractId(""); activeContractRef.current = ""; activeTradeRef.current = null;
-      setExecutionProgress({ ticks: autoConfigRef.current?.duration ?? Number(durationTicks), duration: autoConfigRef.current?.duration ?? Number(durationTicks), result: Number.isFinite(profit) ? (profit >= 0 ? "won" : "lost") : status === "won" || status === "lost" ? status : null });
-      autoTradeInFlightRef.current = false;
-      setExecutionMessage(`Trade ${status}: ${Number.isFinite(profit) ? profit.toFixed(2) : "—"} ${selectedAccountRef.current?.currency ?? ""}.`);
-      if (buyGuardRef.current.currentState === "confirmed") buyGuardRef.current.resetAfterSettlement();
-      contractRowRef.current = null;
-      if (settledTrade?.automated && autoRunningRef.current) {
-        const config = autoConfigRef.current;
-        if (!config || !Number.isFinite(profit)) {
-          await finishAutomaticRun("Could not determine the contract result.", "error");
-          return;
-        }
+    })();
+    settlementPersistRef.current = settlementPromise;
+
+    // Update local execution state immediately and overlap the next quote with audit persistence.
+    if (openSubIdRef.current && socketRef.current?.readyState === WebSocket.OPEN) socketRef.current.send(JSON.stringify({ forget: openSubIdRef.current }));
+    openSubIdRef.current = null;
+    setActiveContractId("");
+    activeContractRef.current = "";
+    activeTradeRef.current = null;
+    setExecutionProgress({
+      ticks: autoConfigRef.current?.duration ?? Number(durationTicks),
+      duration: autoConfigRef.current?.duration ?? Number(durationTicks),
+      result: Number.isFinite(profit) ? (profit >= 0 ? "won" : "lost") : status === "won" || status === "lost" ? status : null,
+    });
+    autoTradeInFlightRef.current = false;
+    setExecutionMessage("Trade " + status + ": " + (Number.isFinite(profit) ? profit.toFixed(2) : "—") + " " + (selectedAccountRef.current?.currency ?? "") + ".");
+    if (buyGuardRef.current.currentState === "confirmed") buyGuardRef.current.resetAfterSettlement();
+    contractRowRef.current = null;
+
+    if (settledTrade?.automated && autoRunningRef.current) {
+      const config = autoConfigRef.current;
+      if (!config || !Number.isFinite(profit)) {
+        await finishAutomaticRun("Could not determine the contract result.", "error");
+      } else {
         sessionProfitRef.current += profit;
         if (config.targetProfit !== null && sessionProfitRef.current >= config.targetProfit) {
-          await finishAutomaticRun(`Target profit reached (${sessionProfitRef.current.toFixed(2)} ${selectedAccountRef.current?.currency ?? ""}).`, "completed");
-          return;
-        }
-        if (config.stopLoss !== null && sessionProfitRef.current <= -config.stopLoss) {
-          await finishAutomaticRun(`Stop loss reached (${sessionProfitRef.current.toFixed(2)} ${selectedAccountRef.current?.currency ?? ""}).`, "completed");
-          return;
-        }
-        if (status === "lost") {
+          await finishAutomaticRun("Target profit reached (" + sessionProfitRef.current.toFixed(2) + " " + (selectedAccountRef.current?.currency ?? "") + ").", "completed");
+        } else if (config.stopLoss !== null && sessionProfitRef.current <= -config.stopLoss) {
+          await finishAutomaticRun("Stop loss reached (" + sessionProfitRef.current.toFixed(2) + " " + (selectedAccountRef.current?.currency ?? "") + ").", "completed");
+        } else if (status === "lost") {
           consecutiveLossesRef.current += 1;
           if (consecutiveLossesRef.current >= config.maxConsecutiveLosses) {
-            await finishAutomaticRun(`Automation stopped after ${config.maxConsecutiveLosses} consecutive losses.`);
-            return;
+            await finishAutomaticRun("Automation stopped after " + config.maxConsecutiveLosses + " consecutive losses.");
+          } else {
+            config.currentStake = config.secondStake;
+            if (config.mode === "run" && !autoPausedRef.current) requestAutomatedProposal(config.side, config.currentStake);
           }
-          config.currentStake = config.secondStake;
         } else if (status === "won") {
           consecutiveLossesRef.current = 0;
           config.currentStake = config.baseStake;
+          if (config.mode === "run" && !autoPausedRef.current) requestAutomatedProposal(config.side, config.currentStake);
         } else {
-          await finishAutomaticRun(`Automation stopped after an unexpected ${status} settlement.`, "error");
-          return;
+          await finishAutomaticRun("Automation stopped after an unexpected " + status + " settlement.", "error");
         }
-        if (config.mode === "run" && !autoPausedRef.current) requestAutomatedProposal(config.side, config.currentStake);
-        else if (autoPausedRef.current) setExecutionMessage(`Trade ${status}: ${Number.isFinite(profit) ? profit.toFixed(2) : "—"} ${selectedAccountRef.current?.currency ?? ""}. Automation is paused.`);
+        if (autoPausedRef.current) setExecutionMessage("Trade " + status + ". Automation is paused.");
       }
-      if (settledTrade?.automated && !autoRunningRef.current) sessionIdRef.current = "";
+    }
+    if (settledTrade?.automated && !autoRunningRef.current) sessionIdRef.current = "";
+
+    try {
+      await settlementPromise;
     } catch (error) {
       settledContractsRef.current.delete(contractId);
       setExecutionMessage(error instanceof Error ? error.message : "Could not save the trade result.");
+      if (settledTrade?.automated && autoRunningRef.current) {
+        await finishAutomaticRun("Settlement could not be saved. Automation stopped for safety.", "error");
+      }
+    } finally {
+      if (settlementPersistRef.current === settlementPromise) settlementPersistRef.current = null;
     }
   }
 
@@ -916,7 +935,19 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
               void finishAutomaticRun("Could not get a trade price.", "error");
             } else {
               autoProposalRef.current = null;
-              void submitPurchase(expected.side, { id: String(proposal.id), askPrice, payout, receivedAt: Date.now() }, expected.stake, true);
+              const quote = { id: String(proposal.id), askPrice, payout, receivedAt: Date.now() };
+              void (async () => {
+                const settlementWrite = settlementPersistRef.current;
+                if (settlementWrite) await settlementWrite;
+                if (!autoRunningRef.current || autoPausedRef.current) {
+                  autoTradeInFlightRef.current = false;
+                  return;
+                }
+                await submitPurchase(expected.side, quote, expected.stake, true);
+              })().catch((error) => {
+                autoTradeInFlightRef.current = false;
+                void finishAutomaticRun(error instanceof Error ? error.message : "Could not prepare the next trade.", "error");
+              });
             }
           }
           if (data.msg_type === "proposal" && (data.req_id === EVEN_PROPOSAL_REQ_ID || data.req_id === ODD_PROPOSAL_REQ_ID)) {
