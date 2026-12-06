@@ -236,6 +236,22 @@ export default function Home() {
             <div className="rounded-lg bg-[var(--panel-soft)] p-3"><p className="text-xs text-[var(--muted)]">Strong Odd digits</p><p className="mt-1 text-xl font-semibold tabular-nums">{strongOdd}</p></div>
           </div>
           <div className="mt-4 rounded-lg border border-[var(--border)] p-3">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <p className="text-xs font-semibold text-[var(--muted)]">BACKGROUND SIGNAL</p>
+                <p className="mt-1 text-lg font-bold">
+                  {strategyDirection === "DIGITEVEN" ? "EVEN signal" : strategyDirection === "DIGITODD" ? "ODD signal" : "WAIT"}
+                </p>
+              </div>
+              <span className={`rounded-full px-3 py-1 text-xs font-semibold ${
+                strategyDirection === "DIGITEVEN" ? "bg-emerald-100 text-emerald-800" :
+                strategyDirection === "DIGITODD" ? "bg-sky-100 text-sky-800" : "bg-slate-100 text-slate-600"
+              }`}>
+                {total < 1000 ? "Collecting ticks" : strategyDirection ? "Signal detected" : "No qualifying signal"}
+              </span>
+            </div>
+          </div>
+          <div className="mt-4 rounded-lg border border-[var(--border)] p-3">
             <p className="text-xs font-semibold text-[var(--muted)]">LIVE FREQUENCY TREND · 1,000-TICK WINDOW</p>
             <div className="mt-2 flex flex-wrap items-center gap-3 text-sm">
               <span className={parityTrend === "DIGITEVEN" ? "font-semibold text-emerald-700" : parityTrend === "DIGITODD" ? "text-slate-500" : "text-slate-500"}>Even {parityTrend === "DIGITEVEN" ? "↑ Increasing" : parityTrend === "DIGITODD" ? "↓ Decreasing" : "— Neutral / collecting"}</span>
