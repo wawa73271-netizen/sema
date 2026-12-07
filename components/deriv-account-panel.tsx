@@ -70,6 +70,10 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
   const [autoPaused, setAutoPaused] = useState(false);
   const [executionProgress, setExecutionProgress] = useState<{ ticks: number | null; duration: number; result: "won" | "lost" | null }>({ ticks: null, duration: 1, result: null });
   const socketRef = useRef<WebSocket | null>(null);
+  const marketSymbolRef = useRef(symbol);
+  const heartbeatTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const staleSocketTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const lastSocketMessageAtRef = useRef(0);
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const reconnectAttemptsRef = useRef(0);
   const intentionallyClosedRef = useRef(new WeakSet<WebSocket>());
@@ -750,12 +754,13 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
   }
 
   async function recoverPersistedExecution() {
+    const marketSymbol = marketSymbolRef.current;
     const supabase = createSupabaseClient();
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return;
     const { data: pending } = await supabase.from("trading_contracts")
       .select("id,session_id,contract_type,underlying_symbol,stake,currency,details,created_at")
-      .eq("user_id", user.id).eq("underlying_symbol", symbol).eq("status", "pending").order("created_at", { ascending: false }).limit(1).maybeSingle();
+      .eq("user_id", user.id).eq("underlying_symbol", marketSymbol).eq("status", "pending").order("created_at", { ascending: false }).limit(1).maybeSingle();
     if (pending) {
       const details = (pending.details ?? {}) as Record<string, unknown>;
       const proposalId = String(details.proposal_id ?? "");
@@ -780,7 +785,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     }
     const { data: open } = await supabase.from("trading_contracts")
       .select("id,session_id,deriv_contract_id,deriv_transaction_id,stake,currency")
-      .eq("user_id", user.id).eq("underlying_symbol", symbol).eq("status", "open").order("purchased_at", { ascending: false }).limit(1).maybeSingle();
+      .eq("user_id", user.id).eq("underlying_symbol", marketSymbol).eq("status", "open").order("purchased_at", { ascending: false }).limit(1).maybeSingle();
     if (open?.deriv_contract_id) {
       const contractId = Number(open.deriv_contract_id);
       if (Number.isSafeInteger(contractId) && contractId > 0) {
@@ -855,7 +860,14 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
         reconnectAttemptsRef.current = 0;
         setWsStatus("connected");
         socket.send(JSON.stringify({ balance: 1, subscribe: 1, req_id: 1 }));
-        requestContractCheck(socket, symbol);
+        lastSocketMessageAtRef.current = Date.now();
+        heartbeatTimerRef.current = setInterval(() => {
+          if (socketRef.current === socket && socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ ping: 1, req_id: 9401 }));
+        }, 25000);
+        staleSocketTimerRef.current = setInterval(() => {
+          if (socketRef.current === socket && Date.now() - lastSocketMessageAtRef.current > 65000) socket.close();
+        }, 10000);
+        requestContractCheck(socket, marketSymbolRef.current);
         void recoverPersistedExecution();
       };
       socket.onerror = () => {
@@ -863,10 +875,15 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
         setWsStatus("error");
         setMessage("Could not connect your account.");
         if (autoRunningRef.current) void finishAutomaticRun("Connection lost.", "error");
+        try { socket.close(); } catch { /* onclose schedules the reconnect. */ }
       };
       socket.onclose = () => {
         if (socketRef.current !== socket) return;
         if (intentionallyClosedRef.current.has(socket)) return;
+        if (heartbeatTimerRef.current) clearInterval(heartbeatTimerRef.current);
+        if (staleSocketTimerRef.current) clearInterval(staleSocketTimerRef.current);
+        heartbeatTimerRef.current = null;
+        staleSocketTimerRef.current = null;
         setWsStatus("disconnected");
         if (autoRunningRef.current) void finishAutomaticRun("Connection closed. Bot stopped.", "error");
         if (pendingBuyRef.current) {
@@ -902,6 +919,8 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
         }, delay);
       };
       socket.onmessage = (event) => {
+        if (socketRef.current !== socket) return;
+        lastSocketMessageAtRef.current = Date.now();
         try {
           const data = JSON.parse(String(event.data));
           if (data.error) {
@@ -1178,6 +1197,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     socketRef.current?.close();
   }, []);
 
+  marketSymbolRef.current = symbol;
   const selected = accounts.find((account) => account.account_id === accountId);
   accountIdRef.current = accountId;
   selectedAccountRef.current = selected;
