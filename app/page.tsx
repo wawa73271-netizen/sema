@@ -28,7 +28,7 @@ export default function Home() {
   const [stake, setStake] = useState("0.35");
   const [stake2, setStake2] = useState("0.70");
   const [maxConsecutiveLosses, setMaxConsecutiveLosses] = useState("2");
-  const [candleInterval, setCandleInterval] = useState("1");
+  const [candleInterval, setCandleInterval] = useState("2");
   const [targetProfit, setTargetProfit] = useState("");
   const [stopLoss, setStopLoss] = useState("");
   const [durationTicks, setDurationTicks] = useState("1");
@@ -52,7 +52,7 @@ export default function Home() {
   const evenPercent = total ? (market.evenCount / total * 100).toFixed(1) : "—";
   const oddPercent = total ? (market.oddCount / total * 100).toFixed(1) : "—";
   type ParityTrend = "DIGITEVEN" | "DIGITODD" | "NEUTRAL";
-  const paritySnapshotsRef = useRef<Array<{ evenPercent: number; oddPercent: number }>>([]);
+  const paritySnapshotsRef = useRef<Array<{ evenPercent: number }>>([]);
   const [parityTrend, setParityTrend] = useState<ParityTrend>("NEUTRAL");
   useEffect(() => {
     if (total < 1000) {
@@ -60,51 +60,123 @@ export default function Home() {
       setParityTrend("NEUTRAL");
       return;
     }
-    const snapshot = {
-      evenPercent: market.evenCount / total * 100,
-      oddPercent: market.oddCount / total * 100,
-    };
+    const snapshot = { evenPercent: market.evenCount / total * 100 };
     const snapshots = [...paritySnapshotsRef.current, snapshot].slice(-6);
     paritySnapshotsRef.current = snapshots;
     if (snapshots.length < 6) {
       setParityTrend("NEUTRAL");
       return;
     }
-    // Compare the current rolling 1,000-tick balance with its value five
-    // incoming ticks earlier, so rapid shifts and reversals are detected.
+    // A move of at least 0.2 percentage points over five incoming ticks is
+    // the agreed minimum for the rolling 1,000-tick context.
     const movement = snapshot.evenPercent - snapshots[0].evenPercent;
     setParityTrend(movement >= 0.2 ? "DIGITEVEN" : movement <= -0.2 ? "DIGITODD" : "NEUTRAL");
-  }, [market.ticks, market.evenCount, market.oddCount, total]);
+  }, [market.ticks, market.evenCount, total]);
   const ranked = useMemo(() => [...market.stats].sort((a, b) => b.count - a.count), [market.stats]);
   const greenDigit = total ? ranked[0]?.digit : undefined;
   const blueDigit = total ? ranked[1]?.digit : undefined;
   const redDigit = total ? ranked[9]?.digit : undefined;
   const yellowDigit = total ? ranked[8]?.digit : undefined;
   const strongDigitMinimum = Math.ceil(total * 0.1);
-  const strongEven = total ? market.stats.filter((x) => x.digit % 2 === 0 && x.count >= strongDigitMinimum).length : 0;
-  const strongOdd = total ? market.stats.filter((x) => x.digit % 2 === 1 && x.count >= strongDigitMinimum).length : 0;
-  // Statistical analysis is performed continuously for display/readiness,
-  // but Strategy mode captures this direction once when RUN is pressed.
-  const strategyDirection = useMemo(() => {
-    if (total < 1000) return null;
+  const strongEvenDigits = market.stats.filter((x) => x.digit % 2 === 0 && x.count >= strongDigitMinimum);
+  const strongOddDigits = market.stats.filter((x) => x.digit % 2 === 1 && x.count >= strongDigitMinimum);
+  const strongEven = total ? strongEvenDigits.length : 0;
+  const strongOdd = total ? strongOddDigits.length : 0;
+
+  const strategyAnalysis = useMemo(() => {
+    const ticks = market.ticks;
+    if (ticks.length < 100) return {
+      fastDirection: "NEUTRAL" as ParityTrend, fastEvenDelta: 0, digitDeltas: {} as Record<number, number>,
+      strongEvenDelta: 0, strongOddDelta: 0, initialDirection: null as "DIGITEVEN" | "DIGITODD" | null,
+      momentumTransferDirection: null as "DIGITEVEN" | "DIGITODD" | null, candleReversal: false,
+    };
+    const previous50 = ticks.slice(-100, -50);
+    const current50 = ticks.slice(-50);
+    const evenRate = (window: typeof current50) => window.filter((tick) => tick.digit % 2 === 0).length / window.length * 100;
+    const fastEvenDelta = evenRate(current50) - evenRate(previous50);
+    const fastDirection: ParityTrend = fastEvenDelta >= 0.2 ? "DIGITEVEN" : fastEvenDelta <= -0.2 ? "DIGITODD" : "NEUTRAL";
+    const digitDeltas: Record<number, number> = {};
+    for (let digit = 0; digit <= 9; digit += 1) {
+      const before = previous50.filter((tick) => tick.digit === digit).length;
+      const after = current50.filter((tick) => tick.digit === digit).length;
+      digitDeltas[digit] = after - before;
+    }
+    const strongEvenDelta = strongEvenDigits.reduce((sum, item) => sum + (digitDeltas[item.digit] ?? 0), 0);
+    const strongOddDelta = strongOddDigits.reduce((sum, item) => sum + (digitDeltas[item.digit] ?? 0), 0);
+
+    const candleBuckets = new Map<number, typeof ticks>();
+    for (const tick of ticks) {
+      const bucket = Math.floor(tick.epoch / 120);
+      const current = candleBuckets.get(bucket) ?? [];
+      current.push(tick);
+      candleBuckets.set(bucket, current);
+    }
+    const candleRows = [...candleBuckets.values()].map((items) => {
+      const prices = items.map((item) => Number(item.quote)).filter(Number.isFinite);
+      const open = prices[0] ?? 0;
+      const close = prices.at(-1) ?? open;
+      const high = Math.max(...prices);
+      const low = Math.min(...prices);
+      const direction = close > open ? 1 : close < open ? -1 : 0;
+      const body = Math.abs(close - open);
+      const upperWick = Math.max(0, high - Math.max(open, close));
+      const lowerWick = Math.max(0, Math.min(open, close) - low);
+      return { direction, body, upperWick, lowerWick };
+    });
+    const priorCandle = candleRows.at(-3);
+    const lastClosedCandle = candleRows.at(-2);
+    const developingCandle = candleRows.at(-1);
+    const candleReversal = Boolean(priorCandle && lastClosedCandle && developingCandle &&
+      priorCandle.direction !== 0 && lastClosedCandle.direction !== 0 &&
+      lastClosedCandle.direction !== priorCandle.direction &&
+      developingCandle.direction === lastClosedCandle.direction &&
+      developingCandle.body > lastClosedCandle.body &&
+      (developingCandle.direction === 1
+        ? developingCandle.lowerWick >= developingCandle.upperWick
+        : developingCandle.upperWick >= developingCandle.lowerWick));
+
     const green = ranked[0];
     const blue = ranked[1];
-    if (!green || green.count < 100) return null;
-    const leadingDigits = ranked.filter((item) => item.count === green.count);
-    const leadingParities = new Set(leadingDigits.map((item) => item.digit % 2));
-    if (leadingParities.size > 1) return null;
-    const greenSide = green.digit % 2 === 0 ? "DIGITEVEN" as const : "DIGITODD" as const;
-    if (parityTrend !== greenSide) return null;
-    const greenBlueGroup = [green, blue].filter((item): item is NonNullable<typeof item> => Boolean(item) &&
-      item.count >= strongDigitMinimum && item.digit % 2 === green.digit % 2);
-    if (!greenBlueGroup.some((item) => item.digit === green.digit)) return null;
-    const sideStrong = greenSide === "DIGITEVEN" ? strongEven : strongOdd;
-    const oppositeStrong = greenSide === "DIGITEVEN" ? strongOdd : strongEven;
-    if (sideStrong <= oppositeStrong) return null;
-    return greenSide;
-  }, [ranked, strongEven, strongOdd, strongDigitMinimum, total, parityTrend]);
-  // First-entry trigger: exactly 3 or 4 opposite-parity digits, followed by
-  // the locked direction. Five or more opposite digits are rejected.
+    const greenDelta = green ? digitDeltas[green.digit] ?? 0 : 0;
+    const blueDelta = blue ? digitDeltas[blue.digit] ?? 0 : 0;
+    const initialCandidate = parityTrend !== "NEUTRAL" && parityTrend === fastDirection ? parityTrend : null;
+    let initialDirection: "DIGITEVEN" | "DIGITODD" | null = null;
+    if (ticks.length >= 1000 && initialCandidate && green && blue && green.count >= 100) {
+      const candidateEven = initialCandidate === "DIGITEVEN";
+      const greenOnCandidate = (green.digit % 2 === 0) === candidateEven;
+      const blueSupports = ((blue.digit % 2 === 0) === candidateEven) ? blueDelta > 0 : blueDelta < 0;
+      const candidateStrong = candidateEven ? strongEven : strongOdd;
+      const oppositeStrong = candidateEven ? strongOdd : strongEven;
+      const candidateStrongDelta = candidateEven ? strongEvenDelta : strongOddDelta;
+      const oppositeStrongDelta = candidateEven ? strongOddDelta : strongEvenDelta;
+      if (greenOnCandidate && greenDelta > 0 && blueSupports &&
+        candidateStrong > oppositeStrong && candidateStrongDelta > 0 && oppositeStrongDelta < 0) {
+        initialDirection = initialCandidate;
+      }
+    }
+
+    // For a switch, the ranked digits must move in the direction of the
+    // gaining parity: digits on it gain frequency; digits on the weakening
+    // parity lose frequency. Strong-digit frequencies must transfer too.
+    const transferCandidate = parityTrend !== "NEUTRAL" && parityTrend === fastDirection ? parityTrend : null;
+    let momentumTransferDirection: "DIGITEVEN" | "DIGITODD" | null = null;
+    if (ticks.length >= 1000 && transferCandidate && green && blue) {
+      const candidateEven = transferCandidate === "DIGITEVEN";
+      const rankedDigitsSupport = [green, blue].every((item) =>
+        ((item.digit % 2 === 0) === candidateEven) ? (digitDeltas[item.digit] ?? 0) > 0 : (digitDeltas[item.digit] ?? 0) < 0);
+      const candidateStrongDelta = candidateEven ? strongEvenDelta : strongOddDelta;
+      const oppositeStrongDelta = candidateEven ? strongOddDelta : strongEvenDelta;
+      if (rankedDigitsSupport && candidateStrongDelta > 0 && oppositeStrongDelta < 0 && candleReversal) {
+        momentumTransferDirection = transferCandidate;
+      }
+    }
+    return { fastDirection, fastEvenDelta, digitDeltas, strongEvenDelta, strongOddDelta,
+      initialDirection, momentumTransferDirection, candleReversal };
+  }, [market.ticks, ranked, parityTrend, strongEvenDigits, strongOddDigits, strongEven, strongOdd]);
+
+  const strategyDirection = strategyAnalysis.initialDirection;
+  // Entry: exactly 3 or 4 consecutive opposite-parity digits followed by
+  // the intended side. Longer runs are rejected.
   const strategyEntrySignal = useMemo(() => {
     const ticks = market.ticks;
     if (ticks.length < 4) return null;
@@ -244,7 +316,8 @@ export default function Home() {
               <span className={parityTrend === "DIGITEVEN" ? "font-semibold text-emerald-700" : parityTrend === "DIGITODD" ? "text-slate-500" : "text-slate-500"}>Even {parityTrend === "DIGITEVEN" ? "↑ Increasing" : parityTrend === "DIGITODD" ? "↓ Decreasing" : "— Neutral / collecting"}</span>
               <span className={parityTrend === "DIGITODD" ? "font-semibold text-sky-700" : parityTrend === "DIGITEVEN" ? "text-slate-500" : "text-slate-500"}>Odd {parityTrend === "DIGITODD" ? "↑ Increasing" : parityTrend === "DIGITEVEN" ? "↓ Decreasing" : "— Neutral / collecting"}</span>
             </div>
-            <p className="mt-2 text-[11px] text-[var(--muted)]">Trend compares the current balance with its reading five incoming ticks earlier. Changes below 0.2 percentage points are neutral.</p>
+            <p className="mt-2 text-[11px] text-[var(--muted)]">Trend compares the rolling 1,000-tick balance over five incoming ticks. Changes of at least 0.2 percentage points are directional.</p>
+             <div className="mt-2 flex flex-wrap gap-3 text-[11px] text-[var(--muted)]"><span>Fast 50-tick momentum: <strong>{strategyAnalysis.fastDirection === "DIGITEVEN" ? "EVEN gaining" : strategyAnalysis.fastDirection === "DIGITODD" ? "ODD gaining" : "Neutral"}</strong></span><span>2-minute candle reversal: <strong>{strategyAnalysis.candleReversal ? "Confirmed" : "Not confirmed"}</strong></span></div>
           </div>
           <p className="mt-4 text-xs text-[var(--muted)]">Strong digit threshold: 10% of the current observation window.</p>
         </section>
@@ -366,6 +439,7 @@ export default function Home() {
               strategyDirection={strategyDirection}
               strategyEntrySignal={strategyEntrySignal}
               strategyTickEpoch={strategyTickEpoch}
+               strategyAnalysis={strategyAnalysis}
               runCommand={runCommand}
               onRunStateChange={setBotRunning}
               onExecutionUiStateChange={updateExecutionUi}
