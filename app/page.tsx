@@ -439,7 +439,8 @@ export default function Home() {
               strategyDirection={strategyDirection}
               strategyEntrySignal={strategyEntrySignal}
               strategyTickEpoch={strategyTickEpoch}
-               strategyAnalysis={strategyAnalysis}
+              strategyLatestDigit={market.latestTick?.digit ?? null}
+              strategyAnalysis={strategyAnalysis}
               runCommand={runCommand}
               onRunStateChange={setBotRunning}
               onExecutionUiStateChange={updateExecutionUi}
