@@ -318,7 +318,13 @@ export default function Home() {
               <span className={parityTrend === "DIGITODD" ? "font-semibold text-sky-700" : parityTrend === "DIGITEVEN" ? "text-slate-500" : "text-slate-500"}>Odd {parityTrend === "DIGITODD" ? "↑ Increasing" : parityTrend === "DIGITEVEN" ? "↓ Decreasing" : "— Neutral / collecting"}</span>
             </div>
             <p className="mt-2 text-[11px] text-[var(--muted)]">Trend compares the rolling 1,000-tick balance over five incoming ticks. Changes of at least 0.2 percentage points are directional.</p>
-             <div className="mt-2 flex flex-wrap gap-3 text-[11px] text-[var(--muted)]"><span>Fast 50-tick momentum: <strong>{strategyAnalysis.fastDirection === "DIGITEVEN" ? "EVEN gaining" : strategyAnalysis.fastDirection === "DIGITODD" ? "ODD gaining" : "Neutral"}</strong></span><span>2-minute candle reversal: <strong>{strategyAnalysis.candleReversal ? "Confirmed" : "Not confirmed"}</strong></span></div>
+              <div className="mt-2 flex flex-wrap gap-3 text-[11px] text-[var(--muted)]">
+                <span>Fast 50-tick momentum: <strong>{strategyAnalysis.fastDirection === "DIGITEVEN" ? "EVEN gaining" : strategyAnalysis.fastDirection === "DIGITODD" ? "ODD gaining" : "Neutral"}</strong></span>
+                <span>Green {greenDigit ?? "—"} frequency Δ: <strong>{greenDigit === undefined ? "—" : strategyAnalysis.digitDeltas[greenDigit] ?? 0}</strong></span>
+                <span>Blue {blueDigit ?? "—"} frequency Δ: <strong>{blueDigit === undefined ? "—" : strategyAnalysis.digitDeltas[blueDigit] ?? 0}</strong></span>
+                <span>Strong-digit appearances Δ · E: <strong>{strategyAnalysis.strongEvenDelta}</strong> / O: <strong>{strategyAnalysis.strongOddDelta}</strong></span>
+                <span>2-minute candle reversal: <strong>{strategyAnalysis.candleReversal ? "Confirmed" : "Not confirmed"}</strong></span>
+              </div>
           </div>
           <p className="mt-4 text-xs text-[var(--muted)]">Strong digit threshold: 10% of the current observation window.</p>
         </section>
