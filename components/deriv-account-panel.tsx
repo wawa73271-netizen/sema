@@ -517,8 +517,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     if (!autoRunningRef.current || autoPausedRef.current) return;
     autoPausedRef.current = true;
     setAutoPaused(true);
-    autoProposalRef.current = null;
-    autoTradeInFlightRef.current = false;
+    if (autoProposalRef.current) autoProposalCancelledRef.current = true;
     setExecutionMessage("Automation paused. Any purchased contract will still be monitored to settlement.");
   }
 
@@ -706,7 +705,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       config.strategyTouchCount = 0;
       config.strategyLastTickEpoch = strategyTickEpoch;
       if (config.strategyTouchPaused) {
-        if (!wasReassessment || strategyDirection === config.strategySide) {
+        if (!wasReassessment || strategyDirection === config.strategySide || strategyAnalysis.momentumTransferDirection === config.strategySide) {
           config.strategyTouchPaused = false;
           config.strategyReassessRequired = false;
           config.strategyEntryTriggered = false;
@@ -716,7 +715,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
         }
       }
     }
-  }, [strategyLatestDigit, strategyTickEpoch, strategyDirection, autoRunning, autoPaused]);
+  }, [strategyLatestDigit, strategyTickEpoch, strategyDirection, strategyAnalysis, autoRunning, autoPaused]);
 
   useEffect(() => {
     const config = autoConfigRef.current;
@@ -1015,15 +1014,24 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
             setMessage(errorMessage);
             if (data.req_id === EVEN_PROPOSAL_REQ_ID || data.req_id === ODD_PROPOSAL_REQ_ID) { setProposalError(errorMessage); setRequestingQuotes(false); }
             if (data.req_id === AUTO_PROPOSAL_REQ_ID) {
+              const wasCancelled = autoProposalCancelledRef.current;
               autoProposalRef.current = null;
+              autoProposalCancelledRef.current = false;
               autoTradeInFlightRef.current = false;
               const prepared = autoPendingRowPromiseRef.current;
               autoPendingRowPromiseRef.current = null;
               if (prepared) void prepared.then(({ rowId }) => createSupabaseClient().from("trading_contracts").update({
-                status: "error", details: { proposal_error: errorMessage },
+                status: "error", details: { proposal_error: wasCancelled ? "Proposal cancelled after strategy state changed." : errorMessage },
               }).eq("id", rowId));
-              setExecutionMessage(`Could not get a trade price: ${errorMessage}`);
-              void finishAutomaticRun(`Could not get a trade price: ${errorMessage}`, "error");
+              const config = autoConfigRef.current;
+              if (wasCancelled && autoRunningRef.current && !autoPausedRef.current && config?.mode === "strategy" &&
+                config.strategyEntryTriggered && !config.strategyTouchPaused && !config.strategyReassessRequired &&
+                config.strategySide && !activeContractRef.current && !pendingBuyRef.current) {
+                requestAutomatedProposal(config.strategySide, config.currentStake);
+              } else if (!wasCancelled) {
+                setExecutionMessage(`Could not get a trade price: ${errorMessage}`);
+                void finishAutomaticRun(`Could not get a trade price: ${errorMessage}`, "error");
+              }
             }
             if (data.req_id === BUY_REQ_ID && pendingBuyRef.current) {
               const pending = pendingBuyRef.current; pendingBuyRef.current = null; contractRowRef.current = null; setExecutionBusy(false); buyGuardRef.current = new BuyAttemptGuard();
