@@ -82,7 +82,7 @@ export function BotPersistencePanel({ disabled, stake, setStake, stake2, setStak
         user_id: userId, name: configName.trim() || "My Even/Odd bot", underlying_symbol: symbol,
         stake: parsedStake, contract_type: contractType, operating_mode: mode, duration: Number(durationTicks), duration_unit: "t", amount_basis: "stake",
         strategy_settings: { strategy: "even_odd", observation_window: 1000, strong_digit_percent: 10,
-          strong_digit_minimum_count: 100, green_digit_required: true, blue_digit_support: true, tie_behavior: "wait", stake_2: parsedStake2, candle_interval: parsedCandleInterval, stake_progression: "stake_1_then_stake_2_reset_on_win",
+          strong_digit_minimum_count: 100, green_digit_required: true, blue_digit_support: true, tie_behavior: "wait", stake_2: parsedStake2, candle_interval: 2, stake_progression: "stake_1_then_stake_2_reset_on_win",
           max_consecutive_losses: parsedLossLimit, target_profit: targetProfit === "" ? null : Number(targetProfit),
           stop_loss: stopLoss === "" ? null : Number(stopLoss) },
       });
@@ -98,7 +98,7 @@ export function BotPersistencePanel({ disabled, stake, setStake, stake2, setStak
     const config = configs.find((item) => item.id === selectedConfigId);
     if (!config) return;
     const settings = config.strategy_settings ?? {};
-    setStake(String(config.stake)); setStake2(settings.stake_2 == null ? String(config.stake * 2) : String(settings.stake_2)); setMaxConsecutiveLosses(settings.max_consecutive_losses == null ? "2" : String(settings.max_consecutive_losses)); setCandleInterval(settings.candle_interval == null ? "1" : String(settings.candle_interval)); setMode(config.operating_mode); if (config.underlying_symbol) setSymbol(config.underlying_symbol);
+    setStake(String(config.stake)); setStake2(settings.stake_2 == null ? String(config.stake * 2) : String(settings.stake_2)); setMaxConsecutiveLosses(settings.max_consecutive_losses == null ? "2" : String(settings.max_consecutive_losses)); setCandleInterval("2"); setMode(config.operating_mode); if (config.underlying_symbol) setSymbol(config.underlying_symbol);
     setTargetProfit(settings.target_profit == null ? "" : String(settings.target_profit));
     setStopLoss(settings.stop_loss == null ? "" : String(settings.stop_loss));
     setDurationTicks(String(config.duration ?? 1));
