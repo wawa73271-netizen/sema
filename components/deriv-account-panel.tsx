@@ -1088,6 +1088,10 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       clearTimeout(reconnectTimerRef.current);
       reconnectTimerRef.current = null;
     }
+    if (heartbeatTimerRef.current) clearInterval(heartbeatTimerRef.current);
+    if (staleSocketTimerRef.current) clearInterval(staleSocketTimerRef.current);
+    heartbeatTimerRef.current = null;
+    staleSocketTimerRef.current = null;
     if (socketRef.current) intentionallyClosedRef.current.add(socketRef.current);
     socketRef.current?.close();
     socketRef.current = null;
@@ -1122,6 +1126,10 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       clearTimeout(reconnectTimerRef.current);
       reconnectTimerRef.current = null;
     }
+    if (heartbeatTimerRef.current) clearInterval(heartbeatTimerRef.current);
+    if (staleSocketTimerRef.current) clearInterval(staleSocketTimerRef.current);
+    heartbeatTimerRef.current = null;
+    staleSocketTimerRef.current = null;
     if (socketRef.current) intentionallyClosedRef.current.add(socketRef.current);
     socketRef.current?.close();
     socketRef.current = null;
@@ -1193,6 +1201,10 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
 
   useEffect(() => () => {
     if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
+    if (heartbeatTimerRef.current) clearInterval(heartbeatTimerRef.current);
+    if (staleSocketTimerRef.current) clearInterval(staleSocketTimerRef.current);
+    heartbeatTimerRef.current = null;
+    staleSocketTimerRef.current = null;
     if (socketRef.current) intentionallyClosedRef.current.add(socketRef.current);
     socketRef.current?.close();
   }, []);
