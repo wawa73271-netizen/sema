@@ -16,8 +16,7 @@ const AUTO_PROPOSAL_REQ_ID = 9301;
 type PendingBuy = { side: DigitContractType; proposalId: string; price: number; stake: number; currency: string; symbol: string; sentAt: number; rowId: string; sessionId: string; automated: boolean };
 type RunCommand = { id: number; action: "start" | "stop" | "pause" | "resume" };
 type ExecutionUiState = { started: boolean; running: boolean; paused: boolean; contractOpen: boolean; ticks: number | null; duration: number; result: "won" | "lost" | null };
-type RunConfig = { baseStake: number; secondStake: number; currentStake: number; maxConsecutiveLosses: number; duration: number; mode: "run" | "strategy"; side: DigitContractType; strategySide: DigitContractType | null; strategyEntryTriggered: boolean; strategyLastTickEpoch: number; strategyTouchLastTickEpoch: number; strategyTouchCount: number; strategyTouchPaused: boolean; strategyReassessRequired: boolean; targetProfit: number | null; stopLoss: number | null; symbol: string };
-type StrategyAnalysis = { momentumTransferDirection: DigitContractType | null };
+type RunConfig = { baseStake: number; secondStake: number; currentStake: number; maxConsecutiveLosses: number; duration: number; mode: "run" | "strategy"; side: DigitContractType; strategySide: DigitContractType | null; strategyEntryTriggered: boolean; strategyLastTickEpoch: number; targetProfit: number | null; stopLoss: number | null; symbol: string };
 type AutoProposal = { side: DigitContractType; stake: number };
 type ConnectionStatus = "connected" | "connecting" | "error" | "disconnected";
 type Props = {
@@ -33,8 +32,6 @@ type Props = {
   strategyDirection: DigitContractType | null;
   strategyEntrySignal: DigitContractType | null;
   strategyTickEpoch: number;
-  strategyLatestDigit: number | null;
-  strategyAnalysis: StrategyAnalysis;
   runCommand: RunCommand | null;
   onRunStateChange: (running: boolean) => void;
   onExecutionUiStateChange: (state: ExecutionUiState) => void;
@@ -49,7 +46,7 @@ function accountTypeLabel(accountType: string): "Demo" | "Real" {
   return accountType.toLowerCase().includes("real") ? "Real" : "Demo";
 }
 
-export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses, targetProfit, stopLoss, durationTicks, mode, tradeSide, strategyDirection, strategyEntrySignal, strategyTickEpoch, strategyLatestDigit, strategyAnalysis, runCommand, onRunStateChange, onExecutionUiStateChange, onConnectionStatusChange, onLoginStateChange, onChooseAccountRequired, onLoginError, onBalanceChange }: Props) {
+export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses, targetProfit, stopLoss, durationTicks, mode, tradeSide, strategyDirection, strategyEntrySignal, strategyTickEpoch, runCommand, onRunStateChange, onExecutionUiStateChange, onConnectionStatusChange, onLoginStateChange, onChooseAccountRequired, onLoginError, onBalanceChange }: Props) {
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [accountId, setAccountId] = useState("");
   const derivAppIdRef = useRef("");
@@ -98,7 +95,6 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
   const autoStopInProgressRef = useRef(false);
   const autoConfigRef = useRef<RunConfig | null>(null);
   const autoProposalRef = useRef<AutoProposal | null>(null);
-  const autoProposalCancelledRef = useRef(false);
   const autoPendingRowPromiseRef = useRef<Promise<{ rowId: string; sessionId: string }> | null>(null);
   const autoTradeInFlightRef = useRef(false);
   const consecutiveLossesRef = useRef(0);
@@ -376,15 +372,6 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
         if (rowError) throw rowError;
         rowId = row.id;
       }
-      if (automated && autoConfigRef.current?.mode === "strategy" && (
-        autoConfigRef.current.strategySide !== type || !autoConfigRef.current.strategyEntryTriggered ||
-        autoConfigRef.current.strategyTouchPaused || autoConfigRef.current.strategyReassessRequired
-      )) {
-        await createSupabaseClient().from("trading_contracts").update({ status: "error", details: { purchase_cancelled: "Strategy entry or direction changed before purchase." } }).eq("id", rowId);
-        setExecutionBusy(false);
-        autoTradeInFlightRef.current = false;
-        return;
-      }
       if (automated && (!autoRunningRef.current || autoPausedRef.current)) {
         const { error: cancelError } = await createSupabaseClient().from("trading_contracts").update({
           status: "error", details: { purchase_cancelled: "Automation stopped before submitting the buy." },
@@ -434,8 +421,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     // One proposal, purchase, or open contract at a time. Strategy supplies its
     // once-locked side again immediately after each confirmed settlement.
     if (!autoRunningRef.current || autoPausedRef.current || !config || autoTradeInFlightRef.current ||
-      pendingBuyRef.current || activeContractRef.current ||
-      (config.mode === "strategy" && (!config.strategyEntryTriggered || config.strategyTouchPaused || config.strategyReassessRequired))) return;
+      pendingBuyRef.current || activeContractRef.current) return;
     if (!socket || socket.readyState !== WebSocket.OPEN || socketAccountIdRef.current !== accountIdRef.current) {
       void finishAutomaticRun("Connection lost.", "error");
       return;
@@ -472,7 +458,6 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
         if (error) throw error;
         return { rowId: row.id, sessionId: currentSessionId };
       })();
-      autoProposalCancelledRef.current = false;
       autoProposalRef.current = { side, stake: amount };
       autoTradeInFlightRef.current = true;
       socket.send(JSON.stringify({ ...request, req_id: AUTO_PROPOSAL_REQ_ID }));
@@ -517,7 +502,8 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     if (!autoRunningRef.current || autoPausedRef.current) return;
     autoPausedRef.current = true;
     setAutoPaused(true);
-    if (autoProposalRef.current) autoProposalCancelledRef.current = true;
+    autoProposalRef.current = null;
+    autoTradeInFlightRef.current = false;
     setExecutionMessage("Automation paused. Any purchased contract will still be monitored to settlement.");
   }
 
@@ -528,9 +514,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     setExecutionMessage("Automation resumed.");
     const config = autoConfigRef.current;
     if (config && !activeContractRef.current && !pendingBuyRef.current) {
-      const nextSide = config.mode === "strategy"
-        ? (config.strategyEntryTriggered && !config.strategyTouchPaused && !config.strategyReassessRequired ? config.strategySide : null)
-        : config.side;
+      const nextSide = config.mode === "strategy" ? (config.strategyEntryTriggered ? config.strategySide : null) : config.side;
       if (nextSide) requestAutomatedProposal(nextSide, config.currentStake);
     }
   }
@@ -595,14 +579,9 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       strategySide: mode === "strategy" ? strategyDirection : null,
       strategyEntryTriggered: false,
       strategyLastTickEpoch: strategyTickEpoch,
-      strategyTouchLastTickEpoch: strategyTickEpoch,
-      strategyTouchCount: 0,
-      strategyTouchPaused: false,
-      strategyReassessRequired: false,
       targetProfit: parsedTarget, stopLoss: parsedStop, symbol,
     };
     autoProposalRef.current = null;
-    autoProposalCancelledRef.current = false;
     autoTradeInFlightRef.current = false;
     consecutiveLossesRef.current = 0;
     sessionProfitRef.current = 0;
@@ -653,89 +632,28 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
 
   useEffect(() => {
     const config = autoConfigRef.current;
-    if (!autoRunningRef.current || config?.mode !== "strategy" || !config.strategySide || !strategyTickEpoch) return;
-    const transfer = strategyAnalysis.momentumTransferDirection;
-    if (!transfer || transfer === config.strategySide) return;
-    config.strategySide = transfer;
-    config.strategyEntryTriggered = false;
-    config.strategyTouchCount = 0;
-    config.strategyTouchPaused = false;
-    config.strategyReassessRequired = false;
-    config.strategyLastTickEpoch = strategyTickEpoch;
-    config.strategyTouchLastTickEpoch = strategyTickEpoch;
-    if (autoProposalRef.current) autoProposalCancelledRef.current = true;
-    setExecutionMessage(`Momentum transfer confirmed. Direction changed to ${transfer === "DIGITEVEN" ? "EVEN" : "ODD"}. Waiting for a fresh entry pattern.`);
-  }, [strategyAnalysis, strategyTickEpoch, autoRunning]);
+    if (!autoRunningRef.current || autoPausedRef.current || config?.mode !== "strategy" || config.strategyEntryTriggered) return;
 
-  useEffect(() => {
-    const config = autoConfigRef.current;
-    if (!autoRunningRef.current || autoPausedRef.current || config?.mode !== "strategy" || !strategyTickEpoch) return;
+    // Lock the initial direction once. Start checking entry patterns only from
+    // ticks arriving after that direction is locked.
     if (!config.strategySide) {
       if (!strategyDirection) return;
       config.strategySide = strategyDirection;
       config.strategyLastTickEpoch = strategyTickEpoch;
-      config.strategyTouchLastTickEpoch = strategyTickEpoch;
       setExecutionMessage(`Strategy direction locked: ${strategyDirection === "DIGITEVEN" ? "EVEN" : "ODD"}. Waiting for the entry pattern.`);
       return;
     }
-    if (!config.strategyEntryTriggered && !config.strategyTouchPaused) return;
-    if (strategyTickEpoch <= config.strategyTouchLastTickEpoch || strategyLatestDigit === null) return;
-    config.strategyTouchLastTickEpoch = strategyTickEpoch;
-    const intendedParity = config.strategySide === "DIGITEVEN" ? 0 : 1;
-    const observedParity = strategyLatestDigit % 2;
-    if (observedParity !== intendedParity) {
-      config.strategyTouchCount += 1;
-      if (config.strategyTouchCount >= 4 && !config.strategyTouchPaused) {
-        config.strategyTouchPaused = true;
-        config.strategyEntryTriggered = false;
-        if (autoProposalRef.current) autoProposalCancelledRef.current = true;
-        setExecutionMessage(`Touch count reached ${config.strategyTouchCount}. New purchases paused; monitoring for the sequence to end.`);
-      }
-      if (config.strategyTouchCount >= 7) {
-        config.strategyReassessRequired = true;
-        config.strategyTouchPaused = true;
-        config.strategyEntryTriggered = false;
-        if (autoProposalRef.current) autoProposalCancelledRef.current = true;
-        setExecutionMessage(`Touch count reached ${config.strategyTouchCount}. Trading remains paused for market reassessment.`);
-      }
-      return;
-    }
-    if (config.strategyTouchCount > 0 || config.strategyTouchPaused) {
-      const wasReassessment = config.strategyReassessRequired;
-      config.strategyTouchCount = 0;
-      config.strategyLastTickEpoch = strategyTickEpoch;
-      if (config.strategyTouchPaused) {
-        if (!wasReassessment || strategyDirection === config.strategySide || strategyAnalysis.momentumTransferDirection === config.strategySide) {
-          config.strategyTouchPaused = false;
-          config.strategyReassessRequired = false;
-          config.strategyEntryTriggered = false;
-          setExecutionMessage("Touch sequence ended. Count reset to zero; waiting for a fresh entry pattern.");
-        } else {
-          setExecutionMessage("Touch count reset, but the 7+ touch reassessment is unresolved. Remaining paused.");
-        }
-      }
-    }
-  }, [strategyLatestDigit, strategyTickEpoch, strategyDirection, strategyAnalysis, autoRunning, autoPaused]);
 
-  useEffect(() => {
-    const config = autoConfigRef.current;
-    if (!autoRunningRef.current || autoPausedRef.current || config?.mode !== "strategy") return;
-    if (!config.strategySide) {
-      if (!strategyDirection) return;
-      config.strategySide = strategyDirection;
-      config.strategyLastTickEpoch = strategyTickEpoch;
-      config.strategyTouchLastTickEpoch = strategyTickEpoch;
-      return;
-    }
-    if (config.strategyEntryTriggered || config.strategyTouchPaused || config.strategyReassessRequired) return;
     if (strategyTickEpoch <= config.strategyLastTickEpoch) return;
     config.strategyLastTickEpoch = strategyTickEpoch;
     if (strategyEntrySignal !== config.strategySide) return;
+
+    // The first qualifying pattern starts the sequence. Later trades are
+    // submitted directly after settlement and do not need another pattern.
     config.strategyEntryTriggered = true;
     setExecutionMessage(`Entry confirmed. Starting continuous ${config.strategySide === "DIGITEVEN" ? "EVEN" : "ODD"} trading.`);
     requestAutomaticProposalRef.current(config.strategySide, config.currentStake);
   }, [strategyDirection, strategyEntrySignal, strategyTickEpoch, autoRunning, autoPaused]);
-
   async function settleContract(contract: Record<string, unknown>) {
     const contractId = String(contract.contract_id ?? "");
     if (!contractId || settledContractsRef.current.has(contractId)) return;
@@ -804,20 +722,16 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
             await finishAutomaticRun("Automation stopped after " + config.maxConsecutiveLosses + " consecutive losses.");
           } else {
             config.currentStake = config.secondStake;
-            const strategyReady = config.mode !== "strategy" ||
-              (config.strategyEntryTriggered && !config.strategyTouchPaused && !config.strategyReassessRequired);
-            const nextSide = config.mode === "strategy" ? (strategyReady ? config.strategySide : null) : config.side;
+            const nextSide = config.mode === "strategy" ? config.strategySide : config.side;
             if (!autoPausedRef.current && nextSide) requestAutomatedProposal(nextSide, config.currentStake);
-            else if (config.mode !== "strategy" && !nextSide) await finishAutomaticRun("Trading direction is unavailable.", "error");
+            else if (!nextSide) await finishAutomaticRun("Strategy direction was not locked.", "error");
           }
         } else if (status === "won") {
           consecutiveLossesRef.current = 0;
           config.currentStake = config.baseStake;
-          const strategyReady = config.mode !== "strategy" ||
-              (config.strategyEntryTriggered && !config.strategyTouchPaused && !config.strategyReassessRequired);
-            const nextSide = config.mode === "strategy" ? (strategyReady ? config.strategySide : null) : config.side;
+          const nextSide = config.mode === "strategy" ? config.strategySide : config.side;
           if (!autoPausedRef.current && nextSide) requestAutomatedProposal(nextSide, config.currentStake);
-          else if (config.mode !== "strategy" && !nextSide) await finishAutomaticRun("Trading direction is unavailable.", "error");
+          else if (!nextSide) await finishAutomaticRun("Strategy direction was not locked.", "error");
         } else {
           await finishAutomaticRun("Automation stopped after an unexpected " + status + " settlement.", "error");
         }
@@ -1014,28 +928,15 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
             setMessage(errorMessage);
             if (data.req_id === EVEN_PROPOSAL_REQ_ID || data.req_id === ODD_PROPOSAL_REQ_ID) { setProposalError(errorMessage); setRequestingQuotes(false); }
             if (data.req_id === AUTO_PROPOSAL_REQ_ID) {
-              const wasCancelled = autoProposalCancelledRef.current;
               autoProposalRef.current = null;
-              autoProposalCancelledRef.current = false;
               autoTradeInFlightRef.current = false;
               const prepared = autoPendingRowPromiseRef.current;
               autoPendingRowPromiseRef.current = null;
               if (prepared) void prepared.then(({ rowId }) => createSupabaseClient().from("trading_contracts").update({
-                status: "error", details: { proposal_error: wasCancelled ? "Proposal cancelled after strategy state changed." : errorMessage },
+                status: "error", details: { proposal_error: errorMessage },
               }).eq("id", rowId));
-              const config = autoConfigRef.current;
-              if (wasCancelled && autoRunningRef.current && !autoPausedRef.current && config &&
-                !activeContractRef.current && !pendingBuyRef.current) {
-                if (config.mode === "strategy" && config.strategyEntryTriggered &&
-                  !config.strategyTouchPaused && !config.strategyReassessRequired && config.strategySide) {
-                  requestAutomatedProposal(config.strategySide, config.currentStake);
-                } else if (config.mode === "run") {
-                  requestAutomatedProposal(config.side, config.currentStake);
-                }
-              } else if (!wasCancelled) {
-                setExecutionMessage(`Could not get a trade price: ${errorMessage}`);
-                void finishAutomaticRun(`Could not get a trade price: ${errorMessage}`, "error");
-              }
+              setExecutionMessage(`Could not get a trade price: ${errorMessage}`);
+              void finishAutomaticRun(`Could not get a trade price: ${errorMessage}`, "error");
             }
             if (data.req_id === BUY_REQ_ID && pendingBuyRef.current) {
               const pending = pendingBuyRef.current; pendingBuyRef.current = null; contractRowRef.current = null; setExecutionBusy(false); buyGuardRef.current = new BuyAttemptGuard();
@@ -1124,36 +1025,17 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
             if (Number(contract.is_sold) === 1) void settleContract(contract);
           }
           if (data.msg_type === "proposal" && data.req_id === AUTO_PROPOSAL_REQ_ID) {
-            const proposal = data.proposal;
-            const expected = autoProposalRef.current;
-            const config = autoConfigRef.current;
-            const strategyStateInvalid = config?.mode === "strategy" &&
-              (!config.strategyEntryTriggered || config.strategyTouchPaused || config.strategyReassessRequired || expected?.side !== config.strategySide);
-            if (autoPausedRef.current || autoProposalCancelledRef.current || !expected || strategyStateInvalid) {
+            if (autoPausedRef.current) {
               autoProposalRef.current = null;
-              autoProposalCancelledRef.current = false;
               autoTradeInFlightRef.current = false;
-              const prepared = autoPendingRowPromiseRef.current;
-              autoPendingRowPromiseRef.current = null;
-              if (prepared) void prepared.then(({ rowId }) => createSupabaseClient().from("trading_contracts").update({
-                status: "error", details: { proposal_cancelled: "Strategy paused or direction changed before purchase." },
-              }).eq("id", rowId));
-              if (autoRunningRef.current && !autoPausedRef.current && config &&
-                !activeContractRef.current && !pendingBuyRef.current) {
-                if (config.mode === "strategy" && config.strategyEntryTriggered &&
-                  !config.strategyTouchPaused && !config.strategyReassessRequired && config.strategySide) {
-                  requestAutomatedProposal(config.strategySide, config.currentStake);
-                } else if (config.mode === "run") {
-                  requestAutomatedProposal(config.side, config.currentStake);
-                }
-              } else if (autoPausedRef.current) {
-                setExecutionMessage("Automation paused. No new contract was purchased.");
-              }
+              setExecutionMessage("Automation paused. No new contract was purchased.");
               return;
             }
+            const proposal = data.proposal;
+            const expected = autoProposalRef.current;
             const askPrice = Number(proposal?.ask_price);
             const payout = Number(proposal?.payout);
-            if (!proposal?.id || !Number.isFinite(askPrice) || !Number.isFinite(payout)) {
+            if (!expected || !proposal?.id || !Number.isFinite(askPrice) || !Number.isFinite(payout)) {
               autoProposalRef.current = null;
               autoTradeInFlightRef.current = false;
               const prepared = autoPendingRowPromiseRef.current;
@@ -1166,6 +1048,8 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
               autoProposalRef.current = null;
               const quote = { id: String(proposal.id), askPrice, payout, receivedAt: Date.now() };
               void (async () => {
+                // Settlement persistence runs independently. Do not hold up the next
+                // valid purchase while the previous result is being written to the database.
                 if (!autoRunningRef.current || autoPausedRef.current) {
                   autoTradeInFlightRef.current = false;
                   return;
