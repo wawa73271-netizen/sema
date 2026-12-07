@@ -97,7 +97,6 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
   const sessionProfitRef = useRef(0);
   const activeContractRef = useRef("");
   const activeContractSymbolRef = useRef("");
-  const executionBusySymbolRef = useRef("");
   const activeTradeRef = useRef<{ automated: boolean; stake: number; side: DigitContractType } | null>(null);
   const startAutomaticRunRef = useRef<() => Promise<void>>(async () => {});
   const stopAutomaticRunRef = useRef<() => Promise<void>>(async () => {});
@@ -288,7 +287,6 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     if (statementTimerRef.current) clearTimeout(statementTimerRef.current);
     activeTradeRef.current = { automated: pending.automated, stake: pending.stake, side: pending.side };
     activeContractRef.current = contractId;
-    activeContractSymbolRef.current = pending.symbol;
     setExecutionProgress({ ticks: 0, duration: autoConfigRef.current?.duration ?? Number(durationTicks), result: null });
     setExecutionBusy(false); setActiveContractId(contractId); setExecutionMessage("Trade placed. Waiting for the result.");
     const socket = socketRef.current;
@@ -316,10 +314,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       setExecutionMessage("Stop the bot before placing a manual trade.");
       return;
     }
-    const marketHasPendingBuy = pendingBuyRef.current?.symbol === (automated ? autoConfigRef.current?.symbol : symbol);
-    const marketHasActiveContract = Boolean(activeContractRef.current && activeContractSymbolRef.current === (automated ? autoConfigRef.current?.symbol : symbol));
-    const busyMarketMatches = executionBusy && executionBusySymbolRef.current === (automated ? autoConfigRef.current?.symbol : symbol);
-    if (busyMarketMatches || marketHasPendingBuy || marketHasActiveContract) {
+    if (executionBusy || pendingBuyRef.current || activeContractRef.current) {
       if (!automated) setExecutionMessage("Wait for this trade to finish before placing another.");
       return;
     }
@@ -351,7 +346,6 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     if (!automated && currentAccount.account_type.toLowerCase().includes("real") &&
       !window.confirm(`You are about to place a REAL ${type === "DIGITEVEN" ? "EVEN" : "ODD"} trade for ${amount} ${currentAccount.currency} on ${symbol}. Continue?`)) return;
     try {
-      executionBusySymbolRef.current = automated ? autoConfigRef.current?.symbol ?? symbol : symbol;
       setExecutionBusy(true); setExecutionMessage("");
       let currentSessionId: string;
       let rowId: string;
@@ -533,7 +527,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       setExecutionMessage("Wait for the bot to stop before starting it again.");
       return;
     }
-    if (autoRunningRef.current || (executionBusy && executionBusySymbolRef.current === symbol) || pendingBuyRef.current?.symbol === symbol || (activeContractRef.current && activeContractSymbolRef.current === symbol)) {
+    if (autoRunningRef.current || executionBusy || pendingBuyRef.current || activeContractRef.current) {
       setExecutionMessage("Finish the current trade before starting the bot.");
       return;
     }
@@ -697,7 +691,6 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     openSubIdRef.current = null;
     setActiveContractId("");
     activeContractRef.current = "";
-    activeContractSymbolRef.current = "";
     activeTradeRef.current = null;
     setExecutionProgress({
       ticks: autoConfigRef.current?.duration ?? Number(durationTicks),
@@ -779,7 +772,6 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
         buyGuardRef.current = new BuyAttemptGuard();
         buyGuardRef.current.begin();
         buyGuardRef.current.markUncertain();
-        executionBusySymbolRef.current = symbol;
         setExecutionBusy(true);
         setExecutionMessage("A previous trade needs checking. Checking your activity before allowing another.");
         await reconcileUncertainBuy();
@@ -805,7 +797,6 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
         contractRowRef.current = open.id;
         sessionIdRef.current = open.session_id;
         activeContractRef.current = String(contractId);
-        activeContractSymbolRef.current = symbol;
         activeTradeRef.current = { automated: false, stake: Number(open.stake), side: "DIGITEVEN" };
         setActiveContractId(String(contractId));
         socketRef.current?.send(JSON.stringify({ ...buildOpenContractSubscription(contractId), req_id: OPEN_CONTRACT_REQ_ID }));
@@ -813,7 +804,6 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       }
     } else {
       activeContractRef.current = "";
-      activeContractSymbolRef.current = "";
       activeTradeRef.current = null;
       setActiveContractId("");
     }
@@ -1246,7 +1236,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       <div className="mt-3 flex items-center gap-3">
         {!autoRunning ? (
           <button type="button" aria-label="Run bot" onClick={() => void startAutomaticRun()}
-            disabled={(executionBusy && executionBusySymbolRef.current === symbol) || pendingBuyRef.current?.symbol === symbol || Boolean(activeContractRef.current && activeContractSymbolRef.current === symbol)}
+            disabled={executionBusy || !!pendingBuyRef.current || !!activeContractId}
             className="shrink-0 rounded-lg bg-emerald-400 px-4 py-2.5 text-xs font-bold text-slate-950 disabled:opacity-40">RUN</button>
         ) : (
           <button type="button" aria-label={autoPaused ? "Resume bot" : "Pause bot"}
@@ -1271,12 +1261,12 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       </div>
       <div className="mt-3 grid gap-2 sm:grid-cols-2">
         <button onClick={() => void executeBuy("DIGITEVEN")}
-          disabled={autoRunning || (executionBusy && executionBusySymbolRef.current === symbol) || pendingBuyRef.current?.symbol === symbol || Boolean(activeContractRef.current && activeContractSymbolRef.current === symbol) || wsStatus !== "connected" || !quotes.DIGITEVEN}
+          disabled={autoRunning || executionBusy || !!activeContractId || wsStatus !== "connected" || !quotes.DIGITEVEN}
           className="rounded-lg bg-emerald-400 px-4 py-3 text-sm font-semibold text-slate-950 disabled:opacity-40">
           Buy Even · {quotes.DIGITEVEN ? quotes.DIGITEVEN.askPrice.toFixed(2) : "Get a price"}
         </button>
         <button onClick={() => void executeBuy("DIGITODD")}
-          disabled={autoRunning || (executionBusy && executionBusySymbolRef.current === symbol) || pendingBuyRef.current?.symbol === symbol || Boolean(activeContractRef.current && activeContractSymbolRef.current === symbol) || wsStatus !== "connected" || !quotes.DIGITODD}
+          disabled={autoRunning || executionBusy || !!activeContractId || wsStatus !== "connected" || !quotes.DIGITODD}
           className="rounded-lg bg-sky-400 px-4 py-3 text-sm font-semibold text-slate-950 disabled:opacity-40">
           Buy Odd · {quotes.DIGITODD ? quotes.DIGITODD.askPrice.toFixed(2) : "Get a price"}
         </button>
