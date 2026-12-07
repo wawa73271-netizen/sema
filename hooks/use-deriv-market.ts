@@ -104,6 +104,7 @@ export function useDerivMarket() {
       staleTimerRef.current = setInterval(() => {
         if (socketRef.current !== socket) return;
         if (Date.now() - lastMessageAtRef.current > 65000) {
+          clearSocketTimers();
           intentionallyClosedRef.current.add(socket);
           socket.close();
           if (socketRef.current === socket) {
@@ -176,7 +177,7 @@ export function useDerivMarket() {
     };
   }, [clearSocketTimers, subscribeSelectedMarket]);
 
-  const scheduleReconnect = useCallback(() => {
+  function scheduleReconnect() {
     if (reconnectTimerRef.current) return;
     const delay = Math.min(30000, 1000 * (2 ** reconnectAttemptsRef.current));
     reconnectAttemptsRef.current += 1;
@@ -184,7 +185,7 @@ export function useDerivMarket() {
       reconnectTimerRef.current = null;
       connect();
     }, delay);
-  }, [connect]);
+  }
 
   useEffect(() => {
     connect();
