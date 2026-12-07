@@ -1024,10 +1024,14 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
                 status: "error", details: { proposal_error: wasCancelled ? "Proposal cancelled after strategy state changed." : errorMessage },
               }).eq("id", rowId));
               const config = autoConfigRef.current;
-              if (wasCancelled && autoRunningRef.current && !autoPausedRef.current && config?.mode === "strategy" &&
-                config.strategyEntryTriggered && !config.strategyTouchPaused && !config.strategyReassessRequired &&
-                config.strategySide && !activeContractRef.current && !pendingBuyRef.current) {
-                requestAutomatedProposal(config.strategySide, config.currentStake);
+              if (wasCancelled && autoRunningRef.current && !autoPausedRef.current && config &&
+                !activeContractRef.current && !pendingBuyRef.current) {
+                if (config.mode === "strategy" && config.strategyEntryTriggered &&
+                  !config.strategyTouchPaused && !config.strategyReassessRequired && config.strategySide) {
+                  requestAutomatedProposal(config.strategySide, config.currentStake);
+                } else if (config.mode === "run") {
+                  requestAutomatedProposal(config.side, config.currentStake);
+                }
               } else if (!wasCancelled) {
                 setExecutionMessage(`Could not get a trade price: ${errorMessage}`);
                 void finishAutomaticRun(`Could not get a trade price: ${errorMessage}`, "error");
@@ -1134,10 +1138,14 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
               if (prepared) void prepared.then(({ rowId }) => createSupabaseClient().from("trading_contracts").update({
                 status: "error", details: { proposal_cancelled: "Strategy paused or direction changed before purchase." },
               }).eq("id", rowId));
-              if (autoRunningRef.current && !autoPausedRef.current && config?.mode === "strategy" &&
-                config.strategyEntryTriggered && !config.strategyTouchPaused && !config.strategyReassessRequired &&
-                !activeContractRef.current && !pendingBuyRef.current && config.strategySide) {
-                requestAutomatedProposal(config.strategySide, config.currentStake);
+              if (autoRunningRef.current && !autoPausedRef.current && config &&
+                !activeContractRef.current && !pendingBuyRef.current) {
+                if (config.mode === "strategy" && config.strategyEntryTriggered &&
+                  !config.strategyTouchPaused && !config.strategyReassessRequired && config.strategySide) {
+                  requestAutomatedProposal(config.strategySide, config.currentStake);
+                } else if (config.mode === "run") {
+                  requestAutomatedProposal(config.side, config.currentStake);
+                }
               } else if (autoPausedRef.current) {
                 setExecutionMessage("Automation paused. No new contract was purchased.");
               }
