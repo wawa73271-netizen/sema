@@ -143,13 +143,14 @@ export default function Home() {
     let initialDirection: "DIGITEVEN" | "DIGITODD" | null = null;
     if (ticks.length >= 1000 && initialCandidate && green && blue && green.count >= 100) {
       const candidateEven = initialCandidate === "DIGITEVEN";
+      const greenTieAcrossParity = ranked.some((item) => item.count === green.count && (item.digit % 2 === 0) !== (green.digit % 2 === 0));
       const greenOnCandidate = (green.digit % 2 === 0) === candidateEven;
       const blueSupports = ((blue.digit % 2 === 0) === candidateEven) ? blueDelta > 0 : blueDelta < 0;
       const candidateStrong = candidateEven ? strongEven : strongOdd;
       const oppositeStrong = candidateEven ? strongOdd : strongEven;
       const candidateStrongDelta = candidateEven ? strongEvenDelta : strongOddDelta;
       const oppositeStrongDelta = candidateEven ? strongOddDelta : strongEvenDelta;
-      if (greenOnCandidate && greenDelta > 0 && blueSupports &&
+      if (!greenTieAcrossParity && greenOnCandidate && greenDelta > 0 && blueSupports &&
         candidateStrong > oppositeStrong && candidateStrongDelta > 0 && oppositeStrongDelta < 0) {
         initialDirection = initialCandidate;
       }
