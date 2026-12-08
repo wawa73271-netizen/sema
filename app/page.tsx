@@ -34,6 +34,7 @@ export default function Home() {
   const [targetProfit, setTargetProfit] = useState("");
   const [stopLoss, setStopLoss] = useState("");
   const [durationTicks, setDurationTicks] = useState("1");
+  const [evenOddBurstEnabled, setEvenOddBurstEnabled] = useState(false);
   const [tradeSide, setTradeSide] = useState<"DIGITEVEN" | "DIGITODD">("DIGITEVEN");
   const [contractFamily, setContractFamily] = useState<"even_odd" | "over_under" | "rise_fall">("even_odd");
   const [predictionDigit, setPredictionDigit] = useState("");
@@ -376,6 +377,17 @@ export default function Home() {
                 {(contractFamily === "rise_fall" ? [1, 5, 10] : [1, 2, 3, 5, 10, 15, 20, 30, 50, 100]).map((ticks) => <option key={ticks} value={String(ticks)}>{ticks}</option>)}
               </select>
             </div>
+            {contractFamily === "even_odd" && <div className="bot-row">
+              <label htmlFor="even-odd-burst">Burst buying:</label>
+              <div className="flex items-center gap-3">
+                <button id="even-odd-burst" type="button" role="switch" aria-checked={evenOddBurstEnabled}
+                  onClick={() => setEvenOddBurstEnabled((enabled) => !enabled)} disabled={botRunning}
+                  className={`rounded-full px-3 py-2 text-xs font-semibold ${evenOddBurstEnabled ? "bg-emerald-600 text-white" : "bg-slate-200 text-slate-700"} disabled:opacity-50`}>
+                  {evenOddBurstEnabled ? "ON · 3 trades" : "OFF · 1 trade"}
+                </button>
+                <span className="bot-note">ON sends 3 contracts per signal; OFF waits for each settlement.</span>
+              </div>
+            </div>}
           </div>
         </BotWidget>
         </BotBuilderWorkspace>
@@ -419,6 +431,7 @@ export default function Home() {
               stopLoss={stopLoss}
               durationTicks={durationTicks}
               mode={mode}
+              burstEnabled={contractFamily === "even_odd" && evenOddBurstEnabled}
               tradeSide={tradeSide}
               strategyDirection={strategyDirection}
               strategyEntrySignal={strategyEntrySignal}
