@@ -56,8 +56,45 @@ export function RiseFallWorkspace({ symbol, connection, enabled, signalIntervalM
   const [signalCandles, setSignalCandles] = useState<Candle[]>([]);
   const [chartIntervalMinutes, setChartIntervalMinutes] = useState(2);
   const signalVersionRef = useRef(0);
+  const socketRef = useRef<WebSocket | null>(null);
+  const nextRequestIdRef = useRef(7100);
+  const activeChartRequestIdRef = useRef(0);
+  const activeSignalRequestIdRef = useRef(0);
+  const chartSubscriptionIdRef = useRef("");
+  const signalSubscriptionIdRef = useRef("");
   const chartGranularity = chartIntervalMinutes * 60;
   const signalGranularity = signalIntervalMinutes * 60;
+  const chartGranularityRef = useRef(chartGranularity);
+  const signalGranularityRef = useRef(signalGranularity);
+  chartGranularityRef.current = chartGranularity;
+  signalGranularityRef.current = signalGranularity;
+
+  function subscribeCandleStream(kind: "chart" | "signal") {
+    const socket = socketRef.current;
+    if (!socket || socket.readyState !== WebSocket.OPEN) return;
+    const isChart = kind === "chart";
+    const previousSubscription = isChart ? chartSubscriptionIdRef.current : signalSubscriptionIdRef.current;
+    if (previousSubscription) socket.send(JSON.stringify({ forget: previousSubscription }));
+    const requestId = ++nextRequestIdRef.current;
+    if (isChart) {
+      chartSubscriptionIdRef.current = "";
+      activeChartRequestIdRef.current = requestId;
+      setChartCandles([]);
+    } else {
+      signalSubscriptionIdRef.current = "";
+      activeSignalRequestIdRef.current = requestId;
+      setSignalCandles([]);
+    }
+    socket.send(JSON.stringify({
+      ticks_history: symbol,
+      count: 150,
+      end: "latest",
+      style: "candles",
+      granularity: isChart ? chartGranularityRef.current : signalGranularityRef.current,
+      subscribe: 1,
+      req_id: requestId,
+    }));
+  }
 
   useEffect(() => {
     if (!enabled || !symbol) {
@@ -66,29 +103,10 @@ export function RiseFallWorkspace({ symbol, connection, enabled, signalIntervalM
       return;
     }
     const socket = new WebSocket(DERIV_PUBLIC_WS);
-    let chartSubscriptionId = "";
-    let signalSubscriptionId = "";
-    const parse = (items: Array<Record<string, unknown>>) => items.map((item) => ({
-      time: Number(item.epoch),
-      open: Number(item.open),
-      high: Number(item.high),
-      low: Number(item.low),
-      close: Number(item.close),
-    })).filter((item) => Number.isFinite(item.time) && [item.open, item.high, item.low, item.close].every(Number.isFinite));
-    const merge = (current: Candle[], incoming: Candle[]) => {
-      const byTime = new Map(current.map((item) => [item.time, item]));
-      incoming.forEach((item) => byTime.set(item.time, item));
-      return Array.from(byTime.values()).sort((a, b) => a.time - b.time).slice(-150);
-    };
+    socketRef.current = socket;
     socket.onopen = () => {
-      socket.send(JSON.stringify({
-        ticks_history: symbol, count: 150, end: "latest", style: "candles",
-        granularity: chartGranularity, subscribe: 1, req_id: 7101,
-      }));
-      socket.send(JSON.stringify({
-        ticks_history: symbol, count: 150, end: "latest", style: "candles",
-        granularity: signalGranularity, subscribe: 1, req_id: 7102,
-      }));
+      subscribeCandleStream("chart");
+      subscribeCandleStream("signal");
     };
     socket.onmessage = (event) => {
       let data: Record<string, unknown>;
@@ -99,30 +117,55 @@ export function RiseFallWorkspace({ symbol, connection, enabled, signalIntervalM
       const subscription = data.subscription && typeof data.subscription === "object" ? data.subscription as Record<string, unknown> : {};
       const subscriptionId = String(subscription.id ?? "");
       if (data.msg_type === "candles" && Array.isArray(data.candles)) {
-        const parsed = parse(data.candles as Array<Record<string, unknown>>);
-        if (requestId === 7101) {
-          chartSubscriptionId = subscriptionId;
+        const parsed = (data.candles as Array<Record<string, unknown>>).map((item) => ({
+          time: Number(item.epoch), open: Number(item.open), high: Number(item.high),
+          low: Number(item.low), close: Number(item.close),
+        })).filter((item) => Number.isFinite(item.time) && [item.open, item.high, item.low, item.close].every(Number.isFinite));
+        if (requestId === activeChartRequestIdRef.current) {
+          chartSubscriptionIdRef.current = subscriptionId;
           setChartCandles(parsed);
         }
-        if (requestId === 7102) {
-          signalSubscriptionId = subscriptionId;
+        if (requestId === activeSignalRequestIdRef.current) {
+          signalSubscriptionIdRef.current = subscriptionId;
           setSignalCandles(parsed);
         }
       }
       if (data.msg_type === "ohlc" && data.ohlc && typeof data.ohlc === "object") {
-        const parsed = parse([data.ohlc as Record<string, unknown>])[0];
-        if (!parsed) return;
+        const item = data.ohlc as Record<string, unknown>;
+        const candle = { time: Number(item.epoch), open: Number(item.open), high: Number(item.high), low: Number(item.low), close: Number(item.close) };
+        if (![candle.time, candle.open, candle.high, candle.low, candle.close].every(Number.isFinite)) return;
         const echoedGranularity = Number(echoRequest.granularity);
-        const isChartUpdate = requestId === 7101 || (subscriptionId && subscriptionId === chartSubscriptionId) ||
-          (!Number.isFinite(requestId) && echoedGranularity === chartGranularity);
-        const isSignalUpdate = requestId === 7102 || (subscriptionId && subscriptionId === signalSubscriptionId) ||
-          (!Number.isFinite(requestId) && echoedGranularity === signalGranularity);
-        if (isChartUpdate) setChartCandles((current) => merge(current, [parsed]));
-        if (isSignalUpdate) setSignalCandles((current) => merge(current, [parsed]));
+        const isChartUpdate = requestId === activeChartRequestIdRef.current ||
+          (subscriptionId && subscriptionId === chartSubscriptionIdRef.current) ||
+          (!Number.isFinite(requestId) && echoedGranularity === chartGranularityRef.current);
+        const isSignalUpdate = requestId === activeSignalRequestIdRef.current ||
+          (subscriptionId && subscriptionId === signalSubscriptionIdRef.current) ||
+          (!Number.isFinite(requestId) && echoedGranularity === signalGranularityRef.current);
+        const merge = (current: Candle[]) => {
+          const next = current.filter((entry) => entry.time !== candle.time);
+          next.push(candle);
+          return next.sort((a, b) => a.time - b.time).slice(-150);
+        };
+        if (isChartUpdate) setChartCandles(merge);
+        if (isSignalUpdate) setSignalCandles(merge);
       }
     };
-    return () => socket.close();
-  }, [symbol, enabled, chartGranularity, signalGranularity]);
+    socket.onclose = () => {
+      if (socketRef.current === socket) socketRef.current = null;
+    };
+    return () => {
+      if (socketRef.current === socket) socketRef.current = null;
+      socket.close();
+    };
+  }, [symbol, enabled]);
+
+  useEffect(() => {
+    if (enabled && symbol && socketRef.current?.readyState === WebSocket.OPEN) subscribeCandleStream("chart");
+  }, [chartGranularity, enabled, symbol]);
+
+  useEffect(() => {
+    if (enabled && symbol && socketRef.current?.readyState === WebSocket.OPEN) subscribeCandleStream("signal");
+  }, [signalGranularity, enabled, symbol]);
 
   const nowEpoch = Math.floor(Date.now() / 1000);
   const completedChartCandles = chartCandles.filter((candle) => candle.time + chartGranularity <= nowEpoch);
