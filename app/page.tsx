@@ -257,7 +257,7 @@ export default function Home() {
         })}</div>
       </section>
     </div>
-    <div hidden={activeTab !== "rise-fall"} className="mt-7">\n      <RiseFallWorkspace ticks={market.ticks} symbol={market.selectedMarket?.name ?? market.selectedSymbol} connection={market.connection} />\n    </div>\n\n    <div hidden={activeTab !== "bot-builder"}>
+    <div hidden={activeTab !== "rise-fall"} className="mt-7">\n      <RiseFallWorkspace symbol={market.selectedSymbol} connection={market.connection} enabled={activeTab === "rise-fall"} />\n    </div>\n\n    <div hidden={activeTab !== "bot-builder"}>
       <div className="bot-builder-layout">
         <div className="bot-builder-main">
         <div className="bot-builder-canvas">
