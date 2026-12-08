@@ -131,6 +131,9 @@ export function RiseFallWorkspace({ symbol, connection, enabled, signalIntervalM
           signalSubscriptionIdRef.current = subscriptionId;
           setSignalCandles(parsed);
         }
+        if (requestId !== activeChartRequestIdRef.current && requestId !== activeSignalRequestIdRef.current && subscriptionId) {
+          socket.send(JSON.stringify({ forget: subscriptionId }));
+        }
       }
       if (data.msg_type === "ohlc" && data.ohlc && typeof data.ohlc === "object") {
         const item = data.ohlc as Record<string, unknown>;
