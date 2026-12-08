@@ -151,6 +151,7 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, enabled }:
   async function connect(selectedId = accountId) {
     if (!selectedId) { setMessage("Choose a Deriv account first."); return; }
     const requiredAccountId = pendingRef.current?.accountId || requiredAccountIdRef.current;
+    if ((pendingRef.current || contractRef.current) && !requiredAccountId) { setMessage("The original Deriv account for this unresolved trade cannot be verified. Do not switch accounts; manual reconciliation is required."); return; }
     if (requiredAccountId && selectedId !== requiredAccountId) { setMessage("This unresolved Rise/Fall trade belongs to Deriv account " + requiredAccountId + ". Reconnect to that same account to reconcile it safely."); return; }
     if (runningRef.current) { setMessage("Stop the Rise/Fall strategy before reconnecting."); return; }
     setConnection("connecting");
