@@ -5,7 +5,7 @@ import { DERIV_PUBLIC_WS, type VolatilityMarket } from "@/lib/deriv";
 
 type Candle = { time: number; open: number; high: number; low: number; close: number };
 type IndicatorPoint = { candle: Candle; rsi: number | null; middle: number | null; upper: number | null; lower: number | null };
-type Props = { symbol: string; markets: VolatilityMarket[]; onMarketChange: (symbol: string) => void; marketChangeDisabled: boolean; connection: string; enabled: boolean; signalIntervalMinutes: number; onAnalysisUpdate: (signal: "RISE" | "FALL" | null, signalEpoch: number, completedCandles: number, signalVersion: number) => void };
+type Props = { symbol: string; markets: VolatilityMarket[]; onMarketChange: (symbol: string) => void; marketChangeDisabled: boolean; connection: string; enabled: boolean; signalIntervalMinutes: number; onAnalysisUpdate: (signal: "RISE" | "FALL" | null, signalEpoch: number, completedCandles: number, signalVersion: number, candleRemainingSeconds: number) => void };
 
 function calculateRsi(closes: number[], period = 14): Array<number | null> {
   const result: Array<number | null> = Array(closes.length).fill(null);
@@ -64,6 +64,9 @@ export function RiseFallWorkspace({ symbol, markets, onMarketChange, marketChang
   const [signalCandles, setSignalCandles] = useState<Candle[]>([]);
   const [chartIntervalMinutes, setChartIntervalMinutes] = useState(2);
   const signalVersionRef = useRef(0);
+  const tickPatternRef = useRef<{ epoch: number; lastClose: number; direction: "RISE" | "FALL" | null; adverseTicks: number; pullbackReady: boolean; triggered: boolean }>({ epoch: 0, lastClose: Number.NaN, direction: null, adverseTicks: 0, pullbackReady: false, triggered: false });
+  const [entrySignal, setEntrySignal] = useState<"RISE" | "FALL" | null>(null);
+  const [clockNow, setClockNow] = useState(Date.now());
   const socketRef = useRef<WebSocket | null>(null);
   const lastSocketMessageAtRef = useRef(0);
   const streamReconnectAttemptsRef = useRef(0);
@@ -222,7 +225,8 @@ export function RiseFallWorkspace({ symbol, markets, onMarketChange, marketChang
     if (enabled && symbol && socketRef.current?.readyState === WebSocket.OPEN) subscribeCandleStream("signal");
   }, [signalGranularity, enabled, symbol, subscribeCandleStream]);
 
-  const nowEpoch = Math.floor(Date.now() / 1000);
+  useEffect(() => { const timer = setInterval(() => setClockNow(Date.now()), 250); return () => clearInterval(timer); }, []);
+  const nowEpoch = Math.floor(clockNow / 1000);
   const completedChartCandles = chartCandles.filter((candle) => candle.time + chartGranularity <= nowEpoch);
   const completedSignalCandles = signalCandles.filter((candle) => candle.time + signalGranularity <= nowEpoch);
   const analysis = useMemo(() => calculateIndicators(chartCandles), [chartCandles]);
@@ -279,18 +283,44 @@ export function RiseFallWorkspace({ symbol, markets, onMarketChange, marketChang
     signalPrevious.upper !== null && signalPrevious.candle.high >= signalPrevious.upper &&
     signalLatest.lower !== null && signalLatest.upper !== null &&
     signalLatest.candle.close < signalLatest.upper && signalLatest.candle.close > signalLatest.lower);
-  const signal = riseSignal ? "RISE" : fallSignal ? "FALL" : "WAIT";
+  const indicatorDirection: "RISE" | "FALL" | null = riseSignal ? "RISE" : fallSignal ? "FALL" : null;
   const signalEpoch = signalLatest?.candle.time ?? 0;
-
+  const candleRemainingSeconds = signalEpoch ? Math.max(0, signalEpoch + signalGranularity - clockNow / 1000) : 0;
+  // Each live OHLC update represents a tick update inside this forming candle.
+  // Three consecutive moves against the indicator trend arm a pullback; the
+  // next move with the trend creates one entry signal. Reset at each new candle.
+  useEffect(() => {
+    const candle = signalLatest?.candle;
+    if (!candle || !signalReady) { setEntrySignal(null); return; }
+    const pattern = tickPatternRef.current;
+    if (pattern.epoch !== candle.time) {
+      tickPatternRef.current = { epoch: candle.time, lastClose: candle.close, direction: indicatorDirection, adverseTicks: 0, pullbackReady: false, triggered: false };
+      setEntrySignal(null);
+      return;
+    }
+    if (indicatorDirection) pattern.direction = indicatorDirection;
+    const movement = candle.close > pattern.lastClose ? 1 : candle.close < pattern.lastClose ? -1 : 0;
+    if (movement !== 0) {
+      const direction = pattern.direction;
+      if (direction && !pattern.triggered) {
+        const adverse = direction === "RISE" ? movement < 0 : movement > 0;
+        const withTrend = direction === "RISE" ? movement > 0 : movement < 0;
+        if (!pattern.pullbackReady) {
+          pattern.adverseTicks = adverse ? pattern.adverseTicks + 1 : 0;
+          if (pattern.adverseTicks >= 3) pattern.pullbackReady = true;
+        } else if (withTrend) {
+          pattern.triggered = true;
+          setEntrySignal(direction);
+        }
+      }
+      pattern.lastClose = candle.close;
+    }
+  }, [signalCandles, signalLatest?.candle.time, signalLatest?.candle.close, signalReady, indicatorDirection]);
+  const signal = entrySignal && candleRemainingSeconds > 5 ? entrySignal : "WAIT";
   useEffect(() => {
     signalVersionRef.current += 1;
-    onAnalysisUpdate(
-      signal === "WAIT" ? null : signal,
-      signalEpoch,
-      completedSignalCandles.length,
-      signalVersionRef.current,
-    );
-  }, [signalCandles, signal, signalEpoch, completedSignalCandles.length, onAnalysisUpdate]);
+    onAnalysisUpdate(signal === "WAIT" ? null : signal, signalEpoch, completedSignalCandles.length, signalVersionRef.current, candleRemainingSeconds);
+  }, [signal, signalEpoch, completedSignalCandles.length, candleRemainingSeconds, onAnalysisUpdate]);
 
   const chartPrices = visible.flatMap((item) => [item.candle.low, item.candle.high, item.lower, item.upper].filter((value): value is number => value !== null));
   const min = chartPrices.length ? Math.min(...chartPrices) : 0;
@@ -323,6 +353,8 @@ export function RiseFallWorkspace({ symbol, markets, onMarketChange, marketChang
             {[1, 2, 3, 5, 10, 15, 30, 60].map((minutes) => <option key={minutes} value={minutes}>{minutes} minute{minutes === 1 ? "" : "s"}</option>)}
           </select>
           <span className="rounded-md bg-slate-100 px-2 py-1">Bot signals: {signalIntervalMinutes} min live candles</span>
+          <span className={`rounded-md px-2 py-1 font-semibold tabular-nums ${candleRemainingSeconds <= 5 ? "bg-rose-100 text-rose-800" : "bg-emerald-100 text-emerald-800"}`}>Candle closes in {Math.floor(candleRemainingSeconds / 60).toString().padStart(2,"0")}:{Math.floor(candleRemainingSeconds % 60).toString().padStart(2,"0")}</span>
+          <span className="rounded-md bg-slate-100 px-2 py-1">Opposite ticks: {tickPatternRef.current.adverseTicks}/3</span>
           <span className={`rounded-md px-2 py-1 font-semibold ${signal === "RISE" ? "bg-emerald-100 text-emerald-800" : signal === "FALL" ? "bg-rose-100 text-rose-800" : "bg-amber-100 text-amber-800"}`}>Live bot signal: {signalReady ? signal : "COLLECTING"}</span>
           <span className="rounded-md bg-slate-100 px-2 py-1">Bollinger 20, 2σ</span>
           <span className="rounded-md bg-slate-100 px-2 py-1">RSI 14</span>
