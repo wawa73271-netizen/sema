@@ -428,23 +428,32 @@ export default function Home() {
     </div>
 
     <div hidden={!(activeTab === "rise-fall" || (activeTab === "bot-builder" && contractFamily === "rise_fall"))} className="mt-7">
-      <RiseFallWorkspace symbol={market.selectedSymbol} connection={market.connection} enabled={activeTab === "rise-fall" || (activeTab === "bot-builder" && contractFamily === "rise_fall")} />
+      <RiseFallWorkspace
+        symbol={market.selectedSymbol}
+        connection={market.connection}
+        enabled={activeTab === "rise-fall" || (activeTab === "bot-builder" && contractFamily === "rise_fall")}
+        onAnalysisUpdate={updateRiseFallAnalysis}
+      />
     </div>
 
-    {activeTab !== "rise-fall" && !(activeTab === "bot-builder" && contractFamily === "rise_fall") && <BotPerformanceSidebar
-      running={executionUi.running}
-      paused={executionUi.paused}
-      started={executionUi.started}
-      contractOpen={executionUi.contractOpen}
-      ticks={executionUi.ticks}
-      duration={executionUi.duration}
-      result={executionUi.result}
-      marketSignal={strategyDirection}
-      observedTicks={total}
-      onStartRun={() => issueRunAction("start")}
-      onStopRun={() => issueRunAction("stop")}
-      onTogglePause={() => issueRunAction(executionUi.paused ? "resume" : "pause")}
-    />}
+    <BotPerformanceSidebar
+      running={activeExecutionUi.running}
+      paused={activeExecutionUi.paused}
+      started={activeExecutionUi.started}
+      contractOpen={activeExecutionUi.contractOpen}
+      ticks={activeExecutionUi.ticks}
+      duration={activeExecutionUi.duration}
+      result={activeExecutionUi.result}
+      marketSignal={activeMarketSignal}
+      observedTicks={activeObservedCount}
+      observedTarget={activeObservedTarget}
+      observedUnit={activeObservedUnit}
+      onStartRun={() => riseFallSelected ? issueRiseFallRunAction("start") : issueRunAction("start")}
+      onStopRun={() => riseFallSelected ? issueRiseFallRunAction("stop") : issueRunAction("stop")}
+      onTogglePause={() => riseFallSelected
+        ? issueRiseFallRunAction(activeExecutionUi.paused ? "resume" : "pause")
+        : issueRunAction(activeExecutionUi.paused ? "resume" : "pause")}
+    />
 
     <footer className="mt-10 border-t border-[var(--border)] py-5 text-xs text-[var(--muted)]">SEMA · Volatility markets</footer>
   </main>;
