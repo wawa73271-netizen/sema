@@ -5,7 +5,7 @@ import { DERIV_PUBLIC_WS } from "@/lib/deriv";
 
 type Candle = { time: number; open: number; high: number; low: number; close: number };
 type IndicatorPoint = { candle: Candle; rsi: number | null; middle: number | null; upper: number | null; lower: number | null };
-type Props = { symbol: string; connection: string; enabled: boolean; onAnalysisUpdate: (signal: "RISE" | "FALL" | null, completedCandles: number) => void };
+type Props = { symbol: string; connection: string; enabled: boolean; onAnalysisUpdate: (signal: "RISE" | "FALL" | null, signalEpoch: number, completedCandles: number) => void };
 
 function calculateRsi(closes: number[], period = 14): Array<number | null> {
   const result: Array<number | null> = Array(closes.length).fill(null);
@@ -103,7 +103,7 @@ export function RiseFallWorkspace({ symbol, connection, enabled, onAnalysisUpdat
     latest.candle.close < latest.upper! && latest.candle.close > latest.lower!);
   const signal = !enough ? "WAIT" : riseSignal ? "RISE" : fallSignal ? "FALL" : "WAIT";
   useEffect(() => {
-    onAnalysisUpdate(signal === "WAIT" ? null : signal, analysis.length);
+    onAnalysisUpdate(signal === "WAIT" ? null : signal, latest?.candle.time ?? 0, analysis.length);
   }, [signal, analysis.length, onAnalysisUpdate]);
   const prices = visible.flatMap((item) => [item.candle.low, item.candle.high, item.lower, item.upper].filter((value): value is number => value !== null));
   const min = prices.length ? Math.min(...prices) : 0;
