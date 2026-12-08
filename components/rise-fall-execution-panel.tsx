@@ -105,6 +105,7 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, signalVers
   const configRef = useRef({ stake: 0.35, baseStake: 0.35, secondStake: 0.70, duration: 1, target: null as number | null, stop: null as number | null, maxLosses: 2 });
   const settledRef = useRef(new Set<string>());
   const [busy, setBusy] = useState(false);
+  const [burstContinue, setBurstContinue] = useState(0);
   const [recoveryRequired, setRecoveryRequired] = useState(false);
   const lastCommandIdRef = useRef(0);
   const commandHandlersRef = useRef<{ start: () => void; stop: () => void; pause: () => void; resume: () => void }>({
@@ -478,7 +479,7 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, signalVers
           signalEpochRef.current === burstEpochRef.current && candleRemainingRef.current > 5 &&
           socketRef.current?.readyState === WebSocket.OPEN) {
         burstRemainingRef.current -= 1;
-        void requestTrade(burstDirectionRef.current, burstEpochRef.current, lastSignalRef.current);
+        setBurstContinue((value) => value + 1);
       }
     } catch (error) {
       setMessage("Trade was bought, but persistence needs attention: " + (error instanceof Error ? error.message : "database error"));
@@ -681,6 +682,13 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, signalVers
     if (socketRef.current) intentionallyClosedSocketsRef.current.add(socketRef.current);
     socketRef.current?.close();
   }, []);
+  useEffect(() => {
+    if (burstContinue <= 0 || !enabled || !running || paused || burstRemainingRef.current <= 0 ||
+        signalEpochRef.current !== burstEpochRef.current || candleRemainingRef.current <= 5 ||
+        busy || pendingRef.current || !socketRef.current || socketRef.current.readyState !== WebSocket.OPEN) return;
+    void requestTrade(burstDirectionRef.current, burstEpochRef.current, lastSignalRef.current);
+  }, [burstContinue, enabled, running, paused, busy, openContract, signalEpoch, candleRemainingSeconds]);
+
   useEffect(() => {
     if (!enabled || !running || paused || signal === "WAIT" || !signalEpoch || candleRemainingSeconds <= 5 ||
         signalVersion <= lastSignalRef.current || busy || openTradesRef.current.size > 0 || pendingRef.current || burstRemainingRef.current > 0) return;
