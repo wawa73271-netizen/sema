@@ -292,13 +292,10 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, enabled }:
         purchased_at: new Date().toISOString(), details: { proposal_id: pending.proposalId, direction: pending.direction, recovered_from_statement: recovered },
       }).eq("id", pending.rowId);
       if (error) throw error;
-      let alreadyRecorded = false;
-      if (transactionId) {
-        const { data: exists, error: lookupError } = await supabase.from("trade_transactions")
-          .select("id").eq("deriv_transaction_id", transactionId).eq("transaction_type", "buy").maybeSingle();
-        if (lookupError) throw lookupError;
-        alreadyRecorded = Boolean(exists);
-      }
+      const { data: existingBuy, error: lookupError } = await supabase.from("trade_transactions")
+        .select("id").eq("contract_id", pending.rowId).eq("transaction_type", "buy").maybeSingle();
+      if (lookupError) throw lookupError;
+      const alreadyRecorded = Boolean(existingBuy);
       if (!alreadyRecorded) {
         const { error: txError } = await supabase.from("trade_transactions").insert({
           user_id: userRef.current, session_id: pending.sessionId, contract_id: pending.rowId,
@@ -356,12 +353,17 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, enabled }:
         settled_at: new Date().toISOString(), details: { settlement: contract, strategy_type: "rise_fall" },
       }).eq("id", rowId);
       if (error) throw error;
-      const { error: txError } = await supabase.from("trade_transactions").insert({
-        user_id: userRef.current, session_id: sessionRef.current || null, contract_id: rowId,
-        transaction_type: "settlement", amount: profit, currency, balance_after: balance,
-        details: { contract_id: id, direction: contractTypeDirection(contract), payout, profit, status: result },
-      });
-      if (txError) throw txError;
+      const { data: existingSettlement, error: settlementLookupError } = await supabase.from("trade_transactions")
+        .select("id").eq("contract_id", rowId).eq("transaction_type", "settlement").maybeSingle();
+      if (settlementLookupError) throw settlementLookupError;
+      if (!existingSettlement) {
+        const { error: txError } = await supabase.from("trade_transactions").insert({
+          user_id: userRef.current, session_id: sessionRef.current || null, contract_id: rowId,
+          transaction_type: "settlement", amount: profit, currency, balance_after: balance,
+          details: { contract_id: id, direction: contractTypeDirection(contract), payout, profit, status: result },
+        });
+        if (txError) throw txError;
+      }
       setLastResult(result); setOpenContract(""); contractRef.current = ""; rowRef.current = "";
       profitRef.current += profit;
       if (result === "lost") lossesRef.current += 1; else if (result === "won") lossesRef.current = 0;
