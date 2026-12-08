@@ -366,12 +366,28 @@ export default function Home() {
         </BotBuilderWorkspace>
         </div>
 
-        {contractFamily !== "rise_fall" && (
         <div className="space-y-4">
         <div className="grid gap-4 xl:grid-cols-2">
           <section className="bot-support-panel">
             <h3 className="font-semibold text-slate-900">Trading account</h3>
-            <DerivAccountPanel
+            <div hidden={contractFamily !== "rise_fall"}>
+              <RiseFallExecutionPanel
+                symbol={market.selectedSymbol}
+                signal={riseFallAnalysis.signal ?? "WAIT"}
+                signalEpoch={Number(riseFallAnalysis.completedCandles)}
+                enabled={contractFamily === "rise_fall"}
+                stake={stake}
+                stake2={stake2}
+                durationTicks={durationTicks}
+                targetProfit={targetProfit}
+                stopLoss={stopLoss}
+                maxConsecutiveLosses={maxConsecutiveLosses}
+                runCommand={riseFallRunCommand}
+                onExecutionUiStateChange={updateRiseFallExecutionUi}
+                onRunStateChange={setBotRunning}
+              />
+            </div>
+            {contractFamily !== "rise_fall" && <DerivAccountPanel
               symbol={market.selectedSymbol}
               stake={stake}
               stake2={stake2}
@@ -394,20 +410,19 @@ export default function Home() {
               onBalanceChange={(accountId, balance, currency, accountType) => setAccountBalance(
                 accountId && accountType ? { accountId, balance, currency, accountType } : null,
               )}
-            />
+            />}
           </section>
           <section className="bot-support-panel">
             <h3 className="font-semibold text-slate-900">Before you run the bot</h3>
-            <p className="mt-1 text-xs text-slate-600">Strategy watches the last 1,000 ticks and waits for a signal.</p>
+            <p className="mt-1 text-xs text-slate-600">{contractFamily === "rise_fall" ? "RSI 14 and Bollinger Bands 20, 2σ use completed 2-minute candles." : "Strategy watches the last 1,000 ticks and waits for a signal."}</p>
             <p className="mt-3 rounded bg-amber-50 p-2 text-xs text-amber-900">Check your stake and limits before starting. The bot stops at your selected consecutive-loss limit or if your balance is too low. You’ll confirm before any real-money run.</p>
             <p className="mt-3 text-xs text-slate-600">The bot stops if you disconnect or reload the page.</p>
           </section>
         </div>
-        <section className="bot-support-panel">
+        {contractFamily !== "rise_fall" && <section className="bot-support-panel">
           <BotPersistencePanel disabled={botRunning} stake={stake} setStake={setStake} stake2={stake2} setStake2={setStake2} maxConsecutiveLosses={maxConsecutiveLosses} setMaxConsecutiveLosses={setMaxConsecutiveLosses} candleInterval={candleInterval} setCandleInterval={setCandleInterval} targetProfit={targetProfit} setTargetProfit={setTargetProfit} stopLoss={stopLoss} setStopLoss={setStopLoss} durationTicks={durationTicks} setDurationTicks={setDurationTicks} contractType={tradeSide} setContractType={setTradeSide} symbol={market.selectedSymbol} setSymbol={market.setSelectedSymbol} mode={mode} setMode={setMode} />
-        </section>
+        </section>}
         </div>
-        )}
         </div>
       </div>
     </div>
