@@ -7,6 +7,7 @@ import { BotPersistencePanel } from "@/components/bot-persistence-panel";
 import { BotPerformanceSidebar } from "@/components/bot-performance-sidebar";
 import { BotBuilderWorkspace, BotWidget } from "@/components/bot-builder-workspace";
 import { RiseFallWorkspace } from "@/components/rise-fall-workspace";
+import { RiseFallExecutionPanel } from "@/components/rise-fall-execution-panel";
 
 type Tab = "analyzer" | "bot-builder" | "rise-fall";
 type Mode = "run" | "strategy";
@@ -41,11 +42,17 @@ export default function Home() {
   const [derivConnectionStatus, setDerivConnectionStatus] = useState<DerivConnectionStatus>("disconnected");
   const [isLoggedIn, setIsLoggedIn] = useState(false);
   const [runCommand, setRunCommand] = useState<RunCommand | null>(null);
+  const [riseFallRunCommand, setRiseFallRunCommand] = useState<RunCommand | null>(null);
   const [botRunning, setBotRunning] = useState(false);
   const [executionUi, setExecutionUi] = useState<ExecutionUiState>(EMPTY_EXECUTION_STATE);
+  const [riseFallExecutionUi, setRiseFallExecutionUi] = useState<ExecutionUiState>(EMPTY_EXECUTION_STATE);
+  const [riseFallAnalysis, setRiseFallAnalysis] = useState<{ signal: "RISE" | "FALL" | null; completedCandles: number }>({ signal: null, completedCandles: 0 });
   const [loginError, setLoginError] = useState("");
   const updateExecutionUi = useCallback((state: ExecutionUiState) => setExecutionUi(state), []);
+  const updateRiseFallExecutionUi = useCallback((state: ExecutionUiState) => setRiseFallExecutionUi(state), []);
+  const updateRiseFallAnalysis = useCallback((signal: "RISE" | "FALL" | null, completedCandles: number) => setRiseFallAnalysis({ signal, completedCandles }), []);
   const issueRunAction = useCallback((action: RunCommand["action"]) => setRunCommand((current) => ({ id: (current?.id ?? 0) + 1, action })), []);
+  const issueRiseFallRunAction = useCallback((action: RunCommand["action"]) => setRiseFallRunCommand((current) => ({ id: (current?.id ?? 0) + 1, action })), []);
   const showAccountPicker = useCallback(() => setActiveTab("bot-builder"), []);
   const showLoginError = useCallback((message: string) => setLoginError(message), []);
   const market = useDerivMarket();
@@ -120,6 +127,12 @@ export default function Home() {
     return currentParity === 0 ? "DIGITEVEN" as const : "DIGITODD" as const;
   }, [market.ticks]);
   const strategyTickEpoch = Number(market.latestTick?.epoch ?? 0);
+  const riseFallSelected = contractFamily === "rise_fall";
+  const activeExecutionUi = riseFallSelected ? riseFallExecutionUi : executionUi;
+  const activeMarketSignal = riseFallSelected ? riseFallAnalysis.signal : strategyDirection;
+  const activeObservedCount = riseFallSelected ? riseFallAnalysis.completedCandles : total;
+  const activeObservedTarget = riseFallSelected ? 34 : 1000;
+  const activeObservedUnit = riseFallSelected ? "completed candles" : "ticks";
 
   return <main className="mx-auto min-h-screen w-full max-w-[1440px] px-4 py-6 sm:px-6 lg:px-8">
     <header className="flex flex-col justify-between gap-5 border-b border-[var(--border)] pb-6 sm:flex-row sm:items-center">
