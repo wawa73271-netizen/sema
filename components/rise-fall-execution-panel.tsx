@@ -128,7 +128,6 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, signalVers
       if (chosen) {
         setAccountId(chosen.account_id); accountRef.current = chosen;
         setBalance(chosen.balance ?? null); setCurrency(chosen.currency ?? "");
-        if (!socketRef.current || socketRef.current.readyState !== WebSocket.OPEN) void connect(chosen.account_id);
       }
       const { data: unresolved } = await supabase.from("trading_contracts")
         .select("id,session_id,deriv_contract_id,contract_type,stake,currency,details,created_at,status")
@@ -155,6 +154,7 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, signalVers
           setMessage("A previous Rise/Fall purchase is unresolved. Reconnect to reconcile the Deriv statement before RUN.");
         }
       } else { requiredAccountIdRef.current = ""; }
+      if (chosen && (!socketRef.current || socketRef.current.readyState !== WebSocket.OPEN)) void connect(chosen.account_id);
     } catch (error) { setMessage(error instanceof Error ? error.message : "Could not load accounts."); }
   }
 
@@ -564,7 +564,7 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, signalVers
     if (connection !== "connected" || !socketRef.current || socketRef.current.readyState !== WebSocket.OPEN || !available || !account || !currency || balance === null) {
       pendingStartRef.current = true;
       setMessage("Connecting your saved Deriv account and checking this market. RUN will continue automatically when ready.");
-      if (accountId && connection !== "connecting") void connect(accountId);
+      if (accountId && connection !== "connecting" && connection !== "connected") void connect(accountId);
       else if (!accountId && connection !== "connecting") void loadAccounts();
       return;
     }
