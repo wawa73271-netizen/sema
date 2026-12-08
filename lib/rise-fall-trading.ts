@@ -88,27 +88,30 @@ export function buildRiseFallBuy(proposalId: string, maximumPrice: number) {
 export function hasRecentBuyAfterAttempt(
   transactions: Array<Record<string, unknown>>,
   sentAtEpoch: number,
+  appId?: number | null,
 ): boolean {
   return transactions.some((tx) => {
     const time = Number(tx.transaction_time);
+    const appMatches = appId == null || tx.app_id == null || Number(tx.app_id) === appId;
     return tx.action_type === "buy" && Number.isFinite(time) &&
-      time >= sentAtEpoch - 10 && tx.contract_id != null;
+      time >= sentAtEpoch - 10 && tx.contract_id != null && appMatches;
   });
 }
 
 export function findMatchingRiseFallBuy(
   transactions: Array<Record<string, unknown>>,
-  input: { contractType: RiseFallContractType; stake: number; sentAtEpoch: number; currency?: string },
+  input: { contractType: RiseFallContractType; stake: number; sentAtEpoch: number; currency?: string; appId?: number | null },
 ): Record<string, unknown> | null {
   return transactions.find((tx) => {
     const time = Number(tx.transaction_time);
     const amount = Math.abs(Number(tx.amount));
     const shortcode = String(tx.shortcode ?? "").toUpperCase();
     const currencyMatches = !input.currency || !tx.currency || String(tx.currency).toUpperCase() === input.currency.toUpperCase();
+    const appMatches = input.appId == null || Number(tx.app_id) === input.appId;
     return tx.action_type === "buy" && Number.isFinite(time) &&
       time >= input.sentAtEpoch - 10 && time <= input.sentAtEpoch + 60 &&
       Number.isFinite(amount) && Math.abs(amount - input.stake) < 0.000001 &&
-      shortcode.includes(input.contractType) && tx.contract_id != null && currencyMatches;
+      shortcode.includes(input.contractType) && tx.contract_id != null && currencyMatches && appMatches;
   }) ?? null;
 }
 
