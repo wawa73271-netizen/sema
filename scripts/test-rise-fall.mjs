@@ -48,6 +48,7 @@ const statementRows = [
   { action_type: "buy", transaction_time: 2200, amount: -0.35, shortcode: "PUT", contract_id: 12, currency: "USD", app_id: 77 },
 ];
 assert.equal(findMatchingRiseFallBuy(statementRows, { contractType: "PUT", stake: 0.35, sentAtEpoch: 2000, currency: "USD", appId: 77 })?.contract_id, 11);
+assert.equal(findMatchingRiseFallBuy([...statementRows, { ...statementRows[0], contract_id: 13 }], { contractType: "PUT", stake: 0.35, sentAtEpoch: 2000, currency: "USD", appId: 77 }), null);
 assert.equal(findMatchingRiseFallBuy(statementRows, { contractType: "CALL", stake: 0.35, sentAtEpoch: 2000, currency: "USD", appId: 77 }), null);
 assert.equal(findMatchingRiseFallBuy(statementRows, { contractType: "PUT", stake: 0.35, sentAtEpoch: 1900, currency: "USD" }), null);
 assert.equal(hasRecentBuyAfterAttempt(statementRows, 2000, 77), true);
