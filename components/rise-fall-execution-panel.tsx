@@ -292,13 +292,10 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, signalVers
 
   function scheduleReconnect(selectedId: string) {
     if (reconnectTimerRef.current || !(runningRef.current || pendingRef.current || contractRef.current)) return;
+    // Keep the active strategy intent and unresolved contract state intact.
+    // After repeated failures, continue retrying at the capped interval rather
+    // than silently converting a transient outage into a stopped strategy.
     const attempt = reconnectAttemptsRef.current;
-    if (attempt >= 10) {
-      setRun(false);
-      setPause(true);
-      setMessage("Automatic recovery paused after 10 failed attempts. Reconnect the same Deriv account to reconcile any pending or open contract before resuming.");
-      return;
-    }
     const baseDelay = Math.min(30000, 1000 * (2 ** Math.min(attempt, 5)));
     const delay = Math.round(baseDelay * (0.8 + Math.random() * 0.4));
     reconnectAttemptsRef.current += 1;
