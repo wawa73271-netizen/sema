@@ -45,7 +45,7 @@ export type AvailableRiseFallContracts = {
 
 function parseTickDuration(value: unknown): number | null {
   if (typeof value !== "string") return null;
-  const match = value.trim().match(/^(\\d+(?:\\.\\d+)?)\\s*t$/i);
+  const match = value.trim().match(/^(\d+(?:\.\d+)?)\\s*t$/i);
   return match ? Number(match[1]) : null;
 }
 
