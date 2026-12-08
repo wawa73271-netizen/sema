@@ -16,8 +16,9 @@ const AUTO_PROPOSAL_REQ_ID = 9301;
 type PendingBuy = { side: DigitContractType; proposalId: string; price: number; stake: number; currency: string; symbol: string; sentAt: number; rowId: string; sessionId: string; automated: boolean };
 type RunCommand = { id: number; action: "start" | "stop" | "pause" | "resume" };
 type ExecutionUiState = { started: boolean; running: boolean; paused: boolean; contractOpen: boolean; ticks: number | null; duration: number; result: "won" | "lost" | null };
-type RunConfig = { baseStake: number; secondStake: number; currentStake: number; maxConsecutiveLosses: number; duration: number; mode: "run" | "strategy"; side: DigitContractType; strategySide: DigitContractType | null; strategyEntryTriggered: boolean; strategyLastTickEpoch: number; targetProfit: number | null; stopLoss: number | null; symbol: string };
+type RunConfig = { baseStake: number; secondStake: number; currentStake: number; maxConsecutiveLosses: number; duration: number; mode: "run" | "strategy"; side: DigitContractType; strategySide: DigitContractType | null; strategyEntryTriggered: boolean; strategyLastTickEpoch: number; targetProfit: number | null; stopLoss: number | null; symbol: string; burstEnabled: boolean };
 type AutoProposal = { side: DigitContractType; stake: number };
+type TrackedDigitTrade = { rowId: string; sessionId: string; trade: { automated: boolean; stake: number; side: DigitContractType }; subscriptionId: string | null };
 type ConnectionStatus = "connected" | "connecting" | "error" | "disconnected";
 type Props = {
   symbol: string;
@@ -28,6 +29,7 @@ type Props = {
   stopLoss: string;
   durationTicks: string;
   mode: "run" | "strategy";
+  burstEnabled: boolean;
   tradeSide: DigitContractType;
   strategyDirection: DigitContractType | null;
   strategyEntrySignal: DigitContractType | null;
@@ -46,7 +48,7 @@ function accountTypeLabel(accountType: string): "Demo" | "Real" {
   return accountType.toLowerCase().includes("real") ? "Real" : "Demo";
 }
 
-export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses, targetProfit, stopLoss, durationTicks, mode, tradeSide, strategyDirection, strategyEntrySignal, strategyTickEpoch, runCommand, onRunStateChange, onExecutionUiStateChange, onConnectionStatusChange, onLoginStateChange, onChooseAccountRequired, onLoginError, onBalanceChange }: Props) {
+export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses, targetProfit, stopLoss, durationTicks, mode, burstEnabled, tradeSide, strategyDirection, strategyEntrySignal, strategyTickEpoch, runCommand, onRunStateChange, onExecutionUiStateChange, onConnectionStatusChange, onLoginStateChange, onChooseAccountRequired, onLoginError, onBalanceChange }: Props) {
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [accountId, setAccountId] = useState("");
   const derivAppIdRef = useRef("");
@@ -87,6 +89,8 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
   const contractRowRef = useRef<string | null>(null);
   const openSubIdRef = useRef<string | null>(null);
   const settledContractsRef = useRef(new Set<string>());
+  const openTradesRef = useRef(new Map<string, TrackedDigitTrade>());
+  const burstRemainingRef = useRef(0);
   const statementTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const balanceRef = useRef<number | null>(null);
   const lastPersistedBalanceRef = useRef<number | null>(null);
@@ -289,12 +293,24 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     else if (buyGuardRef.current.currentState === "pending") buyGuardRef.current.confirm();
     pendingBuyRef.current = null;
     if (statementTimerRef.current) clearTimeout(statementTimerRef.current);
-    activeTradeRef.current = { automated: pending.automated, stake: pending.stake, side: pending.side };
+    const trackedTrade = { automated: pending.automated, stake: pending.stake, side: pending.side };
+    activeTradeRef.current = trackedTrade;
     activeContractRef.current = contractId;
+    contractRowRef.current = pending.rowId;
+    openTradesRef.current.set(contractId, { rowId: pending.rowId, sessionId: pending.sessionId, trade: trackedTrade, subscriptionId: null });
     setExecutionProgress({ ticks: 0, duration: autoConfigRef.current?.duration ?? Number(durationTicks), result: null });
-    setExecutionBusy(false); setActiveContractId(contractId); setExecutionMessage("Trade placed. Waiting for the result.");
+    setExecutionBusy(false); setActiveContractId(Array.from(openTradesRef.current.keys()).join(", "));
+    setExecutionMessage(pending.automated && autoConfigRef.current?.burstEnabled ? `Burst purchase confirmed (${openTradesRef.current.size} open).` : "Trade placed. Waiting for the result.");
     const socket = socketRef.current;
     if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ ...buildOpenContractSubscription(Number(contractId)), req_id: OPEN_CONTRACT_REQ_ID }));
+    if (pending.automated) {
+      autoTradeInFlightRef.current = false;
+      if (autoConfigRef.current?.burstEnabled && burstRemainingRef.current > 0 && autoRunningRef.current && !autoPausedRef.current) {
+        burstRemainingRef.current -= 1;
+        const nextSide = autoConfigRef.current.mode === "strategy" ? autoConfigRef.current.strategySide : autoConfigRef.current.side;
+        if (nextSide) requestAutomatedProposal(nextSide, autoConfigRef.current.currentStake);
+      }
+    }
   }
 
   async function reconcileUncertainBuy() {
@@ -318,7 +334,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       setExecutionMessage("Stop the bot before placing a manual trade.");
       return;
     }
-    if (executionBusy || pendingBuyRef.current || activeContractRef.current) {
+    if (executionBusy || pendingBuyRef.current || (activeContractRef.current && !(automated && autoConfigRef.current?.burstEnabled))) {
       if (!automated) setExecutionMessage("Wait for this trade to finish before placing another.");
       return;
     }
@@ -428,12 +444,13 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     // One proposal, purchase, or open contract at a time. Strategy supplies its
     // once-locked side again immediately after each confirmed settlement.
     if (!autoRunningRef.current || autoPausedRef.current || !config || autoTradeInFlightRef.current ||
-      pendingBuyRef.current || activeContractRef.current) return;
+      pendingBuyRef.current || (activeContractRef.current && !config.burstEnabled)) return;
     if (!socket || socket.readyState !== WebSocket.OPEN || socketAccountIdRef.current !== accountIdRef.current) {
       void finishAutomaticRun("Connection lost.", "error");
       return;
     }
-    if (balanceRef.current === null || amount > balanceRef.current) {
+    const plannedExposure = amount * (config.burstEnabled ? (burstRemainingRef.current + openTradesRef.current.size) : 1);
+    if (balanceRef.current === null || plannedExposure > balanceRef.current) {
       setExecutionMessage("The next stake exceeds the selected account's live balance. Automation stopped.");
       void finishAutomaticRun("Next stake exceeds live account balance.");
       return;
@@ -483,6 +500,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     setAutoPaused(false);
     setAutomaticRunning(false);
     autoConfigRef.current = null;
+    burstRemainingRef.current = 0;
     autoProposalRef.current = null;
     autoTradeInFlightRef.current = false;
     const sessionId = sessionIdRef.current;
@@ -507,6 +525,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
 
   function pauseAutomaticRun() {
     if (!autoRunningRef.current || autoPausedRef.current) return;
+    burstRemainingRef.current = 0;
     autoPausedRef.current = true;
     setAutoPaused(true);
     autoProposalRef.current = null;
@@ -520,9 +539,12 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     setAutoPaused(false);
     setExecutionMessage("Automation resumed.");
     const config = autoConfigRef.current;
-    if (config && !activeContractRef.current && !pendingBuyRef.current) {
+    if (config && !pendingBuyRef.current && !autoTradeInFlightRef.current && openTradesRef.current.size === 0) {
       const nextSide = config.mode === "strategy" ? (config.strategyEntryTriggered ? config.strategySide : null) : config.side;
-      if (nextSide) requestAutomatedProposal(nextSide, config.currentStake);
+      if (nextSide) {
+        if (config.burstEnabled) burstRemainingRef.current = 3;
+        requestAutomatedProposal(nextSide, config.currentStake);
+      }
     }
   }
 
@@ -586,8 +608,10 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       strategySide: mode === "strategy" ? strategyDirection : null,
       strategyEntryTriggered: false,
       strategyLastTickEpoch: strategyTickEpoch,
-      targetProfit: parsedTarget, stopLoss: parsedStop, symbol,
+      targetProfit: parsedTarget, stopLoss: parsedStop, symbol, burstEnabled,
     };
+    burstRemainingRef.current = burstEnabled ? 3 : 0;
+    openTradesRef.current.clear();
     autoProposalRef.current = null;
     autoTradeInFlightRef.current = false;
     consecutiveLossesRef.current = 0;
@@ -664,17 +688,18 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
   async function settleContract(contract: Record<string, unknown>) {
     const contractId = String(contract.contract_id ?? "");
     if (!contractId || settledContractsRef.current.has(contractId)) return;
-    settledContractsRef.current.add(contractId);
-    const rowId = contractRowRef.current;
+    const tracked = openTradesRef.current.get(contractId);
+    const rowId = tracked?.rowId ?? (contractId === activeContractRef.current ? contractRowRef.current : null);
     if (!rowId) return;
+    settledContractsRef.current.add(contractId);
     const profit = Number(contract.profit);
-    const settledTrade = activeTradeRef.current;
+    const settledTrade = tracked?.trade ?? activeTradeRef.current;
     const payout = Number(contract.payout);
     const status = contract.status === "won" || Number(contract.is_won) === 1 ? "won"
       : contract.status === "lost" || Number(contract.is_lost) === 1 ? "lost"
       : contract.status === "sold" ? "sold" : "expired";
     const settledAt = new Date().toISOString();
-    const settlementSessionId = sessionIdRef.current;
+    const settlementSessionId = tracked?.sessionId ?? sessionIdRef.current;
     const settlementUserId = sessionUserIdRef.current;
     const settlementPromise = (async () => {
       const supabase = createSupabaseClient();
@@ -687,31 +712,37 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       if (error) throw error;
       const userId = settlementUserId || (await supabase.auth.getUser()).data.user?.id;
       if (!userId) throw new Error("Your session expired. Login again.");
-      const { error: txError } = await supabase.from("trade_transactions").insert({
-        user_id: userId, session_id: settlementSessionId || null, contract_id: rowId,
-        transaction_type: "settlement", amount: Number.isFinite(profit) ? profit : 0,
-        currency: selectedAccountRef.current?.currency ?? "USD", balance_after: balanceRef.current,
-        details: { contract_id: contractId, payout, profit, status },
-      });
-      if (txError) throw txError;
+      const { data: existingSettlement, error: lookupError } = await supabase.from("trade_transactions")
+        .select("id").eq("contract_id", rowId).eq("transaction_type", "settlement").maybeSingle();
+      if (lookupError) throw lookupError;
+      if (!existingSettlement) {
+        const { error: txError } = await supabase.from("trade_transactions").insert({
+          user_id: userId, session_id: settlementSessionId || null, contract_id: rowId,
+          transaction_type: "settlement", amount: Number.isFinite(profit) ? profit : 0,
+          currency: selectedAccountRef.current?.currency ?? "USD", balance_after: balanceRef.current,
+          details: { contract_id: contractId, payout, profit, status },
+        });
+        if (txError) throw txError;
+      }
     })();
     settlementPersistRef.current = settlementPromise;
-
-    // Update local execution state immediately and overlap the next quote with audit persistence.
-    if (openSubIdRef.current && socketRef.current?.readyState === WebSocket.OPEN) socketRef.current.send(JSON.stringify({ forget: openSubIdRef.current }));
+    if (tracked?.subscriptionId && socketRef.current?.readyState === WebSocket.OPEN) socketRef.current.send(JSON.stringify({ forget: tracked.subscriptionId }));
+    else if (contractId === activeContractRef.current && openSubIdRef.current && socketRef.current?.readyState === WebSocket.OPEN) socketRef.current.send(JSON.stringify({ forget: openSubIdRef.current }));
+    openTradesRef.current.delete(contractId);
+    const remainingIds = Array.from(openTradesRef.current.keys());
+    activeContractRef.current = remainingIds[remainingIds.length - 1] ?? "";
+    contractRowRef.current = activeContractRef.current ? openTradesRef.current.get(activeContractRef.current)?.rowId ?? null : null;
+    activeTradeRef.current = activeContractRef.current ? openTradesRef.current.get(activeContractRef.current)?.trade ?? null : null;
     openSubIdRef.current = null;
-    setActiveContractId("");
-    activeContractRef.current = "";
-    activeTradeRef.current = null;
+    setActiveContractId(remainingIds.join(", "));
     setExecutionProgress({
       ticks: autoConfigRef.current?.duration ?? Number(durationTicks),
       duration: autoConfigRef.current?.duration ?? Number(durationTicks),
       result: Number.isFinite(profit) ? (profit >= 0 ? "won" : "lost") : status === "won" || status === "lost" ? status : null,
     });
-    autoTradeInFlightRef.current = false;
+    if (!autoConfigRef.current?.burstEnabled) autoTradeInFlightRef.current = false;
     setExecutionMessage("Trade " + status + ": " + (Number.isFinite(profit) ? profit.toFixed(2) : "—") + " " + (selectedAccountRef.current?.currency ?? "") + ".");
     if (buyGuardRef.current.currentState === "confirmed") buyGuardRef.current.resetAfterSettlement();
-    contractRowRef.current = null;
 
     if (settledTrade?.automated && autoRunningRef.current) {
       const config = autoConfigRef.current;
@@ -720,41 +751,43 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       } else {
         sessionProfitRef.current += profit;
         if (config.targetProfit !== null && sessionProfitRef.current >= config.targetProfit) {
+          burstRemainingRef.current = 0;
           await finishAutomaticRun("Target profit reached (" + sessionProfitRef.current.toFixed(2) + " " + (selectedAccountRef.current?.currency ?? "") + ").", "completed");
         } else if (config.stopLoss !== null && sessionProfitRef.current <= -config.stopLoss) {
+          burstRemainingRef.current = 0;
           await finishAutomaticRun("Stop loss reached (" + sessionProfitRef.current.toFixed(2) + " " + (selectedAccountRef.current?.currency ?? "") + ").", "completed");
         } else if (status === "lost") {
           consecutiveLossesRef.current += 1;
+          config.currentStake = config.secondStake;
           if (consecutiveLossesRef.current >= config.maxConsecutiveLosses) {
+            burstRemainingRef.current = 0;
             await finishAutomaticRun("Automation stopped after " + config.maxConsecutiveLosses + " consecutive losses.");
-          } else {
-            config.currentStake = config.secondStake;
-            const nextSide = config.mode === "strategy" ? config.strategySide : config.side;
-            if (!autoPausedRef.current && nextSide) requestAutomatedProposal(nextSide, config.currentStake);
-            else if (!nextSide) await finishAutomaticRun("Strategy direction was not locked.", "error");
           }
         } else if (status === "won") {
           consecutiveLossesRef.current = 0;
           config.currentStake = config.baseStake;
-          const nextSide = config.mode === "strategy" ? config.strategySide : config.side;
-          if (!autoPausedRef.current && nextSide) requestAutomatedProposal(nextSide, config.currentStake);
-          else if (!nextSide) await finishAutomaticRun("Strategy direction was not locked.", "error");
         } else {
+          burstRemainingRef.current = 0;
           await finishAutomaticRun("Automation stopped after an unexpected " + status + " settlement.", "error");
         }
         if (autoPausedRef.current) setExecutionMessage("Trade " + status + ". Automation is paused.");
+        else if (autoRunningRef.current && openTradesRef.current.size === 0 && burstRemainingRef.current === 0 && !pendingBuyRef.current && !autoTradeInFlightRef.current) {
+          const nextSide = config.mode === "strategy" ? config.strategySide : config.side;
+          if (!nextSide) await finishAutomaticRun("Strategy direction was not locked.", "error");
+          else if (config.burstEnabled) {
+            burstRemainingRef.current = 3;
+            requestAutomatedProposal(nextSide, config.currentStake);
+          } else requestAutomatedProposal(nextSide, config.currentStake);
+        }
       }
     }
-    if (settledTrade?.automated && !autoRunningRef.current) sessionIdRef.current = "";
-
+    if (settledTrade?.automated && !autoRunningRef.current && openTradesRef.current.size === 0) sessionIdRef.current = "";
     try {
       await settlementPromise;
     } catch (error) {
       settledContractsRef.current.delete(contractId);
       setExecutionMessage(error instanceof Error ? error.message : "Could not save the trade result.");
-      if (settledTrade?.automated && autoRunningRef.current) {
-        await finishAutomaticRun("Settlement could not be saved. Automation stopped for safety.", "error");
-      }
+      if (settledTrade?.automated && autoRunningRef.current) await finishAutomaticRun("Settlement could not be saved. Automation stopped for safety.", "error");
     } finally {
       if (settlementPersistRef.current === settlementPromise) settlementPersistRef.current = null;
     }
@@ -1019,7 +1052,12 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
           }
           if (data.msg_type === "proposal_open_contract" && data.proposal_open_contract) {
             const contract = data.proposal_open_contract as Record<string, unknown>;
-            if (data.subscription?.id) openSubIdRef.current = String(data.subscription.id);
+            if (data.subscription?.id) {
+              const contractId = String(contract.contract_id ?? "");
+              const tracked = openTradesRef.current.get(contractId);
+              if (tracked) tracked.subscriptionId = String(data.subscription.id);
+              if (contractId === activeContractRef.current) openSubIdRef.current = String(data.subscription.id);
+            }
             const tickCount = Number(contract.tick_count);
             const configuredDuration = autoConfigRef.current?.duration ?? Number(durationTicks);
             if (Number.isFinite(configuredDuration) && configuredDuration > 0) {
@@ -1270,7 +1308,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     <div className="mt-4 rounded-lg border border-amber-400/25 bg-[var(--panel-soft)] p-4">
       <div>
         <h4 className="text-sm font-semibold">Trade</h4>
-        <p className="mt-1 text-xs text-[var(--muted)]">{autoRunning ? (autoPaused ? "Bot paused · current contract will still be monitored." : "Bot is running · one trade at a time.") : activeContractId ? "Automation stopped · monitoring the open contract." : "Only one open trade at a time."}</p>
+        <p className="mt-1 text-xs text-[var(--muted)]">{autoRunning ? (autoPaused ? "Bot paused · open contracts will still be monitored." : autoConfigRef.current?.burstEnabled ? "Bot is running · up to 3 contracts per burst." : "Bot is running · one trade at a time.") : activeContractId ? "Automation stopped · monitoring open contracts." : "Ready for the next trade."}</p>
       </div>
       <div className="mt-3 flex items-center gap-3">
         {!autoRunning ? (
