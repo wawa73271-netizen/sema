@@ -227,8 +227,37 @@ export function RiseFallWorkspace({ symbol, markets, onMarketChange, marketChang
   const completedSignalCandles = signalCandles.filter((candle) => candle.time + signalGranularity <= nowEpoch);
   const analysis = useMemo(() => calculateIndicators(chartCandles), [chartCandles]);
   const signalAnalysis = useMemo(() => calculateIndicators(signalCandles), [signalCandles]);
-  const visible = analysis.slice(-60);
+  const [chartZoom, setChartZoom] = useState(1);
+  const [chartPanOffset, setChartPanOffset] = useState(0);
+  const panGestureRef = useRef<{ pointerId: number; startX: number; startOffset: number } | null>(null);
+  const visibleCount = Math.max(10, Math.round(60 / chartZoom));
+  const visibleEnd = Math.max(0, analysis.length - chartPanOffset);
+  const visibleStart = Math.max(0, visibleEnd - visibleCount);
+  const visible = analysis.slice(visibleStart, visibleEnd);
   const latest = analysis.at(-1);
+  const zoomIn = () => setChartZoom((value) => Math.min(6, Number((value * 1.25).toFixed(2))));
+  const zoomOut = () => setChartZoom((value) => Math.max(1, Number((value / 1.25).toFixed(2))));
+  const resetChartView = () => { setChartZoom(1); setChartPanOffset(0); };
+  const handleChartWheel = (event: React.WheelEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    setChartZoom((value) => Math.max(1, Math.min(6, Number((value * (event.deltaY < 0 ? 1.15 : 1 / 1.15)).toFixed(2)))));
+  };
+  const handleChartPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return;
+    panGestureRef.current = { pointerId: event.pointerId, startX: event.clientX, startOffset: chartPanOffset };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  };
+  const handleChartPointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
+    const gesture = panGestureRef.current;
+    if (!gesture || gesture.pointerId !== event.pointerId) return;
+    const candleWidth = Math.max(5, event.currentTarget.clientWidth / visibleCount);
+    const deltaCandles = Math.round((gesture.startX - event.clientX) / candleWidth);
+    const maxOffset = Math.max(0, analysis.length - visibleCount);
+    setChartPanOffset(Math.max(0, Math.min(maxOffset, gesture.startOffset + deltaCandles)));
+  };
+  const endChartPointer = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (panGestureRef.current?.pointerId === event.pointerId) panGestureRef.current = null;
+  };
   const signalLatest = signalAnalysis.at(-1);
   const signalPrevious = signalAnalysis.at(-2);
   const enough = completedChartCandles.length >= 34;
@@ -294,8 +323,23 @@ export function RiseFallWorkspace({ symbol, markets, onMarketChange, marketChang
           <span className={`rounded-md px-2 py-1 font-semibold ${signal === "RISE" ? "bg-emerald-100 text-emerald-800" : signal === "FALL" ? "bg-rose-100 text-rose-800" : "bg-amber-100 text-amber-800"}`}>Live bot signal: {signalReady ? signal : "COLLECTING"}</span>
           <span className="rounded-md bg-slate-100 px-2 py-1">Bollinger 20, 2σ</span>
           <span className="rounded-md bg-slate-100 px-2 py-1">RSI 14</span>
+          <div className="ml-auto flex items-center gap-1" aria-label="Chart zoom controls">
+            <button type="button" onClick={zoomOut} disabled={chartZoom <= 1} className="rounded-md border border-[var(--border)] px-2 py-1 text-sm font-semibold disabled:opacity-40" aria-label="Zoom out">−</button>
+            <span className="min-w-12 text-center tabular-nums">{chartZoom.toFixed(1)}×</span>
+            <button type="button" onClick={zoomIn} disabled={chartZoom >= 6} className="rounded-md border border-[var(--border)] px-2 py-1 text-sm font-semibold disabled:opacity-40" aria-label="Zoom in">+</button>
+            <button type="button" onClick={resetChartView} className="rounded-md border border-[var(--border)] px-2 py-1 text-xs font-semibold">Reset</button>
+          </div>
         </div>
-        <div className="mt-4 overflow-hidden rounded-lg border border-[var(--border)] bg-white p-2">
+        <div
+          className="mt-4 overflow-hidden rounded-lg border border-[var(--border)] bg-white p-2"
+          onWheel={handleChartWheel}
+          onPointerDown={handleChartPointerDown}
+          onPointerMove={handleChartPointerMove}
+          onPointerUp={endChartPointer}
+          onPointerCancel={endChartPointer}
+          style={{ cursor: "grab", touchAction: "none" }}
+          title="Scroll to zoom; drag left or right to pan through candle history"
+        >
           {visible.length ? <svg viewBox="0 0 900 250" role="img" aria-label="Live price close with Bollinger Bands" className="h-auto w-full">
             <path d={upperPath} fill="none" stroke="#0ea5e9" strokeWidth="2" strokeDasharray="5 4"/>
             <path d={middlePath} fill="none" stroke="#64748b" strokeWidth="1.5"/>
@@ -312,6 +356,7 @@ export function RiseFallWorkspace({ symbol, markets, onMarketChange, marketChang
           </svg> : <div className="grid h-56 place-items-center text-sm text-slate-500">Waiting for live candle updates…</div>}
         </div>
         <div className="mt-2 flex flex-wrap gap-4 text-xs text-[var(--muted)]"><span className="text-emerald-700">— OHLC candles</span><span className="text-sky-600">- - Bollinger upper/lower</span><span>— Middle band (SMA 20)</span></div>
+        <p className="mt-2 text-[11px] text-[var(--muted)]">Scroll to zoom · Drag horizontally to pan through candle history · Reset returns to the latest 60 candles</p>
         <div className="mt-5 flex items-center justify-between"><h3 className="font-semibold">RSI (14)</h3><span className="text-sm font-bold tabular-nums">{latest?.rsi === null || latest?.rsi === undefined ? "Collecting candles" : latest.rsi.toFixed(2)}</span></div>
         <div className="mt-2 overflow-hidden rounded-lg border border-[var(--border)] bg-white p-2">
           <svg viewBox="0 0 900 100" role="img" aria-label="Relative Strength Index" className="h-auto w-full">
