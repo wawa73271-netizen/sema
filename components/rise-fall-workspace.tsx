@@ -73,7 +73,7 @@ export function RiseFallWorkspace({ ticks, symbol, connection }: Props) {
   const [duration, setDuration] = useState("1");
   const [targetProfit, setTargetProfit] = useState("");
   const [stopLoss, setStopLoss] = useState("");
-  const analysis = useMemo(() => calculateIndicators(buildCandles(ticks)), [ticks]);
+  const analysis = useMemo(() => { const candles = buildCandles(ticks); return calculateIndicators(candles.slice(0, -1)); }, [ticks]);
   const visible = analysis.slice(-60);
   const latest = analysis.at(-1);
   const previous = analysis.at(-2);
