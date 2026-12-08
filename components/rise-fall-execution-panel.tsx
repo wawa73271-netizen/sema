@@ -69,12 +69,12 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, enabled }:
       .select("status,profit").eq("user_id", userId).eq("strategy_type", "rise_fall")
       .in("status", ["won", "lost", "sold", "expired"]);
     if (error) return;
-    const rows = data ?? [];
+    const rows = (data ?? []) as Array<{ status: string; profit: number | string | null }>;
     setStats({
       trades: rows.length,
       wins: rows.filter((row) => row.status === "won").length,
       losses: rows.filter((row) => row.status === "lost").length,
-      profit: rows.reduce((sum, row) => sum + Number(row.profit ?? 0), 0),
+      profit: rows.reduce((sum: number, row) => sum + Number(row.profit ?? 0), 0),
     });
   }
 
