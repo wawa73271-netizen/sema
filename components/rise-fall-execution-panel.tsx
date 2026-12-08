@@ -38,10 +38,13 @@ type Props = {
   runCommand: RunCommand | null;
   onExecutionUiStateChange: (state: ExecutionUiState) => void;
   onRunStateChange: (running: boolean) => void;
+  onConnectionStatusChange: (status: "connected" | "connecting" | "error" | "disconnected") => void;
+  onLoginStateChange: (loggedIn: boolean) => void;
+  onBalanceChange: (accountId: string, balance: number | null, currency: string | null, accountType: "Demo" | "Real" | null) => void;
 };
 const CONTRACTS_ID = 8101, BUY_ID = 8103, STATEMENT_ID = 8104, OPEN_ID = 8105;
 
-export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, enabled, stake, stake2, durationTicks, targetProfit, stopLoss, maxConsecutiveLosses, runCommand, onExecutionUiStateChange, onRunStateChange }: Props) {
+export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, enabled, stake, stake2, durationTicks, targetProfit, stopLoss, maxConsecutiveLosses, runCommand, onExecutionUiStateChange, onRunStateChange, onConnectionStatusChange, onLoginStateChange, onBalanceChange }: Props) {
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [accountId, setAccountId] = useState("");
   const [connection, setConnection] = useState<"disconnected" | "connecting" | "connected" | "error">("disconnected");
@@ -107,6 +110,7 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, enabled, s
       const { data: { user } } = await supabase.auth.getUser();
       if (!user) throw new Error("Sign in to connect a Deriv account.");
       userRef.current = user.id;
+      onLoginStateChange(true);
       const { data: profile } = await supabase.from("profiles").select("deriv_account_id").eq("user_id", user.id).maybeSingle();
       const saved = String(profile?.deriv_account_id ?? "");
       const chosen = parsed.find((item: Account) => item.account_id === saved);
@@ -146,6 +150,7 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, enabled, s
     if (requiredAccountId && selectedId !== requiredAccountId) { setMessage("This unresolved Rise/Fall trade belongs to Deriv account " + requiredAccountId + ". Reconnect to that same account to reconcile it safely."); return; }
     if (runningRef.current) { setMessage("Stop the Rise/Fall strategy before reconnecting."); return; }
     setConnection("connecting");
+    onConnectionStatusChange("connecting");
     try {
       const supabase = createClient();
       const { data: { user }, error: authError } = await supabase.auth.getUser();
@@ -173,6 +178,7 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, enabled, s
       socket.onopen = () => {
         if (socketRef.current !== socket) return;
         setConnection("connected");
+        onConnectionStatusChange("connected");
         socket.send(JSON.stringify({ balance: 1, subscribe: 1 }));
         socket.send(JSON.stringify({ contracts_for: symbol, req_id: CONTRACTS_ID }));
         setMessage("Connected. Checking Rise/Fall availability…");
@@ -209,7 +215,11 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, enabled, s
           if (Number.isFinite(nextBalance)) setBalance(nextBalance);
           setCurrency(nextCurrency);
           const account = accounts.find((item) => item.account_id === selectedId) ?? accountRef.current;
-          if (account) accountRef.current = { ...account, currency: nextCurrency, balance: nextBalance };
+          if (account) {
+            accountRef.current = { ...account, currency: nextCurrency, balance: nextBalance };
+            onBalanceChange(selectedId, Number.isFinite(nextBalance) ? nextBalance : null, nextCurrency || null,
+              account.account_type.toLowerCase().includes("real") ? "Real" : "Demo");
+          }
         }
         if (data.msg_type === "contracts_for" && data.req_id === CONTRACTS_ID) {
           const parsed = parseAvailableRiseFallContracts(data);
@@ -231,15 +241,16 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, enabled, s
           if (id && id === contractRef.current && isRiseFallContractSettled(contract)) void settle(contract);
         }
       };
-      socket.onerror = () => { if (socketRef.current === socket) { setConnection("error"); setMessage("Deriv connection error. No new trades will be submitted."); if (runningRef.current) stop("Connection lost."); } };
+      socket.onerror = () => { if (socketRef.current === socket) { setConnection("error"); onConnectionStatusChange("error"); setMessage("Deriv connection error. No new trades will be submitted."); if (runningRef.current) stop("Connection lost."); } };
       socket.onclose = () => {
         if (socketRef.current !== socket) return;
         setConnection("disconnected");
+        onConnectionStatusChange("disconnected");
         if (runningRef.current) stop("Deriv connection closed. Automation stopped.");
         if (pendingRef.current) setMessage("Buy confirmation is unresolved. Reconnect and reconcile the statement before another purchase.");
       };
     } catch (error) {
-      setConnection("error"); setMessage(error instanceof Error ? error.message : "Could not connect to Deriv.");
+      setConnection("error"); onConnectionStatusChange("error"); setMessage(error instanceof Error ? error.message : "Could not connect to Deriv.");
     }
   }
 
