@@ -55,7 +55,7 @@ function formatTime(epoch: number) {
 export function RiseFallWorkspace({ symbol, connection, enabled }: Props) {
   const [historyCandles, setHistoryCandles] = useState<Candle[]>([]);
   useEffect(() => {
-    if (!symbol) { setHistoryCandles([]); return; }
+    if (!enabled || !symbol) { setHistoryCandles([]); return; }
     const socket = new WebSocket(DERIV_PUBLIC_WS);
     socket.onopen = () => socket.send(JSON.stringify({
       ticks_history: symbol, count: 100, end: "latest", style: "candles",
@@ -84,7 +84,7 @@ export function RiseFallWorkspace({ symbol, connection, enabled }: Props) {
       }
     };
     return () => socket.close();
-  }, [symbol]);
+  }, [symbol, enabled]);
   const completedCandles = useMemo(
     () => historyCandles.filter((candle) => candle.time + 120 <= Math.floor(Date.now() / 1000)),
     [historyCandles],
