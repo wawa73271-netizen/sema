@@ -46,11 +46,11 @@ export default function Home() {
   const [botRunning, setBotRunning] = useState(false);
   const [executionUi, setExecutionUi] = useState<ExecutionUiState>(EMPTY_EXECUTION_STATE);
   const [riseFallExecutionUi, setRiseFallExecutionUi] = useState<ExecutionUiState>(EMPTY_EXECUTION_STATE);
-  const [riseFallAnalysis, setRiseFallAnalysis] = useState<{ signal: "RISE" | "FALL" | null; signalEpoch: number; completedCandles: number }>({ signal: null, signalEpoch: 0, completedCandles: 0 });
+  const [riseFallAnalysis, setRiseFallAnalysis] = useState<{ signal: "RISE" | "FALL" | null; signalEpoch: number; completedCandles: number; signalVersion: number }>({ signal: null, signalEpoch: 0, completedCandles: 0, signalVersion: 0 });
   const [loginError, setLoginError] = useState("");
   const updateExecutionUi = useCallback((state: ExecutionUiState) => setExecutionUi(state), []);
   const updateRiseFallExecutionUi = useCallback((state: ExecutionUiState) => setRiseFallExecutionUi(state), []);
-  const updateRiseFallAnalysis = useCallback((signal: "RISE" | "FALL" | null, signalEpoch: number, completedCandles: number) => setRiseFallAnalysis({ signal, signalEpoch, completedCandles }), []);
+  const updateRiseFallAnalysis = useCallback((signal: "RISE" | "FALL" | null, signalEpoch: number, completedCandles: number, signalVersion: number) => setRiseFallAnalysis({ signal, signalEpoch, completedCandles, signalVersion }), []);
   const issueRunAction = useCallback((action: RunCommand["action"]) => setRunCommand((current) => ({ id: (current?.id ?? 0) + 1, action })), []);
   const issueRiseFallRunAction = useCallback((action: RunCommand["action"]) => setRiseFallRunCommand((current) => ({ id: (current?.id ?? 0) + 1, action })), []);
   const showAccountPicker = useCallback(() => setActiveTab("bot-builder"), []);
@@ -315,7 +315,16 @@ export default function Home() {
                 </select>
               </div>
             ) : <div className="bot-row"><span>Strategy:</span><strong>RSI 14 + Bollinger Bands 20, 2σ</strong></div>}
-            {contractFamily === "rise_fall" ? <div className="bot-row"><span>Signal candles:</span><strong>2 minutes (completed candles only)</strong></div> : <>
+            {contractFamily === "rise_fall" ? <>
+              <div className="bot-row">
+                <label htmlFor="candle-interval">Signal candle interval:</label>
+                <select id="candle-interval" value={candleInterval} onChange={(event) => setCandleInterval(event.target.value)} disabled={botRunning} className="bot-select">
+                  {[1, 2, 3, 5, 10, 15, 30, 60].map((minutes) => <option key={minutes} value={String(minutes)}>{minutes} minute{minutes === 1 ? "" : "s"}</option>)}
+                </select>
+              </div>
+              <div className="bot-row"><span>Signal strategy:</span><strong>Live RSI 14 + Bollinger 20, 2σ</strong></div>
+              <p className="bot-note">Default: 1-minute bot signals. The chart has its own interval selector and opens at 2 minutes.</p>
+            </> : <>
               <div className="bot-row">
                 <label htmlFor="candle-interval">Candle interval:</label>
                 <select id="candle-interval" value={candleInterval} onChange={(event) => setCandleInterval(event.target.value)} disabled={botRunning} className="bot-select">
@@ -381,6 +390,8 @@ export default function Home() {
                 symbol={market.selectedSymbol}
                 signal={riseFallAnalysis.signal ?? "WAIT"}
                 signalEpoch={riseFallAnalysis.signalEpoch}
+                signalVersion={riseFallAnalysis.signalVersion}
+                signalIntervalMinutes={Number(candleInterval) || 1}
                 enabled={contractFamily === "rise_fall"}
                 stake={stake}
                 stake2={stake2}
@@ -443,6 +454,7 @@ export default function Home() {
         symbol={market.selectedSymbol}
         connection={market.connection}
         enabled={contractFamily === "rise_fall"}
+        signalIntervalMinutes={Number(candleInterval) || 1}
         onAnalysisUpdate={updateRiseFallAnalysis}
       />
     </div>
