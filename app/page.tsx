@@ -6,8 +6,9 @@ import { DerivAccountPanel } from "@/components/deriv-account-panel";
 import { BotPersistencePanel } from "@/components/bot-persistence-panel";
 import { BotPerformanceSidebar } from "@/components/bot-performance-sidebar";
 import { BotBuilderWorkspace, BotWidget } from "@/components/bot-builder-workspace";
+import { RiseFallWorkspace } from "@/components/rise-fall-workspace";
 
-type Tab = "analyzer" | "bot-builder";
+type Tab = "analyzer" | "bot-builder" | "rise-fall";
 type Mode = "run" | "strategy";
 type DerivConnectionStatus = "connected" | "connecting" | "error" | "disconnected";
 type AccountBalance = { accountId: string; balance: number | null; currency: string | null; accountType: "Demo" | "Real" };
@@ -33,7 +34,7 @@ export default function Home() {
   const [stopLoss, setStopLoss] = useState("");
   const [durationTicks, setDurationTicks] = useState("1");
   const [tradeSide, setTradeSide] = useState<"DIGITEVEN" | "DIGITODD">("DIGITEVEN");
-  const [contractFamily, setContractFamily] = useState<"even_odd" | "over_under">("even_odd");
+  const [contractFamily, setContractFamily] = useState<"even_odd" | "over_under" | "rise_fall">("even_odd");
   const [predictionDigit, setPredictionDigit] = useState("");
   const [mode, setMode] = useState<Mode>("strategy");
   const [accountBalance, setAccountBalance] = useState<AccountBalance | null>(null);
@@ -145,10 +146,10 @@ export default function Home() {
     </header>
 
     <nav aria-label="Main navigation" className="mt-6 flex w-full gap-2 rounded-xl border border-[var(--border)] bg-[var(--panel)] p-1 sm:w-fit">
-      {(["analyzer", "bot-builder"] as const).map((tab) => <button key={tab} type="button" onClick={() => setActiveTab(tab)}
+      {(["analyzer", "bot-builder", "rise-fall"] as const).map((tab) => <button key={tab} type="button" onClick={() => setActiveTab(tab)}
         aria-current={activeTab === tab ? "page" : undefined}
         className={`rounded-lg px-5 py-3 text-sm font-semibold transition ${activeTab === tab ? "bg-emerald-600 text-white shadow-sm" : "text-slate-600 hover:bg-slate-100 hover:text-slate-950"}`}>
-        {tab === "analyzer" ? "Analyzer" : "Bot Builder"}
+        {tab === "analyzer" ? "Analyzer" : tab === "bot-builder" ? "Bot Builder" : "Rise/Fall"}
       </button>)}
     </nav>
 
@@ -160,9 +161,9 @@ export default function Home() {
     </div>}
 
     <section className="mt-7 flex flex-col justify-between gap-4 lg:flex-row lg:items-end">
-      <div><p className="text-xs font-bold uppercase tracking-[0.16em] text-emerald-800">{activeTab === "analyzer" ? "Market intelligence" : "Automation workspace"}</p>
-        <h2 className="mt-2 text-2xl font-semibold sm:text-3xl">{activeTab === "analyzer" ? "Volatility Analyzer" : "Bot Builder"}</h2>
-        <p className="mt-2 max-w-2xl text-sm text-[var(--muted)]">{activeTab === "analyzer" ? "Live digit patterns and Even/Odd balance." : "Choose a trade, stake, and limits for your bot."}</p>
+      <div><p className="text-xs font-bold uppercase tracking-[0.16em] text-emerald-800">{activeTab === "analyzer" ? "Market intelligence" : activeTab === "rise-fall" || contractFamily === "rise_fall" ? "Rise/Fall strategy" : "Automation workspace"}</p>
+        <h2 className="mt-2 text-2xl font-semibold sm:text-3xl">{activeTab === "analyzer" ? "Volatility Analyzer" : activeTab === "rise-fall" || contractFamily === "rise_fall" ? "Rise/Fall RSI + Bollinger" : "Bot Builder"}</h2>
+        <p className="mt-2 max-w-2xl text-sm text-[var(--muted)]">{activeTab === "analyzer" ? "Live digit patterns and Even/Odd balance." : activeTab === "rise-fall" || contractFamily === "rise_fall" ? "RSI and Bollinger reversal signals on completed 2-minute candles." : "Choose a trade, stake, and limits for your bot."}</p>
       </div>
       {activeTab === "analyzer" && <label className="flex min-w-64 flex-col gap-2 text-xs font-bold uppercase tracking-[0.08em] text-slate-700">ACTIVE VOLATILITY MARKET
         <select value={market.selectedSymbol} onChange={(e) => market.setSelectedSymbol(e.target.value)} disabled={!market.markets.length || botRunning}
@@ -272,11 +273,11 @@ export default function Home() {
                 {market.markets.length ? market.markets.map((item) => <option key={item.symbol} value={item.symbol}>{item.name}</option>) : <option value="">Loading markets…</option>}
               </select>
             </div>
-            <div className="bot-row"><span>Trade type:</span><strong>Digit</strong></div>
+            <div className="bot-row"><span>Trade type:</span><strong>{contractFamily === "rise_fall" ? "Price" : "Digit"}</strong></div>
             <div className="bot-row">
               <label htmlFor="contract-family">Contract type:</label>
-              <select id="contract-family" aria-label="Contract type" value={contractFamily} onChange={(event) => { setContractFamily(event.target.value as "even_odd" | "over_under"); setPredictionDigit(""); }} disabled={botRunning} className="bot-select">
-                <option value="even_odd">Even/Odd</option><option value="over_under">Over/Under</option>
+              <select id="contract-family" aria-label="Contract type" value={contractFamily} onChange={(event) => { setContractFamily(event.target.value as "even_odd" | "over_under" | "rise_fall"); setPredictionDigit(""); }} disabled={botRunning} className="bot-select">
+                <option value="even_odd">Even/Odd</option><option value="over_under">Over/Under</option><option value="rise_fall">Rise/Fall</option>
               </select>
             </div>
             {contractFamily === "even_odd" ? (
@@ -286,7 +287,7 @@ export default function Home() {
                   <option value="DIGITEVEN">Even</option><option value="DIGITODD">Odd</option>
                 </select>
               </div>
-            ) : (
+            ) : contractFamily === "over_under" ? (
               <div className="bot-row">
                 <label htmlFor="prediction-digit">Prediction digit:</label>
                 <select id="prediction-digit" aria-label="Prediction digit threshold" value={predictionDigit} onChange={(event) => setPredictionDigit(event.target.value)} disabled={botRunning} className="bot-select">
@@ -294,18 +295,20 @@ export default function Home() {
                   {Array.from({ length: 10 }, (_, digit) => <option key={digit} value={String(digit)}>{digit}</option>)}
                 </select>
               </div>
-            )}
-            <div className="bot-row">
-              <label htmlFor="candle-interval">Candle interval:</label>
-              <select id="candle-interval" value={candleInterval} onChange={(event) => setCandleInterval(event.target.value)} disabled={botRunning} className="bot-select">
-                <option value="1">1</option><option value="5">5</option><option value="15">15</option><option value="30">30</option><option value="60">60</option>
-              </select>
-            </div>
-            <p className="bot-note">The live analyzer currently evaluates tick data; this interval is saved as a bot setting and does not convert the analyzer to candle data.</p>
+            ) : <div className="bot-row"><span>Strategy:</span><strong>RSI 14 + Bollinger Bands 20, 2σ</strong></div>}
+            {contractFamily === "rise_fall" ? <div className="bot-row"><span>Signal candles:</span><strong>2 minutes (completed candles only)</strong></div> : <>
+              <div className="bot-row">
+                <label htmlFor="candle-interval">Candle interval:</label>
+                <select id="candle-interval" value={candleInterval} onChange={(event) => setCandleInterval(event.target.value)} disabled={botRunning} className="bot-select">
+                  <option value="1">1</option><option value="5">5</option><option value="15">15</option><option value="30">30</option><option value="60">60</option>
+                </select>
+              </div>
+              <p className="bot-note">The live analyzer currently evaluates tick data; this interval is saved as a bot setting and does not convert the analyzer to candle data.</p>
+            </>}
           </div>
         </BotWidget>
 
-        <BotWidget id="run-once" title="Run once at start">
+        {contractFamily !== "rise_fall" && <BotWidget id="run-once" title="Run once at start">
           <div className="bot-block-body">
             <label className="bot-row"><span>Target profit</span>
               <input aria-label="Target profit" type="number" min="0.01" step="0.01" value={targetProfit} onChange={(event) => setTargetProfit(event.target.value)} placeholder="Not set" disabled={botRunning} className="bot-number" />
@@ -335,9 +338,9 @@ export default function Home() {
             </div>
             <p className="bot-note">Stake 1 is used first; Stake 2 follows a loss; a win resets to Stake 1. Automation stops at your selected consecutive-loss limit.</p>
           </div>
-        </BotWidget>
+        </BotWidget>}
 
-        <BotWidget id="trade-options" title="Trade options">
+        {contractFamily !== "rise_fall" && <BotWidget id="trade-options" title="Trade options">
           <div className="bot-block-body">
             <div className="bot-row">
               <label htmlFor="duration-ticks">Duration:</label><span>Ticks</span>
@@ -346,10 +349,12 @@ export default function Home() {
               </select>
             </div>
           </div>
-        </BotWidget>
+        </BotWidget>}
         </BotBuilderWorkspace>
         </div>
 
+        {contractFamily !== "rise_fall" && (
+        <div className="space-y-4">
         <div className="grid gap-4 xl:grid-cols-2">
           <section className="bot-support-panel">
             <h3 className="font-semibold text-slate-900">Trading account</h3>
@@ -389,10 +394,16 @@ export default function Home() {
           <BotPersistencePanel disabled={botRunning} stake={stake} setStake={setStake} stake2={stake2} setStake2={setStake2} maxConsecutiveLosses={maxConsecutiveLosses} setMaxConsecutiveLosses={setMaxConsecutiveLosses} candleInterval={candleInterval} setCandleInterval={setCandleInterval} targetProfit={targetProfit} setTargetProfit={setTargetProfit} stopLoss={stopLoss} setStopLoss={setStopLoss} durationTicks={durationTicks} setDurationTicks={setDurationTicks} contractType={tradeSide} setContractType={setTradeSide} symbol={market.selectedSymbol} setSymbol={market.setSelectedSymbol} mode={mode} setMode={setMode} />
         </section>
         </div>
+        )}
+        </div>
       </div>
     </div>
 
-    <BotPerformanceSidebar
+    <div hidden={!(activeTab === "rise-fall" || (activeTab === "bot-builder" && contractFamily === "rise_fall"))} className="mt-7">
+      <RiseFallWorkspace symbol={market.selectedSymbol} connection={market.connection} enabled={activeTab === "rise-fall" || (activeTab === "bot-builder" && contractFamily === "rise_fall")} />
+    </div>
+
+    {activeTab !== "rise-fall" && !(activeTab === "bot-builder" && contractFamily === "rise_fall") && <BotPerformanceSidebar
       running={executionUi.running}
       paused={executionUi.paused}
       started={executionUi.started}
@@ -405,7 +416,7 @@ export default function Home() {
       onStartRun={() => issueRunAction("start")}
       onStopRun={() => issueRunAction("stop")}
       onTogglePause={() => issueRunAction(executionUi.paused ? "resume" : "pause")}
-    />
+    />}
 
     <footer className="mt-10 border-t border-[var(--border)] py-5 text-xs text-[var(--muted)]">SEMA · Volatility markets</footer>
   </main>;
