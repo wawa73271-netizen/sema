@@ -48,6 +48,8 @@ const CONTRACTS_ID = 8101, BUY_ID = 8103, STATEMENT_ID = 8104, OPEN_ID = 8105;
 
 export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, signalVersion, signalIntervalMinutes, enabled, stake, stake2, durationTicks, targetProfit, stopLoss, maxConsecutiveLosses, runCommand, onExecutionUiStateChange, onRunStateChange, onConnectionStatusChange, onLoginStateChange, onBalanceChange }: Props) {
   const [accounts, setAccounts] = useState<Account[]>([]);
+  const [showAccountPicker, setShowAccountPicker] = useState(false);
+  const pendingStartRef = useRef(false);
   const [accountId, setAccountId] = useState("");
   const [connection, setConnection] = useState<"disconnected" | "connecting" | "connected" | "error">("disconnected");
   const [balance, setBalance] = useState<number | null>(null);
@@ -122,8 +124,12 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, signalVers
       onLoginStateChange(true);
       const { data: profile } = await supabase.from("profiles").select("deriv_account_id").eq("user_id", user.id).maybeSingle();
       const saved = String(profile?.deriv_account_id ?? "");
-      const chosen = parsed.find((item: Account) => item.account_id === saved);
-      if (chosen) { setAccountId(chosen.account_id); accountRef.current = chosen; }
+      const chosen = parsed.find((item: Account) => item.account_id === saved) ?? parsed[0] ?? null;
+      if (chosen) {
+        setAccountId(chosen.account_id); accountRef.current = chosen;
+        setBalance(chosen.balance ?? null); setCurrency(chosen.currency ?? "");
+        if (!socketRef.current || socketRef.current.readyState !== WebSocket.OPEN) void connect(chosen.account_id);
+      }
       const { data: unresolved } = await supabase.from("trading_contracts")
         .select("id,session_id,deriv_contract_id,contract_type,stake,currency,details,created_at,status")
         .eq("user_id", user.id).eq("strategy_type", "rise_fall").in("status", ["pending", "open"])
@@ -554,7 +560,14 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, signalVers
     const amount = Number(stake), nextAmount = Number(stake2), ticks = Number(durationTicks), target = targetProfit === "" ? null : Number(targetProfit);
     const stopAmount = stopLoss === "" ? null : Number(stopLoss), max = Number(maxConsecutiveLosses), account = accountRef.current;
     if (busy || proposalAttemptRef.current || pendingRef.current || contractRef.current || sessionRef.current || recoveryRequired) { setMessage("Resolve the previous session, proposal, or contract before starting another run."); return; }
-    if (!enabled || connection !== "connected" || !socketRef.current || !available || !account || !currency) { setMessage("Connect the selected Deriv account and verify contract availability first."); return; }
+    if (!enabled) { setMessage("Open the Rise/Fall strategy tab before running."); return; }
+    if (connection !== "connected" || !socketRef.current || socketRef.current.readyState !== WebSocket.OPEN || !available || !account || !currency || balance === null) {
+      pendingStartRef.current = true;
+      setMessage("Connecting your saved Deriv account and checking this market. RUN will continue automatically when ready.");
+      if (accountId && connection !== "connecting") void connect(accountId);
+      else if (!accountId && connection !== "connecting") void loadAccounts();
+      return;
+    }
     if (!Number.isFinite(amount) || amount < 0.35 || !Number.isFinite(nextAmount) || nextAmount < 0.35 || ![1, 5, 10].includes(ticks) || !Number.isSafeInteger(max) || max < 1 || max > 20 ||
       (target !== null && (!Number.isFinite(target) || target <= 0)) || (stopAmount !== null && (!Number.isFinite(stopAmount) || stopAmount <= 0))) {
       setMessage("Check stake, duration, target, stop loss, and consecutive-loss limit."); return;
@@ -600,6 +613,11 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, signalVers
 
   useEffect(() => { if (enabled) void loadAccounts(); }, [enabled]);
   useEffect(() => {
+    if (!pendingStartRef.current || !enabled || connection !== "connected" || !socketRef.current || socketRef.current.readyState !== WebSocket.OPEN || !available || !accountRef.current || !currency || balance === null) return;
+    pendingStartRef.current = false;
+    void start();
+  }, [enabled, connection, available, accountId, currency, balance, stake, stake2, durationTicks, targetProfit, stopLoss, maxConsecutiveLosses, signalVersion]);
+  useEffect(() => {
     const socket = socketRef.current;
     if (!enabled || !symbol || !socket || socket.readyState !== WebSocket.OPEN) return;
     availableRef.current = null;
@@ -622,16 +640,14 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, signalVers
   }, [enabled, running, paused, signal, signalEpoch, signalVersion, busy, openContract, symbol]);
 
   return <div className="space-y-3">
-    <div className="flex items-center justify-between text-xs"><span>Account connection</span><strong>{connection}</strong></div>
-    <select aria-label="Deriv account" disabled={running || Boolean(openContract) || Boolean(pendingRef.current)} className="w-full rounded-lg border border-[var(--border)] bg-white px-3 py-2 text-sm disabled:opacity-50" value={accountId} onChange={(event) => {
+    <div className="flex items-center justify-between gap-2 text-xs"><span>Deriv account</span><strong>{connection === "connected" ? "Connected" : connection === "connecting" ? "Connecting…" : connection === "error" ? "Needs attention" : "Reconnecting…"}</strong></div>
+    <div className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border)] px-3 py-2 text-sm"><span>{accountId || "Finding your authorized account…"}</span><button type="button" onClick={() => setShowAccountPicker((value) => !value)} disabled={running || Boolean(openContract) || Boolean(pendingRef.current)} className="text-xs font-semibold text-emerald-800 disabled:opacity-50">{showAccountPicker ? "Close" : "Change account"}</button></div>
+    {showAccountPicker && <select aria-label="Change Deriv account" className="w-full rounded-lg border border-[var(--border)] bg-white px-3 py-2 text-sm" value={accountId} onChange={(event) => {
       const id = event.target.value; setAccountId(id);
       const selected = accounts.find((item) => item.account_id === id) ?? null;
       accountRef.current = selected; setBalance(selected?.balance ?? null); setCurrency(selected?.currency ?? "");
-      setAvailable(null); void connect(id);
-    }}>
-      <option value="">Choose Deriv account</option>{accounts.map((item) => <option key={item.account_id} value={item.account_id}>{item.account_id} · {item.account_type}</option>)}
-    </select>
-    <button type="button" onClick={() => void connect()} disabled={!accountId || connection === "connecting" || running} className="w-full rounded-lg border border-[var(--border)] px-3 py-2 text-sm font-semibold disabled:opacity-50">Connect / refresh account</button>
+      setAvailable(null); void connect(id); setShowAccountPicker(false);
+    }}>{accounts.map((item) => <option key={item.account_id} value={item.account_id}>{item.account_id} · {item.account_type}</option>)}</select>}
     <div className="rounded-lg bg-[var(--panel-soft)] p-3 text-xs">Balance: <strong>{balance === null ? "—" : balance.toFixed(2) + " " + currency}</strong><br/>Rise: {available?.rise ? (supportsRiseFallDuration(available, "RISE", Number(durationTicks)) ? "Available for selected tick duration" : "Available, but selected tick duration not verified") : "Not verified"} · Fall: {available?.fall ? (supportsRiseFallDuration(available, "FALL", Number(durationTicks)) ? "Available for selected tick duration" : "Available, but selected tick duration not verified") : "Not verified"}</div>
     {openContract && <p className="rounded-lg bg-sky-50 p-2 text-xs text-sky-900">Open Deriv contract: {openContract}. Waiting for settlement.</p>}
     {recoveryRequired && <p className="rounded-lg border border-amber-300 bg-amber-50 p-2 text-xs text-amber-900">The previous purchase must be reconciled before another RUN.</p>}
