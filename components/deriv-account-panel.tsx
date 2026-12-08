@@ -91,6 +91,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
   const settledContractsRef = useRef(new Set<string>());
   const openTradesRef = useRef(new Map<string, TrackedDigitTrade>());
   const burstRemainingRef = useRef(0);
+  const burstStakeRef = useRef(0.35);
   const statementTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const balanceRef = useRef<number | null>(null);
   const lastPersistedBalanceRef = useRef<number | null>(null);
@@ -291,6 +292,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     }
     if (buyGuardRef.current.currentState === "uncertain") buyGuardRef.current.resolveUncertain(true);
     else if (buyGuardRef.current.currentState === "pending") buyGuardRef.current.confirm();
+    if (buyGuardRef.current.currentState === "confirmed") buyGuardRef.current.resetAfterSettlement();
     pendingBuyRef.current = null;
     if (statementTimerRef.current) clearTimeout(statementTimerRef.current);
     const trackedTrade = { automated: pending.automated, stake: pending.stake, side: pending.side };
@@ -308,7 +310,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       if (autoConfigRef.current?.burstEnabled && burstRemainingRef.current > 0 && autoRunningRef.current && !autoPausedRef.current) {
         burstRemainingRef.current -= 1;
         const nextSide = autoConfigRef.current.mode === "strategy" ? autoConfigRef.current.strategySide : autoConfigRef.current.side;
-        if (nextSide) requestAutomatedProposal(nextSide, autoConfigRef.current.currentStake);
+        if (nextSide) requestAutomatedProposal(nextSide, burstStakeRef.current);
       }
     }
   }
@@ -449,7 +451,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       void finishAutomaticRun("Connection lost.", "error");
       return;
     }
-    const plannedExposure = amount * (config.burstEnabled ? (burstRemainingRef.current + openTradesRef.current.size) : 1);
+    const plannedExposure = amount * (config.burstEnabled ? Math.max(1, burstRemainingRef.current) : 1);
     if (balanceRef.current === null || plannedExposure > balanceRef.current) {
       setExecutionMessage("The next stake exceeds the selected account's live balance. Automation stopped.");
       void finishAutomaticRun("Next stake exceeds live account balance.");
@@ -542,8 +544,8 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     if (config && !pendingBuyRef.current && !autoTradeInFlightRef.current && openTradesRef.current.size === 0) {
       const nextSide = config.mode === "strategy" ? (config.strategyEntryTriggered ? config.strategySide : null) : config.side;
       if (nextSide) {
-        if (config.burstEnabled) burstRemainingRef.current = 3;
-        requestAutomatedProposal(nextSide, config.currentStake);
+        if (config.burstEnabled) { burstRemainingRef.current = 3; burstStakeRef.current = config.currentStake; }
+        requestAutomatedProposal(nextSide, config.burstEnabled ? burstStakeRef.current : config.currentStake);
       }
     }
   }
@@ -589,12 +591,13 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       setExecutionMessage(`Even and Odd trades aren't available for ${duration} ticks on this market.`);
       return;
     }
-    if (balanceRef.current === null || amount > balanceRef.current) {
-      setExecutionMessage("Your stake is higher than your current balance.");
+    const requiredStartBalance = amount * (burstEnabled ? 3 : 1);
+    if (balanceRef.current === null || requiredStartBalance > balanceRef.current) {
+      setExecutionMessage(burstEnabled ? "Your balance must cover all 3 contracts in the burst." : "Your stake is higher than your current balance.");
       return;
     }
     const realAccount = currentAccount.account_type.toLowerCase().includes("real");
-    const confirmation = `Start automatic ${mode === "run" ? "RUN" : "Strategy"} trading on ${realAccount ? "REAL" : "demo"} account ${currentAccount.account_id}?\n\n${realAccount ? "REAL MONEY WILL BE TRADED. " : ""}Stake 1: ${amount} ${currentAccount.currency}\nStake 2 after one loss: ${secondAmount} ${currentAccount.currency}\nStop after: ${lossLimit} consecutive loss(es)\nDuration: ${duration} tick(s)\nMarket: ${symbol}\n\nNo confirmation will be requested for each trade.`;
+    const confirmation = `Start automatic ${mode === "run" ? "RUN" : "Strategy"} trading on ${realAccount ? "REAL" : "demo"} account ${currentAccount.account_id}?\n\n${realAccount ? "REAL MONEY WILL BE TRADED. " : ""}Stake 1: ${amount} ${currentAccount.currency}\nStake 2 after one loss: ${secondAmount} ${currentAccount.currency}\nStop after: ${lossLimit} consecutive loss(es)\nDuration: ${duration} tick(s)\nMarket: ${symbol}\nBurst buying: ${burstEnabled ? "ON · 3 contracts per signal (up to " + requiredStartBalance.toFixed(2) + " " + currentAccount.currency + ")" : "OFF · one contract at a time"}\n\nNo confirmation will be requested for each trade.`;
     if (!window.confirm(confirmation)) return;
 
     sessionIdRef.current = "";
@@ -611,6 +614,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       targetProfit: parsedTarget, stopLoss: parsedStop, symbol, burstEnabled,
     };
     burstRemainingRef.current = burstEnabled ? 3 : 0;
+    burstStakeRef.current = amount;
     openTradesRef.current.clear();
     autoProposalRef.current = null;
     autoTradeInFlightRef.current = false;
@@ -776,7 +780,8 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
           if (!nextSide) await finishAutomaticRun("Strategy direction was not locked.", "error");
           else if (config.burstEnabled) {
             burstRemainingRef.current = 3;
-            requestAutomatedProposal(nextSide, config.currentStake);
+            burstStakeRef.current = config.currentStake;
+            requestAutomatedProposal(nextSide, burstStakeRef.current);
           } else requestAutomatedProposal(nextSide, config.currentStake);
         }
       }
