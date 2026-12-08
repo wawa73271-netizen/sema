@@ -373,7 +373,8 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, signalVers
     // contracts_for duration metadata is not reliable for tick contracts on every market.
     // The exact proposal response is the authoritative duration/price validation; a rejected
     // proposal is never passed to the buy endpoint.
-    if (balance === null || config.stake > balance || !account?.currency) { stop("Stake exceeds the live account balance or account currency is missing."); return; }
+    const plannedExposure = (burstStakeRef.current || config.stake) * (1 + burstRemainingRef.current);
+      if (balance === null || plannedExposure > balance || !account?.currency) { stop("The live balance cannot cover the remaining burst purchases or account currency is missing."); return; }
     try {
       setBusy(true);
       lastSignalRef.current = version;
@@ -709,7 +710,7 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, signalVers
       setAvailable(null); void connect(id); setShowAccountPicker(false);
     }}>{accounts.map((item) => <option key={item.account_id} value={item.account_id}>{item.account_id} · {item.account_type}</option>)}</select>}
     <div className="rounded-lg bg-[var(--panel-soft)] p-3 text-xs">Balance: <strong>{balance === null ? "—" : balance.toFixed(2) + " " + currency}</strong><br/>Rise: {available?.rise ? "Available · proposal checks duration" : "Not verified"} · Fall: {available?.fall ? "Available · proposal checks duration" : "Not verified"}</div>
-    {openContract && <p className="rounded-lg bg-sky-50 p-2 text-xs text-sky-900">Open Deriv contract: {openContract}. Waiting for settlement.</p>}
+    {openContract && <p className="rounded-lg bg-sky-50 p-2 text-xs text-sky-900">Open Deriv contracts: {openContract}. Waiting for every contract in the burst to settle.</p>}
     {recoveryRequired && <p className="rounded-lg border border-amber-300 bg-amber-50 p-2 text-xs text-amber-900">The previous purchase must be reconciled before another RUN.</p>}
     <p role="status" className="rounded-lg border border-[var(--border)] p-3 text-xs leading-5">{message}</p>
   </div>;
