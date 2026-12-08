@@ -64,7 +64,7 @@ export function RiseFallWorkspace({ symbol, markets, onMarketChange, marketChang
   const [signalCandles, setSignalCandles] = useState<Candle[]>([]);
   const [chartIntervalMinutes, setChartIntervalMinutes] = useState(2);
   const signalVersionRef = useRef(0);
-  const tickPatternRef = useRef<{ epoch: number; lastClose: number; direction: "RISE" | "FALL" | null; adverseTicks: number; pullbackReady: boolean; triggered: boolean }>({ epoch: 0, lastClose: Number.NaN, direction: null, adverseTicks: 0, pullbackReady: false, triggered: false });
+  const tickPatternRef = useRef<{ epoch: number; lastClose: number; direction: "RISE" | "FALL" | null; adverseTicks: number; pullbackReady: boolean; momentumTicks: number; triggered: boolean }>({ epoch: 0, lastClose: Number.NaN, direction: null, adverseTicks: 0, pullbackReady: false, momentumTicks: 0, triggered: false });
   const [entrySignal, setEntrySignal] = useState<"RISE" | "FALL" | null>(null);
   const [clockNow, setClockNow] = useState(Date.now());
   const socketRef = useRef<WebSocket | null>(null);
@@ -284,38 +284,61 @@ export function RiseFallWorkspace({ symbol, markets, onMarketChange, marketChang
     signalLatest.lower !== null && signalLatest.upper !== null &&
     signalLatest.candle.close < signalLatest.upper && signalLatest.candle.close > signalLatest.lower);
   const indicatorDirection: "RISE" | "FALL" | null = riseSignal ? "RISE" : fallSignal ? "FALL" : null;
+  // Trend-continuation mode: RSI must be on the correct side of 50 and
+  // strengthening, while price is on the matching side of the Bollinger midline.
+  const momentumDirection: "RISE" | "FALL" | null = signalReady && signalLatest && signalPrevious &&
+    signalLatest.rsi !== null && signalPrevious.rsi !== null &&
+    signalLatest.middle !== null &&
+    signalLatest.rsi > 50 && signalLatest.rsi > signalPrevious.rsi && signalLatest.candle.close > signalLatest.middle
+      ? "RISE"
+      : signalReady && signalLatest && signalPrevious &&
+        signalLatest.rsi !== null && signalPrevious.rsi !== null &&
+        signalLatest.middle !== null &&
+        signalLatest.rsi < 50 && signalLatest.rsi < signalPrevious.rsi && signalLatest.candle.close < signalLatest.middle
+        ? "FALL" : null;
+  const activeDirection = indicatorDirection ?? momentumDirection;
   const signalEpoch = signalLatest?.candle.time ?? 0;
   const candleRemainingSeconds = signalEpoch ? Math.max(0, signalEpoch + signalGranularity - clockNow / 1000) : 0;
-  // Each live OHLC update represents a tick update inside this forming candle.
-  // Three consecutive moves against the indicator trend arm a pullback; the
-  // next move with the trend creates one entry signal. Reset at each new candle.
+  // Track both entry patterns independently inside this one forming candle:
+  // (1) three adverse price moves then a move back with the trend;
+  // (2) five consecutive moves with strengthening RSI + Bollinger trend context.
+  // All counters reset at the candle boundary and a candle can trigger only once.
   useEffect(() => {
     const candle = signalLatest?.candle;
     if (!candle || !signalReady) { setEntrySignal(null); return; }
     const pattern = tickPatternRef.current;
     if (pattern.epoch !== candle.time) {
-      tickPatternRef.current = { epoch: candle.time, lastClose: candle.close, direction: indicatorDirection, adverseTicks: 0, pullbackReady: false, triggered: false };
+      tickPatternRef.current = { epoch: candle.time, lastClose: candle.close, direction: activeDirection, adverseTicks: 0, pullbackReady: false, momentumTicks: 0, triggered: false };
       setEntrySignal(null);
       return;
     }
-    if (indicatorDirection) pattern.direction = indicatorDirection;
+    if (!pattern.direction && activeDirection) pattern.direction = activeDirection;
     const movement = candle.close > pattern.lastClose ? 1 : candle.close < pattern.lastClose ? -1 : 0;
     if (movement !== 0) {
       const direction = pattern.direction;
       if (direction && !pattern.triggered) {
         const adverse = direction === "RISE" ? movement < 0 : movement > 0;
         const withTrend = direction === "RISE" ? movement > 0 : movement < 0;
-        if (!pattern.pullbackReady) {
-          pattern.adverseTicks = adverse ? pattern.adverseTicks + 1 : 0;
-          if (pattern.adverseTicks >= 3) pattern.pullbackReady = true;
-        } else if (withTrend) {
-          pattern.triggered = true;
-          setEntrySignal(direction);
+        if (withTrend) {
+          pattern.momentumTicks += 1;
+          if (pattern.pullbackReady || pattern.momentumTicks >= 5) {
+            const candleMatchesTrend = direction === "RISE" ? candle.close > candle.open : candle.close < candle.open;
+            if (candleMatchesTrend) {
+              pattern.triggered = true;
+              setEntrySignal(direction);
+            }
+          }
+        } else {
+          pattern.momentumTicks = 0;
+          if (!pattern.pullbackReady) {
+            pattern.adverseTicks = adverse ? pattern.adverseTicks + 1 : 0;
+            if (pattern.adverseTicks >= 3) pattern.pullbackReady = true;
+          }
         }
       }
       pattern.lastClose = candle.close;
     }
-  }, [signalCandles, signalLatest?.candle.time, signalLatest?.candle.close, signalReady, indicatorDirection]);
+  }, [signalCandles, signalLatest?.candle.time, signalLatest?.candle.close, signalReady, activeDirection]);
   const signal = entrySignal && candleRemainingSeconds > 5 ? entrySignal : "WAIT";
   useEffect(() => {
     signalVersionRef.current += 1;
