@@ -345,9 +345,12 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, signalVers
     const socket = socketRef.current, account = accountRef.current, config = configRef.current;
     if (!runningRef.current || pausedRef.current || busy || pendingRef.current || contractRef.current || !socket || socket.readyState !== WebSocket.OPEN || lastSignalCandleRef.current === epoch) return;
     const availableNow = availableRef.current;
-    if (!availableNow || !supportsRiseFallDuration(availableNow, direction, config.duration)) {
-      stop("This Rise/Fall contract or duration is unavailable on the selected market."); return;
+    if (!availableNow || !(direction === "RISE" ? availableNow.rise : availableNow.fall)) {
+      stop("The selected Rise/Fall contract is unavailable on this market."); return;
     }
+    // contracts_for duration metadata is not reliable for tick contracts on every market.
+    // The exact proposal response is the authoritative duration/price validation; a rejected
+    // proposal is never passed to the buy endpoint.
     if (balance === null || config.stake > balance || !account?.currency) { stop("Stake exceeds the live account balance or account currency is missing."); return; }
     try {
       setBusy(true);
@@ -572,7 +575,7 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, signalVers
       (target !== null && (!Number.isFinite(target) || target <= 0)) || (stopAmount !== null && (!Number.isFinite(stopAmount) || stopAmount <= 0))) {
       setMessage("Check stake, duration, target, stop loss, and consecutive-loss limit."); return;
     }
-    if (!supportsRiseFallDuration(available, "RISE", ticks) || !supportsRiseFallDuration(available, "FALL", ticks)) { setMessage("Both Rise and Fall must support the selected tick duration."); return; }
+    if (!available.rise || !available.fall) { setMessage("Rise and Fall are not both available on the selected market."); return; }
     if (balance === null || amount > balance) { setMessage("Stake is greater than the live account balance."); return; }
     const real = account.account_type.toLowerCase().includes("real");
     if (!window.confirm("Start Rise/Fall RSI + Bollinger strategy on " + (real ? "REAL" : "demo") + " account " + account.account_id + "?\n\n" +
@@ -648,7 +651,7 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, signalVers
       accountRef.current = selected; setBalance(selected?.balance ?? null); setCurrency(selected?.currency ?? "");
       setAvailable(null); void connect(id); setShowAccountPicker(false);
     }}>{accounts.map((item) => <option key={item.account_id} value={item.account_id}>{item.account_id} · {item.account_type}</option>)}</select>}
-    <div className="rounded-lg bg-[var(--panel-soft)] p-3 text-xs">Balance: <strong>{balance === null ? "—" : balance.toFixed(2) + " " + currency}</strong><br/>Rise: {available?.rise ? (supportsRiseFallDuration(available, "RISE", Number(durationTicks)) ? "Available for selected tick duration" : "Available, but selected tick duration not verified") : "Not verified"} · Fall: {available?.fall ? (supportsRiseFallDuration(available, "FALL", Number(durationTicks)) ? "Available for selected tick duration" : "Available, but selected tick duration not verified") : "Not verified"}</div>
+    <div className="rounded-lg bg-[var(--panel-soft)] p-3 text-xs">Balance: <strong>{balance === null ? "—" : balance.toFixed(2) + " " + currency}</strong><br/>Rise: {available?.rise ? "Available · proposal checks duration" : "Not verified"} · Fall: {available?.fall ? "Available · proposal checks duration" : "Not verified"}</div>
     {openContract && <p className="rounded-lg bg-sky-50 p-2 text-xs text-sky-900">Open Deriv contract: {openContract}. Waiting for settlement.</p>}
     {recoveryRequired && <p className="rounded-lg border border-amber-300 bg-amber-50 p-2 text-xs text-amber-900">The previous purchase must be reconciled before another RUN.</p>}
     <p role="status" className="rounded-lg border border-[var(--border)] p-3 text-xs leading-5">{message}</p>
