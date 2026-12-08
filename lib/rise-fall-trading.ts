@@ -2,11 +2,11 @@ export type RiseFallDirection = "RISE" | "FALL";
 export type RiseFallContractType = "PUT" | "CALL";
 
 export function derivContractForDirection(direction: RiseFallDirection): RiseFallContractType {
-  return direction === "RISE" ? "PUT" : "CALL";
+  return direction === "RISE" ? "CALL" : "PUT";
 }
 
 export function directionForDerivContract(contract: RiseFallContractType): RiseFallDirection {
-  return contract === "PUT" ? "RISE" : "FALL";
+  return contract === "CALL" ? "RISE" : "FALL";
 }
 
 export type RiseFallProposalInput = {
@@ -60,8 +60,8 @@ export function parseAvailableRiseFallContracts(payload: unknown): AvailableRise
   const available = Array.isArray(root?.contracts_for?.available) ? root.contracts_for.available
     : Array.isArray(root?.data?.contracts_for?.available) ? root.data.contracts_for.available : [];
   const contracts = available.filter((item): item is Record<string, unknown> => !!item && typeof item === "object");
-  const rise = contracts.find((item) => item.contract_type === "PUT");
-  const fall = contracts.find((item) => item.contract_type === "CALL");
+  const rise = contracts.find((item) => item.contract_type === "CALL");
+  const fall = contracts.find((item) => item.contract_type === "PUT");
   return {
     rise: Boolean(rise),
     fall: Boolean(fall),
