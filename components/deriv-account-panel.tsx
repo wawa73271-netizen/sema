@@ -400,7 +400,14 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
         sessionId: currentSessionId, automated };
       activeTradeRef.current = { automated, stake: amount, side: type };
       socket.send(JSON.stringify({ ...buildProposalBuy(quote.id, quote.askPrice), req_id: BUY_REQ_ID }));
-      statementTimerRef.current = setTimeout(() => { void reconcileUncertainBuy(); }, 8000);
+      // This timer is only a fallback for a buy request that has not been confirmed.
+      // Capture this exact attempt so a late timer can never reconcile a later trade.
+      const submittedBuy = pendingBuyRef.current;
+      statementTimerRef.current = setTimeout(() => {
+        if (!submittedBuy || pendingBuyRef.current !== submittedBuy) return;
+        if (buyGuardRef.current.currentState !== "pending" && buyGuardRef.current.currentState !== "uncertain") return;
+        void reconcileUncertainBuy();
+      }, 8000);
       setExecutionMessage("Trade request sent. Waiting for confirmation.");
     } catch (error) {
       if (pendingBuyRef.current && buyGuardRef.current.currentState === "pending") {
