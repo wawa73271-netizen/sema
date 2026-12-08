@@ -85,6 +85,17 @@ export function buildRiseFallBuy(proposalId: string, maximumPrice: number) {
   return { buy: proposalId, price: maximumPrice };
 }
 
+export function hasRecentBuyAfterAttempt(
+  transactions: Array<Record<string, unknown>>,
+  sentAtEpoch: number,
+): boolean {
+  return transactions.some((tx) => {
+    const time = Number(tx.transaction_time);
+    return tx.action_type === "buy" && Number.isFinite(time) &&
+      time >= sentAtEpoch - 10 && tx.contract_id != null;
+  });
+}
+
 export function findMatchingRiseFallBuy(
   transactions: Array<Record<string, unknown>>,
   input: { contractType: RiseFallContractType; stake: number; sentAtEpoch: number; currency?: string },
