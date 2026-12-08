@@ -161,9 +161,9 @@ export default function Home() {
     </div>}
 
     <section className="mt-7 flex flex-col justify-between gap-4 lg:flex-row lg:items-end">
-      <div><p className="text-xs font-bold uppercase tracking-[0.16em] text-emerald-800">{activeTab === "analyzer" ? "Market intelligence" : "Automation workspace"}</p>
-        <h2 className="mt-2 text-2xl font-semibold sm:text-3xl">{activeTab === "analyzer" ? "Volatility Analyzer" : "Bot Builder"}</h2>
-        <p className="mt-2 max-w-2xl text-sm text-[var(--muted)]">{activeTab === "analyzer" ? "Live digit patterns and Even/Odd balance." : "Choose a trade, stake, and limits for your bot."}</p>
+      <div><p className="text-xs font-bold uppercase tracking-[0.16em] text-emerald-800">{activeTab === "analyzer" ? "Market intelligence" : activeTab === "rise-fall" || contractFamily === "rise_fall" ? "Rise/Fall strategy" : "Automation workspace"}</p>
+        <h2 className="mt-2 text-2xl font-semibold sm:text-3xl">{activeTab === "analyzer" ? "Volatility Analyzer" : activeTab === "rise-fall" || contractFamily === "rise_fall" ? "Rise/Fall RSI + Bollinger" : "Bot Builder"}</h2>
+        <p className="mt-2 max-w-2xl text-sm text-[var(--muted)]">{activeTab === "analyzer" ? "Live digit patterns and Even/Odd balance." : activeTab === "rise-fall" || contractFamily === "rise_fall" ? "RSI and Bollinger reversal signals on completed 2-minute candles." : "Choose a trade, stake, and limits for your bot."}</p>
       </div>
       {activeTab === "analyzer" && <label className="flex min-w-64 flex-col gap-2 text-xs font-bold uppercase tracking-[0.08em] text-slate-700">ACTIVE VOLATILITY MARKET
         <select value={market.selectedSymbol} onChange={(e) => market.setSelectedSymbol(e.target.value)} disabled={!market.markets.length || botRunning}
