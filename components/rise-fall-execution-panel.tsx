@@ -9,8 +9,8 @@ import {
 } from "@/lib/rise-fall-trading";
 
 type Account = { account_id: string; account_type: string; currency: string; balance?: number };
-type PendingTrade = { rowId: string; sessionId: string; direction: RiseFallDirection; contractType: "PUT" | "CALL"; stake: number; duration: number; appId: number | null; proposalId: string; price: number; sentAt: number };
-type ProposalAttempt = { reqId: number; direction: RiseFallDirection; epoch: number; socket: WebSocket; sessionId: string; appId: number | null };
+type PendingTrade = { rowId: string; sessionId: string; direction: RiseFallDirection; contractType: "PUT" | "CALL"; stake: number; duration: number; appId: number | null; accountId: string; proposalId: string; price: number; sentAt: number };
+type ProposalAttempt = { reqId: number; direction: RiseFallDirection; epoch: number; socket: WebSocket; sessionId: string; appId: number | null; accountId: string };
 type DerivMessage = {
   error?: { message?: string };
   msg_type?: string;
@@ -49,6 +49,7 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, enabled }:
   const sessionRef = useRef("");
   const userRef = useRef("");
   const appIdRef = useRef<number | null>(null);
+  const requiredAccountIdRef = useRef("");
   const pendingRef = useRef<PendingTrade | null>(null);
   const rowRef = useRef("");
   const contractRef = useRef("");
@@ -124,29 +125,33 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, enabled }:
         .eq("user_id", user.id).eq("strategy_type", "rise_fall").in("status", ["pending", "open"])
         .order("created_at", { ascending: false }).limit(1).maybeSingle();
       if (unresolved) {
+        const unresolvedDetails = (unresolved.details ?? {}) as Record<string, unknown>;
+        requiredAccountIdRef.current = String(unresolvedDetails.account_id ?? saved);
         rowRef.current = unresolved.id; sessionRef.current = unresolved.session_id;
         if (unresolved.status === "open" && unresolved.deriv_contract_id) {
           contractRef.current = String(unresolved.deriv_contract_id);
           setOpenContract(contractRef.current);
           setMessage("An existing Rise/Fall contract needs settlement monitoring. Connect the account to resume monitoring.");
         } else {
-          const details = (unresolved.details ?? {}) as Record<string, unknown>;
+          const details = unresolvedDetails;
           const contractType = unresolved.contract_type === "PUT" ? "PUT" : "CALL";
           const direction = contractType === "PUT" ? "RISE" : "FALL";
           pendingRef.current = {
             rowId: unresolved.id, sessionId: unresolved.session_id, direction, contractType,
-            stake: Number(unresolved.stake), duration: Number(details.duration_ticks ?? 1), appId: details.app_id != null && Number.isSafeInteger(Number(details.app_id)) && Number(details.app_id) > 0 ? Number(details.app_id) : null, proposalId: String(details.proposal_id ?? ""),
+            stake: Number(unresolved.stake), duration: Number(details.duration_ticks ?? 1), accountId: requiredAccountIdRef.current, appId: details.app_id != null && Number.isSafeInteger(Number(details.app_id)) && Number(details.app_id) > 0 ? Number(details.app_id) : null, proposalId: String(details.proposal_id ?? ""),
             price: Number(details.quote_ask_price ?? 0), sentAt: new Date(unresolved.created_at).getTime(),
           };
           setRecoveryRequired(true);
           setMessage("A previous Rise/Fall purchase is unresolved. Reconnect to reconcile the Deriv statement before RUN.");
         }
-      }
+      } else { requiredAccountIdRef.current = ""; }
     } catch (error) { setMessage(error instanceof Error ? error.message : "Could not load accounts."); }
   }
 
   async function connect(selectedId = accountId) {
     if (!selectedId) { setMessage("Choose a Deriv account first."); return; }
+    const requiredAccountId = pendingRef.current?.accountId || requiredAccountIdRef.current;
+    if (requiredAccountId && selectedId !== requiredAccountId) { setMessage("This unresolved Rise/Fall trade belongs to Deriv account " + requiredAccountId + ". Reconnect to that same account to reconcile it safely."); return; }
     if (runningRef.current) { setMessage("Stop the Rise/Fall strategy before reconnecting."); return; }
     setConnection("connecting");
     try {
@@ -198,7 +203,7 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, enabled }:
             setBusy(false); setMessage("Proposal rejected: " + text);
           } else if (data.req_id === BUY_ID && pendingRef.current) {
             const pending = pendingRef.current;
-            pendingRef.current = null;
+            pendingRef.current = null; requiredAccountIdRef.current = "";
             if (timerRef.current) clearTimeout(timerRef.current);
             void createClient().from("trading_contracts").update({ status: "error", details: { buy_error: text } }).eq("id", pending.rowId);
             setBusy(false); setMessage("Deriv rejected the purchase: " + text);
@@ -297,7 +302,7 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, enabled }:
       });
       if (eventError) throw eventError;
       const reqId = ++nextRequestIdRef.current;
-      const attempt: ProposalAttempt = { reqId, direction, epoch, socket, sessionId, appId: appIdRef.current };
+      const attempt: ProposalAttempt = { reqId, direction, epoch, socket, sessionId, appId: appIdRef.current, accountId: account.account_id };
       proposalAttemptRef.current = attempt;
       socket.send(JSON.stringify({ ...request, req_id: reqId }));
       if (proposalTimerRef.current) clearTimeout(proposalTimerRef.current);
@@ -314,7 +319,7 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, enabled }:
   async function buyFromProposal(proposal: Record<string, unknown>, socket: WebSocket, attempt: ProposalAttempt) {
     const id = String(proposal.id ?? ""), price = Number(proposal.ask_price);
     const account = accountRef.current, direction = attempt.direction;
-    if (!id || !Number.isFinite(price) || price <= 0 || !account?.currency || !sessionRef.current || !runningRef.current || pausedRef.current) {
+    if (!id || !Number.isFinite(price) || price <= 0 || !account?.currency || account.account_id !== attempt.accountId || !sessionRef.current || !runningRef.current || pausedRef.current) {
       setBusy(false); setMessage("Proposal is incomplete or the strategy is no longer running."); return;
     }
     try {
@@ -324,10 +329,10 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, enabled }:
         user_id: userRef.current, session_id: sessionRef.current, strategy_type: "rise_fall",
         contract_type: contractType, underlying_symbol: symbol, stake: configRef.current.stake,
         currency: account.currency, status: "pending",
-        details: { strategy: "rsi_bollinger_reversal", direction, proposal_id: id, quote_ask_price: price, signal_epoch: attempt.epoch, duration_ticks: configRef.current.duration },
+        details: { strategy: "rsi_bollinger_reversal", direction, proposal_id: id, quote_ask_price: price, signal_epoch: attempt.epoch, duration_ticks: configRef.current.duration, account_id: attempt.accountId, app_id: attempt.appId },
       }).select("id").single();
       if (error) throw error;
-      const pending: PendingTrade = { rowId: row.id, sessionId: attempt.sessionId, direction, contractType, stake: configRef.current.stake, duration: configRef.current.duration, appId: attempt.appId, proposalId: id, price, sentAt: Date.now() };
+      const pending: PendingTrade = { rowId: row.id, sessionId: attempt.sessionId, direction, contractType, stake: configRef.current.stake, duration: configRef.current.duration, appId: attempt.appId, accountId: attempt.accountId, proposalId: id, price, sentAt: Date.now() };
       if (!runningRef.current || pausedRef.current || socketRef.current !== socket || socket.readyState !== WebSocket.OPEN) {
         await supabase.from("trading_contracts").update({ status: "error", details: { purchase_cancelled: "Strategy stopped or connection changed before purchase." } }).eq("id", row.id);
         setBusy(false); return;
@@ -358,7 +363,7 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, enabled }:
       const { error } = await supabase.from("trading_contracts").update({
         deriv_contract_id: contractId, deriv_transaction_id: transactionId, buy_price: Number(buy.buy_price ?? pending.price),
         payout: Number.isFinite(Number(buy.payout)) ? Number(buy.payout) : null, status: "open",
-        purchased_at: new Date().toISOString(), details: { strategy: "rsi_bollinger_reversal", proposal_id: pending.proposalId, direction: pending.direction, duration_ticks: pending.duration, app_id: pending.appId, quote_ask_price: pending.price, recovered_from_statement: recovered },
+        purchased_at: new Date().toISOString(), details: { strategy: "rsi_bollinger_reversal", proposal_id: pending.proposalId, direction: pending.direction, duration_ticks: pending.duration, account_id: pending.accountId, app_id: pending.appId, quote_ask_price: pending.price, recovered_from_statement: recovered },
       }).eq("id", pending.rowId);
       if (error) throw error;
       const { data: existingBuy, error: lookupError } = await supabase.from("trade_transactions")
@@ -375,7 +380,7 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, enabled }:
         if (txError) throw txError;
       }
       if (timerRef.current) clearTimeout(timerRef.current);
-      pendingRef.current = null; setRecoveryRequired(false); rowRef.current = pending.rowId; contractRef.current = contractId;
+      pendingRef.current = null; setRecoveryRequired(false); requiredAccountIdRef.current = pending.accountId; rowRef.current = pending.rowId; contractRef.current = contractId;
       setOpenContract(contractId); setBusy(false);
       socketRef.current?.send(JSON.stringify({ proposal_open_contract: 1, contract_id: Number(contractId), subscribe: 1, req_id: OPEN_ID }));
       setMessage("Trade open. Monitoring settlement.");
@@ -401,7 +406,7 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, enabled }:
       setRecoveryRequired(true); setBusy(true);
       setMessage("A recent Deriv buy exists but could not be matched safely to this proposal. Another purchase remains blocked; reconnect to reconcile again.");
     } else {
-      pendingRef.current = null; setRecoveryRequired(false);
+      pendingRef.current = null; setRecoveryRequired(false); requiredAccountIdRef.current = "";
       if (timerRef.current) clearTimeout(timerRef.current);
       await createClient().from("trading_contracts").update({ status: "error", details: { reconciliation: "No buy transaction exists after the proposal request." } }).eq("id", pending.rowId);
       setBusy(false); setMessage("No buy transaction was found after the proposal request. A fresh signal may be used.");
@@ -442,7 +447,7 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, enabled }:
       }
       if (openSubscriptionRef.current) socketRef.current?.send(JSON.stringify({ forget: openSubscriptionRef.current }));
       openSubscriptionRef.current = "";
-      setLastResult(result); setOpenContract(""); contractRef.current = ""; rowRef.current = "";
+      setLastResult(result); setOpenContract(""); contractRef.current = ""; rowRef.current = ""; requiredAccountIdRef.current = "";
       profitRef.current += profit;
       if (result === "lost") lossesRef.current += 1; else if (result === "won") lossesRef.current = 0;
       await refreshStats(userRef.current, configRef.current.duration);
