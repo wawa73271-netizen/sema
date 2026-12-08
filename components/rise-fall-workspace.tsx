@@ -1,11 +1,11 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { DERIV_PUBLIC_WS } from "@/lib/deriv";
 
 type Candle = { time: number; open: number; high: number; low: number; close: number };
 type IndicatorPoint = { candle: Candle; rsi: number | null; middle: number | null; upper: number | null; lower: number | null };
-type Props = { symbol: string; connection: string; enabled: boolean; onAnalysisUpdate: (signal: "RISE" | "FALL" | null, signalEpoch: number, completedCandles: number) => void };
+type Props = { symbol: string; connection: string; enabled: boolean; signalIntervalMinutes: number; onAnalysisUpdate: (signal: "RISE" | "FALL" | null, signalEpoch: number, completedCandles: number, signalVersion: number) => void };
 
 function calculateRsi(closes: number[], period = 14): Array<number | null> {
   const result: Array<number | null> = Array(closes.length).fill(null);
@@ -51,63 +51,107 @@ function formatTime(epoch: number) {
   return new Date(epoch * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 }
 
-export function RiseFallWorkspace({ symbol, connection, enabled, onAnalysisUpdate }: Props) {
-  const [historyCandles, setHistoryCandles] = useState<Candle[]>([]);
+export function RiseFallWorkspace({ symbol, connection, enabled, signalIntervalMinutes, onAnalysisUpdate }: Props) {
+  const [chartCandles, setChartCandles] = useState<Candle[]>([]);
+  const [signalCandles, setSignalCandles] = useState<Candle[]>([]);
+  const [chartIntervalMinutes, setChartIntervalMinutes] = useState(2);
+  const signalVersionRef = useRef(0);
+  const chartGranularity = chartIntervalMinutes * 60;
+  const signalGranularity = signalIntervalMinutes * 60;
+
   useEffect(() => {
-    if (!enabled || !symbol) { setHistoryCandles([]); return; }
+    if (!enabled || !symbol) {
+      setChartCandles([]);
+      setSignalCandles([]);
+      return;
+    }
     const socket = new WebSocket(DERIV_PUBLIC_WS);
-    socket.onopen = () => socket.send(JSON.stringify({
-      ticks_history: symbol, count: 100, end: "latest", style: "candles",
-      granularity: 120, subscribe: 1, req_id: 7101,
-    }));
+    const parse = (items: Array<Record<string, unknown>>) => items.map((item) => ({
+      time: Number(item.epoch),
+      open: Number(item.open),
+      high: Number(item.high),
+      low: Number(item.low),
+      close: Number(item.close),
+    })).filter((item) => Number.isFinite(item.time) && [item.open, item.high, item.low, item.close].every(Number.isFinite));
+    const merge = (current: Candle[], incoming: Candle[]) => {
+      const byTime = new Map(current.map((item) => [item.time, item]));
+      incoming.forEach((item) => byTime.set(item.time, item));
+      return Array.from(byTime.values()).sort((a, b) => a.time - b.time).slice(-150);
+    };
+    socket.onopen = () => {
+      socket.send(JSON.stringify({
+        ticks_history: symbol, count: 150, end: "latest", style: "candles",
+        granularity: chartGranularity, subscribe: 1, req_id: 7101,
+      }));
+      socket.send(JSON.stringify({
+        ticks_history: symbol, count: 150, end: "latest", style: "candles",
+        granularity: signalGranularity, subscribe: 1, req_id: 7102,
+      }));
+    };
     socket.onmessage = (event) => {
       let data: Record<string, unknown>;
       try { data = JSON.parse(String(event.data)) as Record<string, unknown>; } catch { return; }
       if (data.error) return;
+      const requestId = Number(data.req_id);
       if (data.msg_type === "candles" && Array.isArray(data.candles)) {
-        const parsed = (data.candles as Array<Record<string, unknown>>).map((item) => ({
-          time: Number(item.epoch), open: Number(item.open), high: Number(item.high),
-          low: Number(item.low), close: Number(item.close),
-        })).filter((item) => Number.isFinite(item.time) && [item.open, item.high, item.low, item.close].every(Number.isFinite));
-        setHistoryCandles(parsed);
+        const parsed = parse(data.candles as Array<Record<string, unknown>>);
+        if (requestId === 7101) setChartCandles(parsed);
+        if (requestId === 7102) setSignalCandles(parsed);
       }
       if (data.msg_type === "ohlc" && data.ohlc && typeof data.ohlc === "object") {
-        const item = data.ohlc as Record<string, unknown>;
-        const candle = { time: Number(item.epoch), open: Number(item.open), high: Number(item.high), low: Number(item.low), close: Number(item.close) };
-        if (![candle.time, candle.open, candle.high, candle.low, candle.close].every(Number.isFinite)) return;
-        setHistoryCandles((current) => {
-          const next = current.filter((entry) => entry.time !== candle.time);
-          next.push(candle);
-          return next.sort((a, b) => a.time - b.time).slice(-150);
-        });
+        const parsed = parse([data.ohlc as Record<string, unknown>])[0];
+        if (!parsed) return;
+        if (requestId === 7101) setChartCandles((current) => merge(current, [parsed]));
+        if (requestId === 7102) setSignalCandles((current) => merge(current, [parsed]));
       }
     };
     return () => socket.close();
-  }, [symbol, enabled]);
-  const completedCandles = useMemo(
-    () => historyCandles.filter((candle) => candle.time + 120 <= Math.floor(Date.now() / 1000)),
-    [historyCandles],
-  );
-  const analysis = useMemo(() => calculateIndicators(completedCandles), [completedCandles]);
+  }, [symbol, enabled, chartGranularity, signalGranularity]);
+
+  const nowEpoch = Math.floor(Date.now() / 1000);
+  const completedChartCandles = chartCandles.filter((candle) => candle.time + chartGranularity <= nowEpoch);
+  const completedSignalCandles = signalCandles.filter((candle) => candle.time + signalGranularity <= nowEpoch);
+  const analysis = useMemo(() => calculateIndicators(chartCandles), [chartCandles]);
+  const signalAnalysis = useMemo(() => calculateIndicators(signalCandles), [signalCandles]);
   const visible = analysis.slice(-60);
   const latest = analysis.at(-1);
-  const previous = analysis.at(-2);
-  const enough = analysis.length >= 34;
-  const riseSignal = Boolean(latest && previous && latest.rsi !== null && previous.rsi !== null &&
-    previous.rsi < 30 && latest.rsi > previous.rsi && previous.lower !== null &&
-    previous.candle.low <= previous.lower && latest.middle !== null &&
-    latest.candle.close > latest.lower! && latest.candle.close < latest.upper!);
-  const fallSignal = Boolean(latest && previous && latest.rsi !== null && previous.rsi !== null &&
-    previous.rsi > 70 && latest.rsi < previous.rsi && previous.upper !== null &&
-    previous.candle.high >= previous.upper && latest.middle !== null &&
-    latest.candle.close < latest.upper! && latest.candle.close > latest.lower!);
-  const signal = !enough ? "WAIT" : riseSignal ? "RISE" : fallSignal ? "FALL" : "WAIT";
+  const signalLatest = signalAnalysis.at(-1);
+  const signalPrevious = signalAnalysis.at(-2);
+  const enough = completedChartCandles.length >= 34;
+  const signalReady = completedSignalCandles.length >= 34 && Boolean(
+    signalLatest && signalPrevious && signalLatest.candle.time + signalGranularity > nowEpoch,
+  );
+
+  // Recalculate RSI and Bollinger from the forming candle on every streamed
+  // OHLC update, allowing the strategy to evaluate before the candle closes.
+  const riseSignal = Boolean(signalReady && signalLatest && signalPrevious &&
+    signalLatest.rsi !== null && signalPrevious.rsi !== null &&
+    signalPrevious.rsi < 30 && signalLatest.rsi > signalPrevious.rsi &&
+    signalPrevious.lower !== null && signalPrevious.candle.low <= signalPrevious.lower &&
+    signalLatest.lower !== null && signalLatest.upper !== null &&
+    signalLatest.candle.close > signalLatest.lower && signalLatest.candle.close < signalLatest.upper);
+  const fallSignal = Boolean(signalReady && signalLatest && signalPrevious &&
+    signalLatest.rsi !== null && signalPrevious.rsi !== null &&
+    signalPrevious.rsi > 70 && signalLatest.rsi < signalPrevious.rsi &&
+    signalPrevious.upper !== null && signalPrevious.candle.high >= signalPrevious.upper &&
+    signalLatest.lower !== null && signalLatest.upper !== null &&
+    signalLatest.candle.close < signalLatest.upper && signalLatest.candle.close > signalLatest.lower);
+  const signal = riseSignal ? "RISE" : fallSignal ? "FALL" : "WAIT";
+  const signalEpoch = signalLatest?.candle.time ?? 0;
+
   useEffect(() => {
-    onAnalysisUpdate(signal === "WAIT" ? null : signal, latest?.candle.time ?? 0, analysis.length);
-  }, [signal, analysis.length, onAnalysisUpdate]);
-  const prices = visible.flatMap((item) => [item.candle.low, item.candle.high, item.lower, item.upper].filter((value): value is number => value !== null));
-  const min = prices.length ? Math.min(...prices) : 0;
-  const max = prices.length ? Math.max(...prices) : 1;
+    signalVersionRef.current += 1;
+    onAnalysisUpdate(
+      signal === "WAIT" ? null : signal,
+      signalEpoch,
+      completedSignalCandles.length,
+      signalVersionRef.current,
+    );
+  }, [signalCandles, signal, signalEpoch, completedSignalCandles.length, onAnalysisUpdate]);
+
+  const chartPrices = visible.flatMap((item) => [item.candle.low, item.candle.high, item.lower, item.upper].filter((value): value is number => value !== null));
+  const min = chartPrices.length ? Math.min(...chartPrices) : 0;
+  const max = chartPrices.length ? Math.max(...chartPrices) : 1;
   const upperPath = pathFor(visible.map((item) => item.upper), min, max, 900, 250);
   const middlePath = pathFor(visible.map((item) => item.middle), min, max, 900, 250);
   const lowerPath = pathFor(visible.map((item) => item.lower), min, max, 900, 250);
@@ -119,7 +163,15 @@ export function RiseFallWorkspace({ symbol, connection, enabled, onAnalysisUpdat
           <div><p className="text-xs font-semibold uppercase tracking-wider text-[var(--muted)]">Rise/Fall · Live chart</p><h2 className="mt-1 text-xl font-bold">{symbol || "Select a Volatility market"}</h2></div>
           <span className={`rounded-full px-3 py-1 text-xs font-semibold ${connection === "connected" ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"}`}>{connection}</span>
         </div>
-        <div className="mt-4 flex flex-wrap gap-2 text-xs"><span className="rounded-md bg-slate-100 px-2 py-1">2-minute candles</span><span className="rounded-md bg-slate-100 px-2 py-1">Bollinger 20, 2σ</span><span className="rounded-md bg-slate-100 px-2 py-1">RSI 14</span></div>
+        <div className="mt-4 flex flex-wrap items-center gap-3 text-xs">
+          <label htmlFor="rise-fall-chart-interval" className="font-semibold">Chart interval</label>
+          <select id="rise-fall-chart-interval" value={chartIntervalMinutes} onChange={(event) => setChartIntervalMinutes(Number(event.target.value))} className="rounded-md border border-[var(--border)] bg-white px-2 py-1">
+            {[1, 2, 3, 5, 10, 15, 30, 60].map((minutes) => <option key={minutes} value={minutes}>{minutes} minute{minutes === 1 ? "" : "s"}</option>)}
+          </select>
+          <span className="rounded-md bg-slate-100 px-2 py-1">Bot signals: {signalIntervalMinutes} min live candles</span>
+          <span className="rounded-md bg-slate-100 px-2 py-1">Bollinger 20, 2σ</span>
+          <span className="rounded-md bg-slate-100 px-2 py-1">RSI 14</span>
+        </div>
         <div className="mt-4 overflow-hidden rounded-lg border border-[var(--border)] bg-white p-2">
           {visible.length ? <svg viewBox="0 0 900 250" role="img" aria-label="Live price close with Bollinger Bands" className="h-auto w-full">
             <path d={upperPath} fill="none" stroke="#0ea5e9" strokeWidth="2" strokeDasharray="5 4"/>
@@ -134,7 +186,7 @@ export function RiseFallWorkspace({ symbol, connection, enabled, onAnalysisUpdat
                 <rect x={x - 3.5} y={Math.min(y(item.candle.open), y(item.candle.close))} width="7" height={Math.max(1.5, Math.abs(y(item.candle.open) - y(item.candle.close)))} strokeWidth="1"/>
               </g>;
             })}
-          </svg> : <div className="grid h-56 place-items-center text-sm text-slate-500">Waiting for live tick history…</div>}
+          </svg> : <div className="grid h-56 place-items-center text-sm text-slate-500">Waiting for live candle updates…</div>}
         </div>
         <div className="mt-2 flex flex-wrap gap-4 text-xs text-[var(--muted)]"><span className="text-emerald-700">— OHLC candles</span><span className="text-sky-600">- - Bollinger upper/lower</span><span>— Middle band (SMA 20)</span></div>
         <div className="mt-5 flex items-center justify-between"><h3 className="font-semibold">RSI (14)</h3><span className="text-sm font-bold tabular-nums">{latest?.rsi === null || latest?.rsi === undefined ? "Collecting candles" : latest.rsi.toFixed(2)}</span></div>
@@ -146,11 +198,11 @@ export function RiseFallWorkspace({ symbol, connection, enabled, onAnalysisUpdat
         </div>
         <div className="mt-1 flex justify-between text-[10px] text-[var(--muted)]"><span>Oversold 30</span><span>Neutral 50</span><span>Overbought 70</span></div>
         <div className="mt-4 grid gap-3 sm:grid-cols-3">
-          <div className="rounded-lg bg-[var(--panel-soft)] p-3"><p className="text-xs text-[var(--muted)]">Completed candles</p><p className="mt-1 text-xl font-semibold tabular-nums">{analysis.length}</p></div>
+          <div className="rounded-lg bg-[var(--panel-soft)] p-3"><p className="text-xs text-[var(--muted)]">Completed candles</p><p className="mt-1 text-xl font-semibold tabular-nums">{completedChartCandles.length}</p></div>
           <div className="rounded-lg bg-[var(--panel-soft)] p-3"><p className="text-xs text-[var(--muted)]">RSI</p><p className="mt-1 text-xl font-semibold tabular-nums">{latest?.rsi?.toFixed(1) ?? "—"}</p></div>
           <div className="rounded-lg bg-[var(--panel-soft)] p-3"><p className="text-xs text-[var(--muted)]">Latest candle</p><p className="mt-1 text-sm font-semibold">{latest ? formatTime(latest.candle.time) : "—"}</p></div>
         </div>
-        {!enough && <p className="mt-4 rounded-lg bg-amber-50 p-3 text-xs text-amber-900">Collecting at least 34 completed 2-minute candles before RSI and Bollinger signals can be evaluated reliably. Current: {analysis.length}.</p>}
+        {!enough && <p className="mt-4 rounded-lg bg-amber-50 p-3 text-xs text-amber-900">Collecting at least 34 completed {chartIntervalMinutes}-minute chart candles. Current: {completedChartCandles.length}.</p>}
       </section>
     </div>
   </div>;
