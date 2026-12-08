@@ -1,0 +1,407 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import { createClient } from "@/lib/supabase/client";
+import { DERIV_PUBLIC_WS } from "@/lib/deriv";
+import {
+  buildRiseFallBuy, buildRiseFallProposal, isRiseFallContractSettled,
+  parseAvailableRiseFallContracts, riseFallResult, supportsRiseFallDuration,
+  type AvailableRiseFallContracts, type RiseFallDirection,
+} from "@/lib/rise-fall-trading";
+
+type Account = { account_id: string; account_type: string; currency: string; balance?: number };
+type PendingTrade = { rowId: string; sessionId: string; direction: RiseFallDirection; contractType: "PUT" | "CALL"; stake: number; proposalId: string; price: number; sentAt: number };
+type Props = { symbol: string; signal: "RISE" | "FALL" | "WAIT"; signalEpoch: number; enabled: boolean };
+const CONTRACTS_ID = 8101, PROPOSAL_ID = 8102, BUY_ID = 8103, STATEMENT_ID = 8104, OPEN_ID = 8105;
+
+export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, enabled }: Props) {
+  const [accounts, setAccounts] = useState<Account[]>([]);
+  const [accountId, setAccountId] = useState("");
+  const [connection, setConnection] = useState<"disconnected" | "connecting" | "connected" | "error">("disconnected");
+  const [balance, setBalance] = useState<number | null>(null);
+  const [currency, setCurrency] = useState("");
+  const [available, setAvailable] = useState<AvailableRiseFallContracts | null>(null);
+  const [stake, setStake] = useState("0.35");
+  const [duration, setDuration] = useState("1");
+  const [targetProfit, setTargetProfit] = useState("");
+  const [stopLoss, setStopLoss] = useState("");
+  const [maxLosses, setMaxLosses] = useState("2");
+  const [running, setRunning] = useState(false);
+  const [paused, setPaused] = useState(false);
+  const [openContract, setOpenContract] = useState("");
+  const [message, setMessage] = useState("Connect a Deriv account to enable Rise/Fall execution.");
+  const [lastResult, setLastResult] = useState<"won" | "lost" | "sold" | "expired" | null>(null);
+  const socketRef = useRef<WebSocket | null>(null);
+  const accountRef = useRef<Account | null>(null);
+  const availableRef = useRef<AvailableRiseFallContracts | null>(null);
+  const sessionRef = useRef("");
+  const userRef = useRef("");
+  const pendingRef = useRef<PendingTrade | null>(null);
+  const rowRef = useRef("");
+  const contractRef = useRef("");
+  const lastSignalRef = useRef(0);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const runningRef = useRef(false);
+  const pausedRef = useRef(false);
+  const profitRef = useRef(0);
+  const lossesRef = useRef(0);
+  const configRef = useRef({ stake: 0.35, duration: 1, target: null as number | null, stop: null as number | null, maxLosses: 2 });
+  const settledRef = useRef(new Set<string>());
+  const [busy, setBusy] = useState(false);
+
+  const setRun = useCallback((value: boolean) => { runningRef.current = value; setRunning(value); }, []);
+  const setPause = useCallback((value: boolean) => { pausedRef.current = value; setPaused(value); }, []);
+
+  async function loadAccounts() {
+    try {
+      const response = await fetch("/api/deriv/accounts", { cache: "no-store" });
+      const payload = await response.json();
+      if (!response.ok) throw new Error(payload.error ?? "Could not load Deriv accounts.");
+      const root = payload.data ?? payload;
+      const rows = Array.isArray(root) ? root : Array.isArray(root.accounts) ? root.accounts : [];
+      const parsed = rows.map((item: Record<string, unknown>) => ({
+        account_id: String(item.account_id ?? item.accountId ?? item.id ?? ""),
+        account_type: String(item.account_type ?? item.type ?? "unknown"),
+        currency: String(item.currency ?? ""),
+        balance: typeof item.balance === "number" ? item.balance : undefined,
+      })).filter((item: Account) => item.account_id);
+      setAccounts(parsed);
+      const supabase = createClient();
+      const { data: { user } } = await supabase.auth.getUser();
+      if (!user) throw new Error("Sign in to connect a Deriv account.");
+      userRef.current = user.id;
+      const { data: profile } = await supabase.from("profiles").select("deriv_account_id").eq("user_id", user.id).maybeSingle();
+      const saved = String(profile?.deriv_account_id ?? "");
+      const chosen = parsed.find((item: Account) => item.account_id === saved);
+      if (chosen) { setAccountId(chosen.account_id); accountRef.current = chosen; }
+    } catch (error) { setMessage(error instanceof Error ? error.message : "Could not load accounts."); }
+  }
+
+  async function connect(selectedId = accountId) {
+    if (!selectedId) { setMessage("Choose a Deriv account first."); return; }
+    if (runningRef.current || pendingRef.current || contractRef.current) { setMessage("Finish or safely reconcile the current Rise/Fall trade before reconnecting."); return; }
+    setConnection("connecting");
+    try {
+      const supabase = createClient();
+      const { data: { user }, error: authError } = await supabase.auth.getUser();
+      if (authError || !user) throw new Error("Your SEMA login has expired. Sign in again.");
+      userRef.current = user.id;
+      const link = await fetch("/api/deriv/identity-link", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ accountId: selectedId }), cache: "no-store",
+      });
+      const linkData = await link.json();
+      if (!link.ok || !linkData.ok) throw new Error(linkData.error ?? "Could not save the selected account.");
+      const otp = await fetch("/api/deriv/otp", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ accountId: selectedId }), cache: "no-store",
+      });
+      const otpData = await otp.json();
+      if (!otp.ok || !otpData.url) throw new Error(otpData.error ?? "Could not open the Deriv trading connection.");
+      socketRef.current?.close();
+      const socket = new WebSocket(otpData.url);
+      socketRef.current = socket;
+      setMessage("Connecting to Deriv…");
+      socket.onopen = () => {
+        if (socketRef.current !== socket) return;
+        setConnection("connected");
+        socket.send(JSON.stringify({ balance: 1, subscribe: 1 }));
+        socket.send(JSON.stringify({ contracts_for: symbol, req_id: CONTRACTS_ID }));
+        setMessage("Connected. Checking Rise/Fall availability…");
+      };
+      socket.onmessage = (event) => {
+        if (socketRef.current !== socket) return;
+        let data: Record<string, any>;
+        try { data = JSON.parse(String(event.data)); } catch { return; }
+        if (data.error) {
+          const text = String(data.error.message ?? "Deriv API error.");
+          if (data.req_id === PROPOSAL_ID) {
+            setBusy(false); pendingRef.current = null;
+            setMessage("Proposal rejected: " + text);
+          } else if (data.req_id === BUY_ID && pendingRef.current) {
+            const pending = pendingRef.current;
+            pendingRef.current = null;
+            if (timerRef.current) clearTimeout(timerRef.current);
+            void createClient().from("trading_contracts").update({ status: "error", details: { buy_error: text } }).eq("id", pending.rowId);
+            setBusy(false); setMessage("Deriv rejected the purchase: " + text);
+          } else setMessage(text);
+          return;
+        }
+        if (data.msg_type === "balance" && data.balance) {
+          const nextBalance = Number(data.balance.balance);
+          const nextCurrency = String(data.balance.currency ?? "");
+          if (Number.isFinite(nextBalance)) setBalance(nextBalance);
+          setCurrency(nextCurrency);
+          const account = accounts.find((item) => item.account_id === selectedId) ?? accountRef.current;
+          if (account) accountRef.current = { ...account, currency: nextCurrency, balance: nextBalance };
+        }
+        if (data.msg_type === "contracts_for" && data.req_id === CONTRACTS_ID) {
+          const parsed = parseAvailableRiseFallContracts(data);
+          availableRef.current = parsed; setAvailable(parsed);
+          setMessage(parsed.rise && parsed.fall ? "Rise and Fall contracts are available. Configure risk limits before RUN." : "Rise/Fall contracts are not both available for this market.");
+        }
+        if (data.req_id === PROPOSAL_ID && data.msg_type === "proposal" && data.proposal) {
+          void buyFromProposal(data.proposal as Record<string, unknown>, socket);
+        }
+        if (data.req_id === BUY_ID && data.buy && pendingRef.current) void recordBuy(data.buy as Record<string, unknown>);
+        if (data.req_id === STATEMENT_ID && data.msg_type === "statement") void reconcileStatement(data);
+        if (data.msg_type === "proposal_open_contract" && data.proposal_open_contract) {
+          const contract = data.proposal_open_contract as Record<string, unknown>;
+          const id = String(contract.contract_id ?? "");
+          if (id && id === contractRef.current && isRiseFallContractSettled(contract)) void settle(contract);
+        }
+      };
+      socket.onerror = () => { if (socketRef.current === socket) { setConnection("error"); setMessage("Deriv connection error. No new trades will be submitted."); if (runningRef.current) stop("Connection lost."); } };
+      socket.onclose = () => {
+        if (socketRef.current !== socket) return;
+        setConnection("disconnected");
+        if (runningRef.current) stop("Deriv connection closed. Automation stopped.");
+        if (pendingRef.current) {
+          setMessage("Buy confirmation is unresolved. Reconnect and reconcile the statement before another purchase.");
+          if (pendingRef.current) socketRef.current = null;
+        }
+      };
+    } catch (error) {
+      setConnection("error"); setMessage(error instanceof Error ? error.message : "Could not connect to Deriv.");
+    }
+  }
+
+  async function ensureSession() {
+    if (sessionRef.current) return sessionRef.current;
+    const supabase = createClient();
+    const { data: { user }, error } = await supabase.auth.getUser();
+    if (error || !user) throw new Error("Sign in before starting Rise/Fall.");
+    userRef.current = user.id;
+    const { data, error: insertError } = await supabase.from("bot_sessions").insert({
+      user_id: user.id, operating_mode: "strategy", strategy_type: "rise_fall",
+      underlying_symbol: symbol, status: "running", start_balance: balance, currency,
+      started_at: new Date().toISOString(),
+      metadata: { strategy: "rsi_bollinger_reversal", candle_seconds: 120, rsi_period: 14, rsi_oversold: 30, rsi_overbought: 70, bollinger_period: 20, bollinger_deviation: 2, duration_ticks: configRef.current.duration },
+    }).select("id").single();
+    if (insertError) throw insertError;
+    sessionRef.current = data.id;
+    return data.id;
+  }
+
+  async function requestTrade(direction: RiseFallDirection, epoch: number) {
+    const socket = socketRef.current, account = accountRef.current, config = configRef.current;
+    if (!runningRef.current || pausedRef.current || busy || pendingRef.current || contractRef.current || !socket || socket.readyState !== WebSocket.OPEN) return;
+    const availableNow = availableRef.current;
+    if (!availableNow || !supportsRiseFallDuration(availableNow, direction, config.duration)) {
+      stop("This Rise/Fall contract or duration is unavailable on the selected market."); return;
+    }
+    if (balance === null || config.stake > balance || !account?.currency) { stop("Stake exceeds the live account balance or account currency is missing."); return; }
+    try {
+      setBusy(true);
+      lastSignalRef.current = epoch;
+      const request = buildRiseFallProposal({ amount: config.stake, currency: account.currency, underlyingSymbol: symbol, duration: config.duration }, direction);
+      const sessionId = await ensureSession();
+      if (!runningRef.current || pausedRef.current || socketRef.current !== socket || socket.readyState !== WebSocket.OPEN) { setBusy(false); return; }
+      socket.send(JSON.stringify({ ...request, req_id: PROPOSAL_ID }));
+      setMessage("Requesting a fresh " + direction + " proposal…");
+      // The proposal response is the only input accepted by the purchase step.
+      void sessionId;
+    } catch (error) { setBusy(false); stop(error instanceof Error ? error.message : "Could not request proposal."); }
+  }
+
+  async function buyFromProposal(proposal: Record<string, unknown>, socket: WebSocket) {
+    const id = String(proposal.id ?? ""), price = Number(proposal.ask_price);
+    const account = accountRef.current, direction = lastDirectionRef.current;
+    if (!id || !Number.isFinite(price) || price <= 0 || !account?.currency || !sessionRef.current || !runningRef.current || pausedRef.current) {
+      setBusy(false); setMessage("Proposal is incomplete or the strategy is no longer running."); return;
+    }
+    try {
+      const supabase = createClient();
+      const contractType = direction === "RISE" ? "PUT" : "CALL";
+      const { data: row, error } = await supabase.from("trading_contracts").insert({
+        user_id: userRef.current, session_id: sessionRef.current, strategy_type: "rise_fall",
+        contract_type: contractType, underlying_symbol: symbol, stake: configRef.current.stake,
+        currency: account.currency, status: "pending",
+        details: { strategy: "rsi_bollinger_reversal", direction, proposal_id: id, quote_ask_price: price, signal_epoch: lastSignalRef.current, duration_ticks: configRef.current.duration },
+      }).select("id").single();
+      if (error) throw error;
+      const pending: PendingTrade = { rowId: row.id, sessionId: sessionRef.current, direction, contractType, stake: configRef.current.stake, proposalId: id, price, sentAt: Date.now() };
+      pendingRef.current = pending;
+      if (socketRef.current !== socket || socket.readyState !== WebSocket.OPEN) throw new Error("Deriv connection changed before purchase.");
+      socket.send(JSON.stringify({ ...buildRiseFallBuy(id, price), req_id: BUY_ID }));
+      if (timerRef.current) clearTimeout(timerRef.current);
+      timerRef.current = setTimeout(() => {
+        if (pendingRef.current !== pending) return;
+        socket.send(JSON.stringify({ statement: 1, action_type: "buy", date_from: Math.max(0, Math.floor(pending.sentAt / 1000) - 10), description: 1, limit: 50, req_id: STATEMENT_ID }));
+        setMessage("Buy response timed out. Checking Deriv statement; duplicate purchases are blocked.");
+      }, 8000);
+      setMessage("Purchase sent. Waiting for Deriv confirmation…");
+    } catch (error) {
+      setBusy(false); setMessage(error instanceof Error ? error.message : "Could not submit the purchase.");
+    }
+  }
+
+  const lastDirectionRef = useRef<RiseFallDirection>("RISE");
+  async function recordBuy(buy: Record<string, unknown>, recovered = false) {
+    const pending = pendingRef.current;
+    if (!pending) return;
+    const contractId = String(buy.contract_id ?? "");
+    if (!/^\d+$/.test(contractId)) { setMessage("Deriv buy confirmation did not contain a contract ID."); return; }
+    try {
+      const supabase = createClient();
+      const transactionId = buy.transaction_id == null ? null : String(buy.transaction_id);
+      const { error } = await supabase.from("trading_contracts").update({
+        deriv_contract_id: contractId, deriv_transaction_id: transactionId, buy_price: Number(buy.buy_price ?? pending.price),
+        payout: Number.isFinite(Number(buy.payout)) ? Number(buy.payout) : null, status: "open",
+        purchased_at: new Date().toISOString(), details: { proposal_id: pending.proposalId, direction: pending.direction, recovered_from_statement: recovered },
+      }).eq("id", pending.rowId);
+      if (error) throw error;
+      if (transactionId) {
+        const { data: exists } = await supabase.from("trade_transactions").select("id").eq("deriv_transaction_id", transactionId).eq("transaction_type", "buy").maybeSingle();
+        if (!exists) {
+          const { error: txError } = await supabase.from("trade_transactions").insert({
+            user_id: userRef.current, session_id: pending.sessionId, contract_id: pending.rowId,
+            deriv_transaction_id: transactionId, transaction_type: "buy", amount: -pending.stake,
+            currency: currency, balance_after: Number.isFinite(Number(buy.balance_after)) ? Number(buy.balance_after) : balance,
+            details: { contract_id: contractId, proposal_id: pending.proposalId },
+          });
+          if (txError) throw txError;
+        }
+      }
+      if (timerRef.current) clearTimeout(timerRef.current);
+      pendingRef.current = null; rowRef.current = pending.rowId; contractRef.current = contractId;
+      setOpenContract(contractId); setBusy(false);
+      socketRef.current?.send(JSON.stringify({ proposal_open_contract: 1, contract_id: Number(contractId), subscribe: 1, req_id: OPEN_ID }));
+      setMessage("Trade open. Monitoring settlement.");
+    } catch (error) {
+      setMessage("Trade was bought, but persistence needs attention: " + (error instanceof Error ? error.message : "database error"));
+      stop("Trade persistence failed; automation stopped for safety.");
+    }
+  }
+
+  async function reconcileStatement(data: Record<string, any>) {
+    const pending = pendingRef.current;
+    if (!pending) return;
+    const rows = (data.statement?.transactions ?? []) as Array<Record<string, unknown>>;
+    const match = rows.find((tx) => {
+      const time = Number(tx.transaction_time), amount = Math.abs(Number(tx.amount));
+      const desc = String(tx.shortcode ?? "").toUpperCase();
+      return tx.action_type === "buy" && Number.isFinite(time) && time >= Math.floor(pending.sentAt / 1000) - 10 &&
+        Number.isFinite(amount) && Math.abs(amount - pending.stake) < 0.000001 && desc.includes(pending.contractType) && tx.contract_id != null;
+    });
+    if (match) {
+      await recordBuy({ contract_id: match.contract_id, transaction_id: match.transaction_id, buy_price: pending.price, balance_after: match.balance_after }, true);
+    } else {
+      pendingRef.current = null;
+      if (timerRef.current) clearTimeout(timerRef.current);
+      await createClient().from("trading_contracts").update({ status: "error", details: { reconciliation: "No matching buy found in Deriv statement." } }).eq("id", pending.rowId);
+      setBusy(false); setMessage("No matching buy was found in the Deriv statement. You may request a fresh signal.");
+    }
+  }
+
+  async function settle(contract: Record<string, unknown>) {
+    const id = String(contract.contract_id ?? "");
+    if (!id || settledRef.current.has(id) || !rowRef.current) return;
+    settledRef.current.add(id);
+    const result = riseFallResult(contract);
+    const profit = Number(contract.profit), payout = Number(contract.payout);
+    if (!Number.isFinite(profit)) { setMessage("Settlement profit is missing. Automation paused for reconciliation."); setRun(false); return; }
+    try {
+      const supabase = createClient();
+      const rowId = rowRef.current;
+      const { error } = await supabase.from("trading_contracts").update({
+        status: result, profit, payout: Number.isFinite(payout) ? payout : null,
+        entry_tick: contract.entry_spot == null ? null : String(contract.entry_spot),
+        exit_tick: contract.exit_spot == null ? null : String(contract.exit_spot),
+        settled_at: new Date().toISOString(), details: { settlement: contract, strategy_type: "rise_fall" },
+      }).eq("id", rowId);
+      if (error) throw error;
+      const { error: txError } = await supabase.from("trade_transactions").insert({
+        user_id: userRef.current, session_id: sessionRef.current || null, contract_id: rowId,
+        transaction_type: "settlement", amount: profit, currency, balance_after: balance,
+        details: { contract_id: id, direction: contractTypeDirection(contract), payout, profit, status: result },
+      });
+      if (txError) throw txError;
+      setLastResult(result); setOpenContract(""); contractRef.current = ""; rowRef.current = "";
+      profitRef.current += profit;
+      if (result === "lost") lossesRef.current += 1; else if (result === "won") lossesRef.current = 0;
+      if (configRef.current.target !== null && profitRef.current >= configRef.current.target) stop("Target profit reached.");
+      else if (configRef.current.stop !== null && profitRef.current <= -configRef.current.stop) stop("Stop loss reached.");
+      else if (lossesRef.current >= configRef.current.maxLosses) stop("Maximum consecutive losses reached.");
+      else if (runningRef.current) setMessage("Trade " + result + ". Waiting for a new completed-candle signal.");
+      else await closeSession("stopped", "Automation stopped by user.");
+    } catch (error) {
+      settledRef.current.delete(id); setRun(false);
+      setMessage("Settlement could not be saved. Automation stopped: " + (error instanceof Error ? error.message : "database error"));
+    }
+  }
+
+  function contractTypeDirection(contract: Record<string, unknown>) {
+    return String(contract.contract_type ?? "") === "PUT" ? "RISE" : "FALL";
+  }
+
+  async function closeSession(status: "stopped" | "completed" | "error", reason: string) {
+    if (!sessionRef.current) return;
+    const id = sessionRef.current; sessionRef.current = "";
+    await createClient().from("bot_sessions").update({
+      status, ended_at: new Date().toISOString(), end_balance: balance, stop_reason: reason,
+      metadata: { final_profit: profitRef.current, consecutive_losses: lossesRef.current },
+    }).eq("id", id);
+  }
+
+  function stop(reason: string) {
+    setRun(false); setPause(false); setMessage(reason);
+    if (!contractRef.current && !pendingRef.current) void closeSession("stopped", reason);
+  }
+
+  async function start() {
+    const amount = Number(stake), ticks = Number(duration), target = targetProfit === "" ? null : Number(targetProfit);
+    const stopAmount = stopLoss === "" ? null : Number(stopLoss), max = Number(maxLosses), account = accountRef.current;
+    if (!enabled || connection !== "connected" || !socketRef.current || !available || !account || !currency) { setMessage("Connect the selected Deriv account and verify contract availability first."); return; }
+    if (!Number.isFinite(amount) || amount < 0.35 || ![1, 5, 10].includes(ticks) || !Number.isSafeInteger(max) || max < 1 || max > 20 ||
+      (target !== null && (!Number.isFinite(target) || target <= 0)) || (stopAmount !== null && (!Number.isFinite(stopAmount) || stopAmount <= 0))) {
+      setMessage("Check stake, duration, target, stop loss, and consecutive-loss limit."); return;
+    }
+    if (!supportsRiseFallDuration(available, "RISE", ticks) || !supportsRiseFallDuration(available, "FALL", ticks)) { setMessage("Both Rise and Fall must support the selected tick duration."); return; }
+    if (balance === null || amount > balance) { setMessage("Stake is greater than the live account balance."); return; }
+    const real = account.account_type.toLowerCase().includes("real");
+    if (!window.confirm("Start Rise/Fall RSI + Bollinger strategy on " + (real ? "REAL" : "demo") + " account " + account.account_id + "?\n\n" +
+      (real ? "REAL MONEY WILL BE TRADED. " : "") + "Stake: " + amount + " " + currency + "\nDuration: " + ticks + " tick(s)\nStop after " + max + " consecutive losses.\nSignals require completed 2-minute candles.")) return;
+    configRef.current = { stake: amount, duration: ticks, target, stop: stopAmount, maxLosses: max };
+    lastSignalRef.current = signalEpoch; profitRef.current = 0; lossesRef.current = 0; setLastResult(null);
+    try {
+      await ensureSession(); setRun(true); setPause(false);
+      setMessage("RUN started. Waiting for a fresh confirmed RSI + Bollinger signal.");
+    } catch (error) { setMessage(error instanceof Error ? error.message : "Could not start Rise/Fall."); }
+  }
+
+  useEffect(() => { void loadAccounts(); return () => { if (timerRef.current) clearTimeout(timerRef.current); }; }, []);
+  useEffect(() => {
+    if (!enabled || !running || paused || signal === "WAIT" || !signalEpoch || signalEpoch <= lastSignalRef.current || busy || openContract || pendingRef.current) return;
+    lastDirectionRef.current = signal;
+    void requestTrade(signal, signalEpoch);
+  }, [enabled, running, paused, signal, signalEpoch, busy, openContract, symbol]);
+
+  return <aside className="h-fit space-y-3 rounded-xl border border-[var(--border)] bg-[var(--panel)] p-4 xl:sticky xl:top-4">
+    <div><p className="text-xs font-semibold uppercase tracking-wider text-[var(--muted)]">Rise/Fall execution</p><h3 className="mt-1 text-lg font-bold">Trading controls</h3></div>
+    <div className="flex items-center justify-between text-xs"><span>Account connection</span><strong>{connection}</strong></div>
+    <select aria-label="Deriv account" className="w-full rounded-lg border border-[var(--border)] bg-white px-3 py-2 text-sm" value={accountId} onChange={(event) => {
+      const id = event.target.value; setAccountId(id);
+      const selected = accounts.find((item) => item.account_id === id) ?? null;
+      accountRef.current = selected; setBalance(selected?.balance ?? null); setCurrency(selected?.currency ?? "");
+      setAvailable(null); void connect(id);
+    }}>
+      <option value="">Choose Deriv account</option>{accounts.map((item) => <option key={item.account_id} value={item.account_id}>{item.account_id} · {item.account_type}</option>)}
+    </select>
+    <button type="button" onClick={() => void connect()} disabled={!accountId || connection === "connecting" || running || Boolean(openContract) || Boolean(pendingRef.current)} className="w-full rounded-lg border border-[var(--border)] px-3 py-2 text-sm font-semibold disabled:opacity-50">Connect / refresh account</button>
+    <div className="rounded-lg bg-[var(--panel-soft)] p-3 text-xs">Balance: <strong>{balance === null ? "—" : balance.toFixed(2) + " " + currency}</strong><br/>Rise: {available?.rise ? "Available" : "Not verified"} · Fall: {available?.fall ? "Available" : "Not verified"}</div>
+    <label className="block text-sm font-medium">Stake<input className="mt-1 w-full rounded-lg border border-[var(--border)] bg-white px-3 py-2" type="number" min="0.35" step="0.01" value={stake} onChange={(event) => setStake(event.target.value)} disabled={running}/></label>
+    <label className="block text-sm font-medium">Duration<select className="mt-1 w-full rounded-lg border border-[var(--border)] bg-white px-3 py-2" value={duration} onChange={(event) => setDuration(event.target.value)} disabled={running}><option value="1">1 tick</option><option value="5">5 ticks</option><option value="10">10 ticks</option></select></label>
+    <label className="block text-sm font-medium">Target profit (optional)<input className="mt-1 w-full rounded-lg border border-[var(--border)] bg-white px-3 py-2" type="number" min="0.01" step="0.01" value={targetProfit} onChange={(event) => setTargetProfit(event.target.value)} disabled={running}/></label>
+    <label className="block text-sm font-medium">Stop loss (optional)<input className="mt-1 w-full rounded-lg border border-[var(--border)] bg-white px-3 py-2" type="number" min="0.01" step="0.01" value={stopLoss} onChange={(event) => setStopLoss(event.target.value)} disabled={running}/></label>
+    <label className="block text-sm font-medium">Stop after consecutive losses<select className="mt-1 w-full rounded-lg border border-[var(--border)] bg-white px-3 py-2" value={maxLosses} onChange={(event) => setMaxLosses(event.target.value)} disabled={running}>{[1,2,3,4,5,10,15,20].map((n) => <option key={n} value={n}>{n}</option>)}</select></label>
+    {!running ? <button type="button" onClick={() => void start()} disabled={!enabled || connection !== "connected" || !available?.rise || !available?.fall || Boolean(openContract) || Boolean(pendingRef.current)} className="w-full rounded-lg bg-emerald-600 px-4 py-3 font-bold text-white disabled:opacity-40">RUN</button> : <div className="flex gap-2">
+      <button type="button" onClick={() => setPause(!paused)} className="flex-1 rounded-lg border border-[var(--border)] px-3 py-3 font-semibold">{paused ? "RESUME" : "PAUSE"}</button>
+      <button type="button" onClick={() => stop("Automation stopped by user.")} className="flex-1 rounded-lg bg-rose-600 px-3 py-3 font-semibold text-white">STOP</button>
+    </div>}
+    {openContract && <p className="rounded-lg bg-sky-50 p-2 text-xs text-sky-900">Open Deriv contract: {openContract}. Waiting for settlement.</p>}
+    {lastResult && <p className="text-xs">Last result: <strong>{lastResult.toUpperCase()}</strong></p>}
+    <p role="status" className="rounded-lg border border-[var(--border)] p-3 text-xs leading-5">{message}</p>
+    <p className="text-[10px] leading-4 text-[var(--muted)]">One purchase at a time. A signal is consumed once per completed candle. After settlement, SEMA waits for a new candle signal. Uncertain buys are reconciled against the Deriv statement before another purchase.</p>
+  </aside>;
+}
