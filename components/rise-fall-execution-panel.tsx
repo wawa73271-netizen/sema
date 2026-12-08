@@ -81,6 +81,7 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, signalVers
   const openSubscriptionRef = useRef("");
   const openTradesRef = useRef(new Map<string, OpenRiseFallTrade>());
   const burstRemainingRef = useRef(0);
+  const burstStakeRef = useRef(0.35);
   const burstEpochRef = useRef(0);
   const burstDirectionRef = useRef<RiseFallDirection>("RISE");
   const lastSignalRef = useRef(0);
@@ -305,19 +306,19 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, signalVers
         onConnectionStatusChange("disconnected");
         if (intentionallyClosedSocketsRef.current.has(socket)) return;
         if (pendingRef.current) setMessage("Connection interrupted during purchase confirmation. Checking the account statement after reconnect; duplicate purchases are blocked.");
-        else if (contractRef.current) setMessage("Connection interrupted. Reconnecting to resume monitoring the open contract.");
+        else if (contractRef.current || openTradesRef.current.size > 0) setMessage("Connection interrupted. Reconnecting to resume monitoring open contracts.");
         else if (runningRef.current) setMessage("Connection interrupted. Reconnecting; the strategy is paused from submitting new purchases until recovery.");
-        if (runningRef.current || pendingRef.current || contractRef.current) scheduleReconnect(selectedId);
+        if (runningRef.current || pendingRef.current || contractRef.current || openTradesRef.current.size > 0) scheduleReconnect(selectedId);
       };
     } catch (error) {
       setConnection("error"); onConnectionStatusChange("error");
       setMessage(error instanceof Error ? error.message : "Could not connect to Deriv.");
-      if (isRecovery && (runningRef.current || pendingRef.current || contractRef.current)) scheduleReconnect(selectedId);
+      if (isRecovery && (runningRef.current || pendingRef.current || contractRef.current || openTradesRef.current.size > 0)) scheduleReconnect(selectedId);
     }
   }
 
   function scheduleReconnect(selectedId: string) {
-    if (reconnectTimerRef.current || !(runningRef.current || pendingRef.current || contractRef.current)) return;
+    if (reconnectTimerRef.current || !(runningRef.current || pendingRef.current || contractRef.current || openTradesRef.current.size > 0)) return;
     // Keep the active strategy intent and unresolved contract state intact.
     // After repeated failures, continue retrying at the capped interval rather
     // than silently converting a transient outage into a stopped strategy.
@@ -375,7 +376,8 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, signalVers
     try {
       setBusy(true);
       lastSignalRef.current = version;
-      const request = buildRiseFallProposal({ amount: config.stake, currency: account.currency, underlyingSymbol: symbol, duration: config.duration }, direction);
+      const orderStake = burstStakeRef.current || config.stake;
+      const request = buildRiseFallProposal({ amount: orderStake, currency: account.currency, underlyingSymbol: symbol, duration: config.duration }, direction);
       const sessionId = await ensureSession();
       if (!runningRef.current || pausedRef.current || socketRef.current !== socket || socket.readyState !== WebSocket.OPEN) { setBusy(false); await closeSession("stopped", "Strategy stopped before proposal request."); return; }
       const { error: eventError } = await createClient().from("strategy_events").insert({
@@ -414,12 +416,12 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, signalVers
       const contractType = direction === "RISE" ? "PUT" : "CALL";
       const { data: row, error } = await supabase.from("trading_contracts").insert({
         user_id: userRef.current, session_id: sessionRef.current, strategy_type: "rise_fall",
-        contract_type: contractType, underlying_symbol: symbol, stake: configRef.current.stake,
+        contract_type: contractType, underlying_symbol: symbol, stake: burstStakeRef.current || configRef.current.stake,
         currency: account.currency, status: "pending",
         details: { strategy: "rsi_bollinger_reversal", direction, proposal_id: id, quote_ask_price: price, signal_epoch: attempt.epoch, duration_ticks: configRef.current.duration, account_id: attempt.accountId, app_id: attempt.appId },
       }).select("id").single();
       if (error) throw error;
-      const pending: PendingTrade = { rowId: row.id, sessionId: attempt.sessionId, direction, contractType, stake: configRef.current.stake, duration: configRef.current.duration, appId: attempt.appId, accountId: attempt.accountId, proposalId: id, price, sentAt: Date.now() };
+      const pending: PendingTrade = { rowId: row.id, sessionId: attempt.sessionId, direction, contractType, stake: burstStakeRef.current || configRef.current.stake, duration: configRef.current.duration, appId: attempt.appId, accountId: attempt.accountId, proposalId: id, price, sentAt: Date.now() };
       if (!runningRef.current || pausedRef.current || signalEpochRef.current !== attempt.epoch || candleRemainingRef.current <= 5 || socketRef.current !== socket || socket.readyState !== WebSocket.OPEN) {
         await supabase.from("trading_contracts").update({ status: "error", details: { purchase_cancelled: "Strategy stopped, candle entry window closed, or connection changed before purchase." } }).eq("id", row.id);
         setBusy(false); return;
@@ -618,7 +620,7 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, signalVers
       setMessage("Check stake, duration, target, stop loss, and consecutive-loss limit."); return;
     }
     if (!available.rise || !available.fall) { setMessage("Rise and Fall are not both available on the selected market."); return; }
-    if (balance === null || amount > balance) { setMessage("Stake is greater than the live account balance."); return; }
+    if (balance === null || amount * 3 > balance) { setMessage("The account balance must cover the full 3-contract burst (three times the per-contract stake)."); return; }
     const real = account.account_type.toLowerCase().includes("real");
     if (!window.confirm("Start Rise/Fall RSI + Bollinger strategy on " + (real ? "REAL" : "demo") + " account " + account.account_id + "?\n\n" +
       (real ? "REAL MONEY WILL BE TRADED. " : "") + "Stake per contract: " + amount + " " + currency + "\nBurst: 3 contracts (up to " + (amount * 3).toFixed(2) + " " + currency + " per signal)\nStake 2 after a loss: " + nextAmount + " " + currency + "\nDuration: " + ticks + " tick(s)\nStop after " + max + " consecutive losses.\nAll 3 purchases must be sent within the same forming candle; no new purchase in the final 5 seconds. SEMA waits for all burst contracts to settle before another burst.")) return;
@@ -684,6 +686,7 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, signalVers
         signalVersion <= lastSignalRef.current || busy || openTradesRef.current.size > 0 || pendingRef.current || burstRemainingRef.current > 0) return;
     burstEpochRef.current = signalEpoch;
     burstDirectionRef.current = signal;
+    burstStakeRef.current = configRef.current.stake;
     burstRemainingRef.current = 2;
     void requestTrade(signal, signalEpoch, signalVersion);
   }, [enabled, running, paused, signal, signalEpoch, signalVersion, candleRemainingSeconds, busy, openContract, symbol]);
