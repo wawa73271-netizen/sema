@@ -2,7 +2,6 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { DERIV_PUBLIC_WS } from "@/lib/deriv";
-import { RiseFallExecutionPanel } from "@/components/rise-fall-execution-panel";
 
 type Candle = { time: number; open: number; high: number; low: number; close: number };
 type IndicatorPoint = { candle: Candle; rsi: number | null; middle: number | null; upper: number | null; lower: number | null };
@@ -151,8 +150,5 @@ export function RiseFallWorkspace({ symbol, connection, enabled }: Props) {
         {!enough && <p className="mt-4 rounded-lg bg-amber-50 p-3 text-xs text-amber-900">Collecting at least 34 completed 2-minute candles before RSI and Bollinger signals can be evaluated reliably. Current: {analysis.length}.</p>}
       </section>
     </div>
-    <aside className="h-fit space-y-4">
-      <RiseFallExecutionPanel symbol={symbol} signal={signal} signalEpoch={latest?.candle.time ?? 0} enabled={enabled}/>
-    </aside>
   </div>;
 }
