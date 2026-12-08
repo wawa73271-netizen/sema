@@ -66,6 +66,8 @@ export function RiseFallWorkspace({ symbol, connection, enabled, signalIntervalM
       return;
     }
     const socket = new WebSocket(DERIV_PUBLIC_WS);
+    let chartSubscriptionId = "";
+    let signalSubscriptionId = "";
     const parse = (items: Array<Record<string, unknown>>) => items.map((item) => ({
       time: Number(item.epoch),
       open: Number(item.open),
@@ -92,17 +94,31 @@ export function RiseFallWorkspace({ symbol, connection, enabled, signalIntervalM
       let data: Record<string, unknown>;
       try { data = JSON.parse(String(event.data)) as Record<string, unknown>; } catch { return; }
       if (data.error) return;
-      const requestId = Number(data.req_id);
+      const echoRequest = data.echo_req && typeof data.echo_req === "object" ? data.echo_req as Record<string, unknown> : {};
+      const requestId = Number(data.req_id ?? echoRequest.req_id);
+      const subscription = data.subscription && typeof data.subscription === "object" ? data.subscription as Record<string, unknown> : {};
+      const subscriptionId = String(subscription.id ?? "");
       if (data.msg_type === "candles" && Array.isArray(data.candles)) {
         const parsed = parse(data.candles as Array<Record<string, unknown>>);
-        if (requestId === 7101) setChartCandles(parsed);
-        if (requestId === 7102) setSignalCandles(parsed);
+        if (requestId === 7101) {
+          chartSubscriptionId = subscriptionId;
+          setChartCandles(parsed);
+        }
+        if (requestId === 7102) {
+          signalSubscriptionId = subscriptionId;
+          setSignalCandles(parsed);
+        }
       }
       if (data.msg_type === "ohlc" && data.ohlc && typeof data.ohlc === "object") {
         const parsed = parse([data.ohlc as Record<string, unknown>])[0];
         if (!parsed) return;
-        if (requestId === 7101) setChartCandles((current) => merge(current, [parsed]));
-        if (requestId === 7102) setSignalCandles((current) => merge(current, [parsed]));
+        const echoedGranularity = Number(echoRequest.granularity);
+        const isChartUpdate = requestId === 7101 || (subscriptionId && subscriptionId === chartSubscriptionId) ||
+          (!Number.isFinite(requestId) && echoedGranularity === chartGranularity);
+        const isSignalUpdate = requestId === 7102 || (subscriptionId && subscriptionId === signalSubscriptionId) ||
+          (!Number.isFinite(requestId) && echoedGranularity === signalGranularity);
+        if (isChartUpdate) setChartCandles((current) => merge(current, [parsed]));
+        if (isSignalUpdate) setSignalCandles((current) => merge(current, [parsed]));
       }
     };
     return () => socket.close();
