@@ -845,7 +845,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
           details: { recovered_from_open_contract_record: true, contract_id: contractId },
         });
       }
-      const side = open.contract_type === "DIGITODD" ? "DIGITODD" : "DIGITEVEN";
+      const side: DigitContractType = open.contract_type === "DIGITODD" ? "DIGITODD" : "DIGITEVEN";
       const trackedTrade = { automated: false, stake: Number(open.stake), side };
       openTradesRef.current.set(String(contractId), { rowId: open.id, sessionId: open.session_id, trade: trackedTrade, subscriptionId: null });
       sessionIdRef.current = open.session_id;
