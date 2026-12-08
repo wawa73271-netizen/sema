@@ -9,6 +9,7 @@ import {
   riseFallResult,
   supportsRiseFallDuration,
 } from "../lib/rise-fall-trading.ts";
+import { BuyAttemptGuard } from "../lib/deriv-trading.ts";
 
 const common = { amount: 0.35, currency: "USD", underlyingSymbol: "1HZ100V", duration: 1 };
 assert.equal(derivContractForDirection("RISE"), "PUT");
@@ -43,5 +44,20 @@ assert.equal(riseFallResult({ status: "won" }), "won");
 assert.equal(riseFallResult({ status: "lost" }), "lost");
 assert.equal(riseFallResult({ status: "sold" }), "sold");
 assert.equal(riseFallResult({ status: "expired" }), "expired");
+
+const guard = new BuyAttemptGuard();
+guard.begin();
+assert.equal(guard.currentState, "pending");
+assert.throws(() => guard.begin(), /unresolved/);
+guard.markUncertain();
+assert.equal(guard.currentState, "uncertain");
+assert.throws(() => guard.begin(), /unresolved/);
+guard.resolveUncertain(false);
+assert.equal(guard.currentState, "idle");
+guard.begin();
+guard.confirm();
+assert.equal(guard.currentState, "confirmed");
+guard.resetAfterSettlement();
+assert.equal(guard.currentState, "idle");
 
 process.stdout.write("Rise/Fall trading safety tests passed.\n");
