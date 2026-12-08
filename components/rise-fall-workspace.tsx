@@ -1,11 +1,12 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import type { TickPoint } from "@/lib/deriv";
+import { useEffect, useMemo, useState } from "react";
+import { DERIV_PUBLIC_WS, type TickPoint } from "@/lib/deriv";
+import { RiseFallExecutionPanel } from "@/components/rise-fall-execution-panel";
 
 type Candle = { time: number; open: number; high: number; low: number; close: number };
 type IndicatorPoint = { candle: Candle; rsi: number | null; middle: number | null; upper: number | null; lower: number | null };
-type Props = { ticks: TickPoint[]; symbol: string; connection: string };
+type Props = { ticks: TickPoint[]; symbol: string; connection: string; enabled: boolean };
 
 function buildCandles(ticks: TickPoint[]): Candle[] {
   const candles = new Map<number, Candle>();
@@ -68,12 +69,44 @@ function formatTime(epoch: number) {
   return new Date(epoch * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 }
 
-export function RiseFallWorkspace({ ticks, symbol, connection }: Props) {
-  const [stake, setStake] = useState("0.35");
-  const [duration, setDuration] = useState("1");
-  const [targetProfit, setTargetProfit] = useState("");
-  const [stopLoss, setStopLoss] = useState("");
-  const analysis = useMemo(() => { const candles = buildCandles(ticks); return calculateIndicators(candles.slice(0, -1)); }, [ticks]);
+export function RiseFallWorkspace({ ticks, symbol, connection, enabled }: Props) {
+  const [historyCandles, setHistoryCandles] = useState<Candle[]>([]);
+  useEffect(() => {
+    if (!symbol) { setHistoryCandles([]); return; }
+    const socket = new WebSocket(DERIV_PUBLIC_WS);
+    socket.onopen = () => socket.send(JSON.stringify({
+      ticks_history: symbol, count: 100, end: "latest", style: "candles",
+      granularity: 120, subscribe: 1, req_id: 7101,
+    }));
+    socket.onmessage = (event) => {
+      let data: Record<string, unknown>;
+      try { data = JSON.parse(String(event.data)) as Record<string, unknown>; } catch { return; }
+      if (data.error) return;
+      if (data.msg_type === "candles" && Array.isArray(data.candles)) {
+        const parsed = (data.candles as Array<Record<string, unknown>>).map((item) => ({
+          time: Number(item.epoch), open: Number(item.open), high: Number(item.high),
+          low: Number(item.low), close: Number(item.close),
+        })).filter((item) => Number.isFinite(item.time) && [item.open, item.high, item.low, item.close].every(Number.isFinite));
+        setHistoryCandles(parsed);
+      }
+      if (data.msg_type === "ohlc" && data.ohlc && typeof data.ohlc === "object") {
+        const item = data.ohlc as Record<string, unknown>;
+        const candle = { time: Number(item.epoch), open: Number(item.open), high: Number(item.high), low: Number(item.low), close: Number(item.close) };
+        if (![candle.time, candle.open, candle.high, candle.low, candle.close].every(Number.isFinite)) return;
+        setHistoryCandles((current) => {
+          const next = current.filter((entry) => entry.time !== candle.time);
+          next.push(candle);
+          return next.sort((a, b) => a.time - b.time).slice(-150);
+        });
+      }
+    };
+    return () => socket.close();
+  }, [symbol]);
+  const completedCandles = useMemo(
+    () => historyCandles.filter((candle) => candle.time + 120 <= Math.floor(Date.now() / 1000)),
+    [historyCandles],
+  );
+  const analysis = useMemo(() => calculateIndicators(completedCandles), [completedCandles]);
   const visible = analysis.slice(-60);
   const latest = analysis.at(-1);
   const previous = analysis.at(-2);
@@ -90,7 +123,6 @@ export function RiseFallWorkspace({ ticks, symbol, connection }: Props) {
   const prices = visible.flatMap((item) => [item.candle.low, item.candle.high, item.lower, item.upper].filter((value): value is number => value !== null));
   const min = prices.length ? Math.min(...prices) : 0;
   const max = prices.length ? Math.max(...prices) : 1;
-  const pricePath = pathFor(visible.map((item) => item.candle.close), min, max, 900, 250);
   const upperPath = pathFor(visible.map((item) => item.upper), min, max, 900, 250);
   const middlePath = pathFor(visible.map((item) => item.middle), min, max, 900, 250);
   const lowerPath = pathFor(visible.map((item) => item.lower), min, max, 900, 250);
@@ -108,10 +140,18 @@ export function RiseFallWorkspace({ ticks, symbol, connection }: Props) {
             <path d={upperPath} fill="none" stroke="#0ea5e9" strokeWidth="2" strokeDasharray="5 4"/>
             <path d={middlePath} fill="none" stroke="#64748b" strokeWidth="1.5"/>
             <path d={lowerPath} fill="none" stroke="#0ea5e9" strokeWidth="2" strokeDasharray="5 4"/>
-            <path d={pricePath} fill="none" stroke="#0f766e" strokeWidth="2.5" strokeLinejoin="round" strokeLinecap="round"/>
+            {visible.map((item, index) => {
+              const x = index * 900 / Math.max(1, visible.length - 1);
+              const y = (value: number) => 250 - ((value - min) / Math.max(0.0000001, max - min)) * 250;
+              const rising = item.candle.close >= item.candle.open;
+              return <g key={item.candle.time} stroke={rising ? "#059669" : "#e11d48"} fill={rising ? "#10b981" : "#fb7185"}>
+                <line x1={x} x2={x} y1={y(item.candle.high)} y2={y(item.candle.low)} strokeWidth="1.5"/>
+                <rect x={x - 3.5} y={Math.min(y(item.candle.open), y(item.candle.close))} width="7" height={Math.max(1.5, Math.abs(y(item.candle.open) - y(item.candle.close)))} strokeWidth="1"/>
+              </g>;
+            })}
           </svg> : <div className="grid h-56 place-items-center text-sm text-slate-500">Waiting for live tick history…</div>}
         </div>
-        <div className="mt-2 flex flex-wrap gap-4 text-xs text-[var(--muted)]"><span className="text-teal-700">— Price close</span><span className="text-sky-600">- - Bollinger upper/lower</span><span>— Middle band (SMA 20)</span></div>
+        <div className="mt-2 flex flex-wrap gap-4 text-xs text-[var(--muted)]"><span className="text-emerald-700">— OHLC candles</span><span className="text-sky-600">- - Bollinger upper/lower</span><span>— Middle band (SMA 20)</span></div>
         <div className="mt-5 flex items-center justify-between"><h3 className="font-semibold">RSI (14)</h3><span className="text-sm font-bold tabular-nums">{latest?.rsi === null || latest?.rsi === undefined ? "Collecting candles" : latest.rsi.toFixed(2)}</span></div>
         <div className="mt-2 overflow-hidden rounded-lg border border-[var(--border)] bg-white p-2">
           <svg viewBox="0 0 900 100" role="img" aria-label="Relative Strength Index" className="h-auto w-full">
@@ -128,17 +168,8 @@ export function RiseFallWorkspace({ ticks, symbol, connection }: Props) {
         {!enough && <p className="mt-4 rounded-lg bg-amber-50 p-3 text-xs text-amber-900">Collecting at least 34 completed 2-minute candles before RSI and Bollinger signals can be evaluated reliably. Current: {analysis.length}.</p>}
       </section>
     </div>
-    <aside className="h-fit space-y-4 rounded-xl border border-[var(--border)] bg-[var(--panel)] p-4 xl:sticky xl:top-4">
-      <div><p className="text-xs font-semibold uppercase tracking-wider text-[var(--muted)]">Rise/Fall trading sidebar</p><h2 className="mt-1 text-lg font-bold">Strategy controls</h2></div>
-      <div className={`rounded-lg p-3 ${signal === "RISE" ? "bg-emerald-50 text-emerald-900" : signal === "FALL" ? "bg-rose-50 text-rose-900" : "bg-amber-50 text-amber-900"}`}>
-        <p className="text-xs font-semibold uppercase tracking-wide">Indicator signal</p><p className="mt-1 text-2xl font-black">{signal}</p><p className="mt-1 text-xs">{!enough ? "Waiting for sufficient candle history" : signal === "WAIT" ? "Both-indicator entry conditions are not met" : "Both RSI and Bollinger conditions are met on the latest completed candle"}</p>
-      </div>
-      <label className="block text-sm font-medium">Stake (USD)<input className="mt-1 w-full rounded-lg border border-[var(--border)] bg-white px-3 py-2" type="number" min="0.35" step="0.01" value={stake} onChange={(event) => setStake(event.target.value)}/></label>
-      <label className="block text-sm font-medium">Contract duration<select className="mt-1 w-full rounded-lg border border-[var(--border)] bg-white px-3 py-2" value={duration} onChange={(event) => setDuration(event.target.value)}><option value="1">1 tick</option><option value="5">5 ticks</option><option value="10">10 ticks</option></select></label>
-      <label className="block text-sm font-medium">Target profit (optional)<input className="mt-1 w-full rounded-lg border border-[var(--border)] bg-white px-3 py-2" type="number" min="0.01" step="0.01" value={targetProfit} onChange={(event) => setTargetProfit(event.target.value)} placeholder="Not set"/></label>
-      <label className="block text-sm font-medium">Stop loss (optional)<input className="mt-1 w-full rounded-lg border border-[var(--border)] bg-white px-3 py-2" type="number" min="0.01" step="0.01" value={stopLoss} onChange={(event) => setStopLoss(event.target.value)} placeholder="Not set"/></label>
-      <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs leading-5 text-amber-900"><strong>Execution is not enabled yet.</strong> These controls are configuration previews only. Live Rise/Fall purchases remain disabled until Deriv contract support, persistence and settlement reconciliation are implemented and tested.</div>
-      <div className="border-t border-[var(--border)] pt-3 text-xs text-[var(--muted)]">Settings preview · stake {stake || "—"} · duration {duration} tick(s)</div>
+    <aside className="h-fit space-y-4">
+      <RiseFallExecutionPanel symbol={symbol} signal={signal} signalEpoch={latest?.candle.time ?? 0} enabled={enabled}/>
     </aside>
   </div>;
 }
