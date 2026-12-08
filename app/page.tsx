@@ -391,6 +391,11 @@ export default function Home() {
                 runCommand={riseFallRunCommand}
                 onExecutionUiStateChange={updateRiseFallExecutionUi}
                 onRunStateChange={setBotRunning}
+                onConnectionStatusChange={setDerivConnectionStatus}
+                onLoginStateChange={setIsLoggedIn}
+                onBalanceChange={(accountId, balance, currency, accountType) => setAccountBalance(
+                  accountId && accountType ? { accountId, balance, currency, accountType } : null,
+                )}
               />
             </div>
             {contractFamily !== "rise_fall" && <DerivAccountPanel
