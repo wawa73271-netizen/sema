@@ -196,6 +196,7 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, enabled }:
             if (timerRef.current) clearTimeout(timerRef.current);
             void createClient().from("trading_contracts").update({ status: "error", details: { buy_error: text } }).eq("id", pending.rowId);
             setBusy(false); setMessage("Deriv rejected the purchase: " + text);
+            if (!runningRef.current) void closeSession("stopped", "The pending purchase was rejected after the strategy stopped.");
           } else setMessage(text);
           return;
         }
@@ -393,6 +394,7 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, enabled }:
       if (timerRef.current) clearTimeout(timerRef.current);
       await createClient().from("trading_contracts").update({ status: "error", details: { reconciliation: "No matching buy found in Deriv statement." } }).eq("id", pending.rowId);
       setBusy(false); setMessage("No matching buy was found in the Deriv statement. You may request a fresh signal.");
+      if (!runningRef.current) await closeSession("stopped", "Statement reconciliation confirmed no purchase was made.");
     }
   }
 
