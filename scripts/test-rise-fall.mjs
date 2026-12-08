@@ -3,6 +3,7 @@ import {
   buildRiseFallBuy,
   buildRiseFallProposal,
   findMatchingRiseFallBuy,
+  hasRecentBuyAfterAttempt,
   derivContractForDirection,
   directionForDerivContract,
   isRiseFallContractSettled,
@@ -49,6 +50,8 @@ const statementRows = [
 assert.equal(findMatchingRiseFallBuy(statementRows, { contractType: "PUT", stake: 0.35, sentAtEpoch: 2000, currency: "USD" })?.contract_id, 11);
 assert.equal(findMatchingRiseFallBuy(statementRows, { contractType: "CALL", stake: 0.35, sentAtEpoch: 2000, currency: "USD" }), null);
 assert.equal(findMatchingRiseFallBuy(statementRows, { contractType: "PUT", stake: 0.35, sentAtEpoch: 1900, currency: "USD" }), null);
+assert.equal(hasRecentBuyAfterAttempt(statementRows, 2000), true);
+assert.equal(hasRecentBuyAfterAttempt(statementRows, 2300), false);
 assert.throws(() => buildRiseFallBuy("bad", 0.35), /proposal ID/);
 assert.throws(() => buildRiseFallBuy("proposal_123456", 0), /maximum price/);
 assert.deepEqual(buildRiseFallBuy("proposal_123456", 0.35), { buy: "proposal_123456", price: 0.35 });
