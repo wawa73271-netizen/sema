@@ -353,7 +353,8 @@ export default function Home() {
         </BotBuilderWorkspace>
         </div>
 
-        {contractFamily !== "rise_fall" && <div className="grid gap-4 xl:grid-cols-2">
+        {contractFamily !== "rise_fall" && <div className="space-y-4">
+        <div className="grid gap-4 xl:grid-cols-2">
           <section className="bot-support-panel">
             <h3 className="font-semibold text-slate-900">Trading account</h3>
             <DerivAccountPanel
@@ -390,7 +391,8 @@ export default function Home() {
         </div>
         <section className="bot-support-panel">
           <BotPersistencePanel disabled={botRunning} stake={stake} setStake={setStake} stake2={stake2} setStake2={setStake2} maxConsecutiveLosses={maxConsecutiveLosses} setMaxConsecutiveLosses={setMaxConsecutiveLosses} candleInterval={candleInterval} setCandleInterval={setCandleInterval} targetProfit={targetProfit} setTargetProfit={setTargetProfit} stopLoss={stopLoss} setStopLoss={setStopLoss} durationTicks={durationTicks} setDurationTicks={setDurationTicks} contractType={tradeSide} setContractType={setTradeSide} symbol={market.selectedSymbol} setSymbol={market.setSelectedSymbol} mode={mode} setMode={setMode} />
-        </section>}
+        </section>
+        </div>}
         </div>
       </div>
     </div>
