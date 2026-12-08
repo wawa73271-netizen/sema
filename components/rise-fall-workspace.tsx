@@ -295,10 +295,13 @@ export function RiseFallWorkspace({ symbol, markets, onMarketChange, marketChang
   const chartPrices = visible.flatMap((item) => [item.candle.low, item.candle.high, item.lower, item.upper].filter((value): value is number => value !== null));
   const min = chartPrices.length ? Math.min(...chartPrices) : 0;
   const max = chartPrices.length ? Math.max(...chartPrices) : 1;
-  const upperPath = pathFor(visible.map((item) => item.upper), min, max, 900, 250);
-  const middlePath = pathFor(visible.map((item) => item.middle), min, max, 900, 250);
-  const lowerPath = pathFor(visible.map((item) => item.lower), min, max, 900, 250);
-  const rsiPath = pathFor(visible.map((item) => item.rsi), 0, 100, 900, 100);
+  // Reserve a right-side live area so the forming candle is not clipped
+  // against the chart boundary and has visual room to develop tick by tick.
+  const plotWidth = 800;
+  const upperPath = pathFor(visible.map((item) => item.upper), min, max, plotWidth, 250);
+  const middlePath = pathFor(visible.map((item) => item.middle), min, max, plotWidth, 250);
+  const lowerPath = pathFor(visible.map((item) => item.lower), min, max, plotWidth, 250);
+  const rsiPath = pathFor(visible.map((item) => item.rsi), 0, 100, plotWidth, 100);
   return <div className="grid min-w-0 gap-4 xl:grid-cols-[minmax(0,1fr)_310px]">
     <div className="min-w-0 space-y-4">
       <section className="rounded-xl border border-[var(--border)] bg-[var(--panel)] p-4">
@@ -345,7 +348,7 @@ export function RiseFallWorkspace({ symbol, markets, onMarketChange, marketChang
             <path d={middlePath} fill="none" stroke="#64748b" strokeWidth="1.5"/>
             <path d={lowerPath} fill="none" stroke="#0ea5e9" strokeWidth="2" strokeDasharray="5 4"/>
             {visible.map((item, index) => {
-              const x = index * 900 / Math.max(1, visible.length - 1);
+              const x = index * plotWidth / Math.max(1, visible.length - 1);
               const y = (value: number) => 250 - ((value - min) / Math.max(0.0000001, max - min)) * 250;
               const rising = item.candle.close >= item.candle.open;
               return <g key={item.candle.time} stroke={rising ? "#059669" : "#e11d48"} fill={rising ? "#10b981" : "#fb7185"}>
