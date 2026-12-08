@@ -52,7 +52,7 @@ function formatTime(epoch: number) {
   return new Date(epoch * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 }
 
-export function RiseFallWorkspace({ ticks, symbol, connection, enabled }: Props) {
+export function RiseFallWorkspace({ symbol, connection, enabled }: Props) {
   const [historyCandles, setHistoryCandles] = useState<Candle[]>([]);
   useEffect(() => {
     if (!symbol) { setHistoryCandles([]); return; }
