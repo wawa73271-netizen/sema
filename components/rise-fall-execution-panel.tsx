@@ -57,6 +57,7 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, enabled }:
   const configRef = useRef({ stake: 0.35, duration: 1, target: null as number | null, stop: null as number | null, maxLosses: 2 });
   const settledRef = useRef(new Set<string>());
   const [busy, setBusy] = useState(false);
+  const [recoveryRequired, setRecoveryRequired] = useState(false);
 
   const setRun = useCallback((value: boolean) => { runningRef.current = value; setRunning(value); }, []);
   const setPause = useCallback((value: boolean) => { pausedRef.current = value; setPaused(value); }, []);
@@ -83,12 +84,35 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, enabled }:
       const saved = String(profile?.deriv_account_id ?? "");
       const chosen = parsed.find((item: Account) => item.account_id === saved);
       if (chosen) { setAccountId(chosen.account_id); accountRef.current = chosen; }
+      const { data: unresolved } = await supabase.from("trading_contracts")
+        .select("id,session_id,deriv_contract_id,contract_type,stake,currency,details,created_at,status")
+        .eq("user_id", user.id).eq("strategy_type", "rise_fall").in("status", ["pending", "open"])
+        .order("created_at", { ascending: false }).limit(1).maybeSingle();
+      if (unresolved) {
+        rowRef.current = unresolved.id; sessionRef.current = unresolved.session_id;
+        if (unresolved.status === "open" && unresolved.deriv_contract_id) {
+          contractRef.current = String(unresolved.deriv_contract_id);
+          setOpenContract(contractRef.current);
+          setMessage("An existing Rise/Fall contract needs settlement monitoring. Connect the account to resume monitoring.");
+        } else {
+          const details = (unresolved.details ?? {}) as Record<string, unknown>;
+          const contractType = unresolved.contract_type === "PUT" ? "PUT" : "CALL";
+          const direction = contractType === "PUT" ? "RISE" : "FALL";
+          pendingRef.current = {
+            rowId: unresolved.id, sessionId: unresolved.session_id, direction, contractType,
+            stake: Number(unresolved.stake), proposalId: String(details.proposal_id ?? ""),
+            price: Number(details.quote_ask_price ?? 0), sentAt: new Date(unresolved.created_at).getTime(),
+          };
+          setRecoveryRequired(true);
+          setMessage("A previous Rise/Fall purchase is unresolved. Reconnect to reconcile the Deriv statement before RUN.");
+        }
+      }
     } catch (error) { setMessage(error instanceof Error ? error.message : "Could not load accounts."); }
   }
 
   async function connect(selectedId = accountId) {
     if (!selectedId) { setMessage("Choose a Deriv account first."); return; }
-    if (runningRef.current || pendingRef.current || contractRef.current) { setMessage("Finish or safely reconcile the current Rise/Fall trade before reconnecting."); return; }
+    if (runningRef.current) { setMessage("Stop the Rise/Fall strategy before reconnecting."); return; }
     setConnection("connecting");
     try {
       const supabase = createClient();
@@ -117,6 +141,12 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, enabled }:
         socket.send(JSON.stringify({ balance: 1, subscribe: 1 }));
         socket.send(JSON.stringify({ contracts_for: symbol, req_id: CONTRACTS_ID }));
         setMessage("Connected. Checking Rise/Fall availability…");
+        if (contractRef.current) socket.send(JSON.stringify({ proposal_open_contract: 1, contract_id: Number(contractRef.current), subscribe: 1, req_id: OPEN_ID }));
+        if (pendingRef.current) {
+          setBusy(true);
+          const pending = pendingRef.current;
+          socket.send(JSON.stringify({ statement: 1, action_type: "buy", date_from: Math.max(0, Math.floor(pending.sentAt / 1000) - 10), description: 1, limit: 50, req_id: STATEMENT_ID }));
+        }
       };
       socket.onmessage = (event) => {
         if (socketRef.current !== socket) return;
@@ -165,10 +195,7 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, enabled }:
         if (socketRef.current !== socket) return;
         setConnection("disconnected");
         if (runningRef.current) stop("Deriv connection closed. Automation stopped.");
-        if (pendingRef.current) {
-          setMessage("Buy confirmation is unresolved. Reconnect and reconcile the statement before another purchase.");
-          if (pendingRef.current) socketRef.current = null;
-        }
+        if (pendingRef.current) setMessage("Buy confirmation is unresolved. Reconnect and reconcile the statement before another purchase.");
       };
     } catch (error) {
       setConnection("error"); setMessage(error instanceof Error ? error.message : "Could not connect to Deriv.");
@@ -239,6 +266,7 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, enabled }:
       if (timerRef.current) clearTimeout(timerRef.current);
       timerRef.current = setTimeout(() => {
         if (pendingRef.current !== pending) return;
+        if (socket.readyState !== WebSocket.OPEN) { setMessage("Buy is unresolved. Reconnect to check the Deriv statement; another purchase remains blocked."); return; }
         socket.send(JSON.stringify({ statement: 1, action_type: "buy", date_from: Math.max(0, Math.floor(pending.sentAt / 1000) - 10), description: 1, limit: 50, req_id: STATEMENT_ID }));
         setMessage("Buy response timed out. Checking Deriv statement; duplicate purchases are blocked.");
       }, 8000);
@@ -276,7 +304,7 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, enabled }:
         }
       }
       if (timerRef.current) clearTimeout(timerRef.current);
-      pendingRef.current = null; rowRef.current = pending.rowId; contractRef.current = contractId;
+      pendingRef.current = null; setRecoveryRequired(false); rowRef.current = pending.rowId; contractRef.current = contractId;
       setOpenContract(contractId); setBusy(false);
       socketRef.current?.send(JSON.stringify({ proposal_open_contract: 1, contract_id: Number(contractId), subscribe: 1, req_id: OPEN_ID }));
       setMessage("Trade open. Monitoring settlement.");
@@ -299,7 +327,7 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, enabled }:
     if (match) {
       await recordBuy({ contract_id: match.contract_id, transaction_id: match.transaction_id, buy_price: pending.price, balance_after: match.balance_after }, true);
     } else {
-      pendingRef.current = null;
+      pendingRef.current = null; setRecoveryRequired(false);
       if (timerRef.current) clearTimeout(timerRef.current);
       await createClient().from("trading_contracts").update({ status: "error", details: { reconciliation: "No matching buy found in Deriv statement." } }).eq("id", pending.rowId);
       setBusy(false); setMessage("No matching buy was found in the Deriv statement. You may request a fresh signal.");
@@ -400,19 +428,20 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, enabled }:
     }}>
       <option value="">Choose Deriv account</option>{accounts.map((item) => <option key={item.account_id} value={item.account_id}>{item.account_id} · {item.account_type}</option>)}
     </select>
-    <button type="button" onClick={() => void connect()} disabled={!accountId || connection === "connecting" || running || Boolean(openContract) || Boolean(pendingRef.current)} className="w-full rounded-lg border border-[var(--border)] px-3 py-2 text-sm font-semibold disabled:opacity-50">Connect / refresh account</button>
+    <button type="button" onClick={() => void connect()} disabled={!accountId || connection === "connecting" || running} className="w-full rounded-lg border border-[var(--border)] px-3 py-2 text-sm font-semibold disabled:opacity-50">Connect / refresh account</button>
     <div className="rounded-lg bg-[var(--panel-soft)] p-3 text-xs">Balance: <strong>{balance === null ? "—" : balance.toFixed(2) + " " + currency}</strong><br/>Rise: {available?.rise ? "Available" : "Not verified"} · Fall: {available?.fall ? "Available" : "Not verified"}</div>
     <label className="block text-sm font-medium">Stake<input className="mt-1 w-full rounded-lg border border-[var(--border)] bg-white px-3 py-2" type="number" min="0.35" step="0.01" value={stake} onChange={(event) => setStake(event.target.value)} disabled={running}/></label>
     <label className="block text-sm font-medium">Duration<select className="mt-1 w-full rounded-lg border border-[var(--border)] bg-white px-3 py-2" value={duration} onChange={(event) => setDuration(event.target.value)} disabled={running}><option value="1">1 tick</option><option value="5">5 ticks</option><option value="10">10 ticks</option></select></label>
     <label className="block text-sm font-medium">Target profit (optional)<input className="mt-1 w-full rounded-lg border border-[var(--border)] bg-white px-3 py-2" type="number" min="0.01" step="0.01" value={targetProfit} onChange={(event) => setTargetProfit(event.target.value)} disabled={running}/></label>
     <label className="block text-sm font-medium">Stop loss (optional)<input className="mt-1 w-full rounded-lg border border-[var(--border)] bg-white px-3 py-2" type="number" min="0.01" step="0.01" value={stopLoss} onChange={(event) => setStopLoss(event.target.value)} disabled={running}/></label>
     <label className="block text-sm font-medium">Stop after consecutive losses<select className="mt-1 w-full rounded-lg border border-[var(--border)] bg-white px-3 py-2" value={maxLosses} onChange={(event) => setMaxLosses(event.target.value)} disabled={running}>{[1,2,3,4,5,10,15,20].map((n) => <option key={n} value={n}>{n}</option>)}</select></label>
-    {!running ? <button type="button" onClick={() => void start()} disabled={!enabled || connection !== "connected" || !available?.rise || !available?.fall || Boolean(openContract) || Boolean(pendingRef.current)} className="w-full rounded-lg bg-emerald-600 px-4 py-3 font-bold text-white disabled:opacity-40">RUN</button> : <div className="flex gap-2">
+    {!running ? <button type="button" onClick={() => void start()} disabled={!enabled || connection !== "connected" || !available?.rise || !available?.fall || recoveryRequired || Boolean(openContract) || Boolean(pendingRef.current)} className="w-full rounded-lg bg-emerald-600 px-4 py-3 font-bold text-white disabled:opacity-40">RUN</button> : <div className="flex gap-2">
       <button type="button" onClick={() => { if (paused) { lastSignalRef.current = signalEpoch; setPause(false); setMessage("Resumed. Waiting for a fresh signal."); } else setPause(true); }} className="flex-1 rounded-lg border border-[var(--border)] px-3 py-3 font-semibold">{paused ? "RESUME" : "PAUSE"}</button>
       <button type="button" onClick={() => stop("Automation stopped by user.")} className="flex-1 rounded-lg bg-rose-600 px-3 py-3 font-semibold text-white">STOP</button>
     </div>}
     {openContract && <p className="rounded-lg bg-sky-50 p-2 text-xs text-sky-900">Open Deriv contract: {openContract}. Waiting for settlement.</p>}
     {lastResult && <p className="text-xs">Last result: <strong>{lastResult.toUpperCase()}</strong></p>}
+    {recoveryRequired && <p className="rounded-lg border border-amber-300 bg-amber-50 p-2 text-xs text-amber-900">RUN is locked until the previous buy is reconciled.</p>}
     <p role="status" className="rounded-lg border border-[var(--border)] p-3 text-xs leading-5">{message}</p>
     <p className="text-[10px] leading-4 text-[var(--muted)]">One purchase at a time. A signal is consumed once per completed candle. After settlement, SEMA waits for a new candle signal. Uncertain buys are reconciled against the Deriv statement before another purchase.</p>
   </aside>;
