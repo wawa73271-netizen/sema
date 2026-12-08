@@ -436,7 +436,7 @@ export default function Home() {
           </section>
           <section className="bot-support-panel">
             <h3 className="font-semibold text-slate-900">Before you run the bot</h3>
-            <p className="mt-1 text-xs text-slate-600">{contractFamily === "rise_fall" ? "RSI 14 and Bollinger Bands 20, 2σ use completed 2-minute candles." : "Strategy watches the last 1,000 ticks and waits for a signal."}</p>
+            <p className="mt-1 text-xs text-slate-600">{contractFamily === "rise_fall" ? "RSI 14 + Bollinger 20, 2σ evaluate live " + candleInterval + "-minute forming candles. The chart opens at 2 minutes and can be changed independently." : "Strategy watches the last 1,000 ticks and waits for a signal."}</p>
             <p className="mt-3 rounded bg-amber-50 p-2 text-xs text-amber-900">Check your stake and limits before starting. The bot stops at your selected consecutive-loss limit or if your balance is too low. You’ll confirm before any real-money run.</p>
             <p className="mt-3 text-xs text-slate-600">The bot stops if you disconnect or reload the page.</p>
           </section>
