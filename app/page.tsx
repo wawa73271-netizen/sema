@@ -431,7 +431,7 @@ export default function Home() {
       <RiseFallWorkspace
         symbol={market.selectedSymbol}
         connection={market.connection}
-        enabled={activeTab === "rise-fall" || (activeTab === "bot-builder" && contractFamily === "rise_fall")}
+        enabled={contractFamily === "rise_fall"}
         onAnalysisUpdate={updateRiseFallAnalysis}
       />
     </div>
