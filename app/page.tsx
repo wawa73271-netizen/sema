@@ -46,11 +46,11 @@ export default function Home() {
   const [botRunning, setBotRunning] = useState(false);
   const [executionUi, setExecutionUi] = useState<ExecutionUiState>(EMPTY_EXECUTION_STATE);
   const [riseFallExecutionUi, setRiseFallExecutionUi] = useState<ExecutionUiState>(EMPTY_EXECUTION_STATE);
-  const [riseFallAnalysis, setRiseFallAnalysis] = useState<{ signal: "RISE" | "FALL" | null; completedCandles: number }>({ signal: null, completedCandles: 0 });
+  const [riseFallAnalysis, setRiseFallAnalysis] = useState<{ signal: "RISE" | "FALL" | null; signalEpoch: number; completedCandles: number }>({ signal: null, signalEpoch: 0, completedCandles: 0 });
   const [loginError, setLoginError] = useState("");
   const updateExecutionUi = useCallback((state: ExecutionUiState) => setExecutionUi(state), []);
   const updateRiseFallExecutionUi = useCallback((state: ExecutionUiState) => setRiseFallExecutionUi(state), []);
-  const updateRiseFallAnalysis = useCallback((signal: "RISE" | "FALL" | null, completedCandles: number) => setRiseFallAnalysis({ signal, completedCandles }), []);
+  const updateRiseFallAnalysis = useCallback((signal: "RISE" | "FALL" | null, signalEpoch: number, completedCandles: number) => setRiseFallAnalysis({ signal, signalEpoch, completedCandles }), []);
   const issueRunAction = useCallback((action: RunCommand["action"]) => setRunCommand((current) => ({ id: (current?.id ?? 0) + 1, action })), []);
   const issueRiseFallRunAction = useCallback((action: RunCommand["action"]) => setRiseFallRunCommand((current) => ({ id: (current?.id ?? 0) + 1, action })), []);
   const showAccountPicker = useCallback(() => setActiveTab("bot-builder"), []);
@@ -374,7 +374,7 @@ export default function Home() {
               <RiseFallExecutionPanel
                 symbol={market.selectedSymbol}
                 signal={riseFallAnalysis.signal ?? "WAIT"}
-                signalEpoch={Number(riseFallAnalysis.completedCandles)}
+                signalEpoch={riseFallAnalysis.signalEpoch}
                 enabled={contractFamily === "rise_fall"}
                 stake={stake}
                 stake2={stake2}
