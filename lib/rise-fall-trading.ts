@@ -85,8 +85,28 @@ export function buildRiseFallBuy(proposalId: string, maximumPrice: number) {
   return { buy: proposalId, price: maximumPrice };
 }
 
+export function findMatchingRiseFallBuy(
+  transactions: Array<Record<string, unknown>>,
+  input: { contractType: RiseFallContractType; stake: number; sentAtEpoch: number; currency?: string },
+): Record<string, unknown> | null {
+  return transactions.find((tx) => {
+    const time = Number(tx.transaction_time);
+    const amount = Math.abs(Number(tx.amount));
+    const shortcode = String(tx.shortcode ?? "").toUpperCase();
+    const currencyMatches = !input.currency || !tx.currency || String(tx.currency).toUpperCase() === input.currency.toUpperCase();
+    return tx.action_type === "buy" && Number.isFinite(time) &&
+      time >= input.sentAtEpoch - 10 && time <= input.sentAtEpoch + 60 &&
+      Number.isFinite(amount) && Math.abs(amount - input.stake) < 0.000001 &&
+      shortcode.includes(input.contractType) && tx.contract_id != null && currencyMatches;
+  }) ?? null;
+}
+
+function apiFlag(value: unknown): boolean {
+  return value === true || value === 1 || value === "1";
+}
+
 export function isRiseFallContractSettled(contract: Record<string, unknown>): boolean {
-  return contract.is_sold === true || contract.is_expired === true ||
+  return apiFlag(contract.is_sold) || apiFlag(contract.is_expired) ||
     contract.status === "won" || contract.status === "lost" ||
     contract.status === "sold" || contract.status === "expired";
 }
@@ -94,6 +114,6 @@ export function isRiseFallContractSettled(contract: Record<string, unknown>): bo
 export function riseFallResult(contract: Record<string, unknown>): "won" | "lost" | "sold" | "expired" {
   if (contract.status === "won" || Number(contract.is_won) === 1) return "won";
   if (contract.status === "lost" || Number(contract.is_lost) === 1) return "lost";
-  if (contract.status === "sold" || contract.is_sold === true) return "sold";
+  if (contract.status === "sold" || apiFlag(contract.is_sold)) return "sold";
   return "expired";
 }
