@@ -5,7 +5,7 @@ import { DERIV_PUBLIC_WS } from "@/lib/deriv";
 
 type Candle = { time: number; open: number; high: number; low: number; close: number };
 type IndicatorPoint = { candle: Candle; rsi: number | null; middle: number | null; upper: number | null; lower: number | null };
-type Props = { symbol: string; connection: string; enabled: boolean };
+type Props = { symbol: string; connection: string; enabled: boolean; onAnalysisUpdate: (signal: "RISE" | "FALL" | null, completedCandles: number) => void };
 
 function calculateRsi(closes: number[], period = 14): Array<number | null> {
   const result: Array<number | null> = Array(closes.length).fill(null);
@@ -51,7 +51,7 @@ function formatTime(epoch: number) {
   return new Date(epoch * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 }
 
-export function RiseFallWorkspace({ symbol, connection, enabled }: Props) {
+export function RiseFallWorkspace({ symbol, connection, enabled, onAnalysisUpdate }: Props) {
   const [historyCandles, setHistoryCandles] = useState<Candle[]>([]);
   useEffect(() => {
     if (!enabled || !symbol) { setHistoryCandles([]); return; }
@@ -102,6 +102,9 @@ export function RiseFallWorkspace({ symbol, connection, enabled }: Props) {
     previous.candle.high >= previous.upper && latest.middle !== null &&
     latest.candle.close < latest.upper! && latest.candle.close > latest.lower!);
   const signal = !enough ? "WAIT" : riseSignal ? "RISE" : fallSignal ? "FALL" : "WAIT";
+  useEffect(() => {
+    onAnalysisUpdate(signal === "WAIT" ? null : signal, analysis.length);
+  }, [signal, analysis.length, onAnalysisUpdate]);
   const prices = visible.flatMap((item) => [item.candle.low, item.candle.high, item.lower, item.upper].filter((value): value is number => value !== null));
   const min = prices.length ? Math.min(...prices) : 0;
   const max = prices.length ? Math.max(...prices) : 1;
