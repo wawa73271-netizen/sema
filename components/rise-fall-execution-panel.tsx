@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import {
-  buildRiseFallBuy, buildRiseFallProposal, isRiseFallContractSettled,
+  buildRiseFallBuy, buildRiseFallProposal, findMatchingRiseFallBuy, isRiseFallContractSettled,
   parseAvailableRiseFallContracts, riseFallResult, supportsRiseFallDuration,
   type AvailableRiseFallContracts, type RiseFallDirection,
 } from "@/lib/rise-fall-trading";
@@ -381,11 +381,10 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, enabled }:
     const pending = pendingRef.current;
     if (!pending) return;
     const rows = data.statement?.transactions ?? [];
-    const match = rows.find((tx) => {
-      const time = Number(tx.transaction_time), amount = Math.abs(Number(tx.amount));
-      const desc = String(tx.shortcode ?? "").toUpperCase();
-      return tx.action_type === "buy" && Number.isFinite(time) && time >= Math.floor(pending.sentAt / 1000) - 10 &&
-        Number.isFinite(amount) && Math.abs(amount - pending.stake) < 0.000001 && desc.includes(pending.contractType) && tx.contract_id != null;
+    const pendingCurrency = accountRef.current?.currency ?? currency;
+    const match = findMatchingRiseFallBuy(rows, {
+      contractType: pending.contractType, stake: pending.stake,
+      sentAtEpoch: Math.floor(pending.sentAt / 1000), currency: pendingCurrency,
     });
     if (match) {
       await recordBuy({ contract_id: match.contract_id, transaction_id: match.transaction_id, buy_price: pending.price, balance_after: match.balance_after }, true);
