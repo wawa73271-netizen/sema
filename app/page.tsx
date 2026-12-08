@@ -159,7 +159,7 @@ export default function Home() {
     </header>
 
     <nav aria-label="Main navigation" className="mt-6 flex w-full gap-2 rounded-xl border border-[var(--border)] bg-[var(--panel)] p-1 sm:w-fit">
-      {(["analyzer", "bot-builder", "rise-fall"] as const).map((tab) => <button key={tab} type="button" disabled={botRunning && tab === "rise-fall" && contractFamily !== "rise_fall"} onClick={() => { if (tab === "rise-fall") { setContractFamily("rise_fall"); setRunCommand((current) => ({ id: (current?.id ?? 0) + 1, action: "stop" })); setRiseFallRunCommand((current) => ({ id: (current?.id ?? 0) + 1, action: "stop" })); } setActiveTab(tab); }}
+      {(["analyzer", "bot-builder", "rise-fall"] as const).map((tab) => <button key={tab} type="button" disabled={botRunning && tab === "rise-fall" && contractFamily !== "rise_fall"} onClick={() => { if (tab === "rise-fall" && contractFamily !== "rise_fall") { setContractFamily("rise_fall"); setRunCommand((current) => ({ id: (current?.id ?? 0) + 1, action: "stop" })); setRiseFallRunCommand((current) => ({ id: (current?.id ?? 0) + 1, action: "stop" })); } setActiveTab(tab); }}
         aria-current={activeTab === tab ? "page" : undefined}
         className={`rounded-lg px-5 py-3 text-sm font-semibold transition ${activeTab === tab ? "bg-emerald-600 text-white shadow-sm" : "text-slate-600 hover:bg-slate-100 hover:text-slate-950"}`}>
         {tab === "analyzer" ? "Analyzer" : tab === "bot-builder" ? "Bot Builder" : "Rise/Fall"}
