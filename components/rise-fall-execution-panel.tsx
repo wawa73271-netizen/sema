@@ -539,7 +539,6 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, enabled, s
 
   return <div className="space-y-3">
     <div className="flex items-center justify-between text-xs"><span>Account connection</span><strong>{connection}</strong></div>
-    <div className="flex items-center justify-between text-xs"><span>Account connection</span><strong>{connection}</strong></div>
     <select aria-label="Deriv account" className="w-full rounded-lg border border-[var(--border)] bg-white px-3 py-2 text-sm" value={accountId} onChange={(event) => {
       const id = event.target.value; setAccountId(id);
       const selected = accounts.find((item) => item.account_id === id) ?? null;
