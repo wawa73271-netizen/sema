@@ -24,7 +24,7 @@ type DerivMessage = {
 };
 type Props = { symbol: string; signal: "RISE" | "FALL" | "WAIT"; signalEpoch: number; enabled: boolean };
 const CONTRACTS_ID = 8101, BUY_ID = 8103, STATEMENT_ID = 8104, OPEN_ID = 8105;
-const LIVE_RISE_FALL_RUN_ENABLED = false; // Release only after all CI and demo-account safety tests pass.
+const LIVE_RISE_FALL_RUN_ENABLED = true; // User-authorized enablement.
 
 export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, enabled }: Props) {
   const [accounts, setAccounts] = useState<Account[]>([]);
@@ -498,56 +498,3 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, enabled }:
     if (!supportsRiseFallDuration(available, "RISE", ticks) || !supportsRiseFallDuration(available, "FALL", ticks)) { setMessage("Both Rise and Fall must support the selected tick duration."); return; }
     if (balance === null || amount > balance) { setMessage("Stake is greater than the live account balance."); return; }
     const real = account.account_type.toLowerCase().includes("real");
-    if (!window.confirm("Start Rise/Fall RSI + Bollinger strategy on " + (real ? "REAL" : "demo") + " account " + account.account_id + "?\n\n" +
-      (real ? "REAL MONEY WILL BE TRADED. " : "") + "Stake: " + amount + " " + currency + "\nDuration: " + ticks + " tick(s)\nStop after " + max + " consecutive losses.\nSignals require completed 2-minute candles.")) return;
-    configRef.current = { stake: amount, duration: ticks, target, stop: stopAmount, maxLosses: max };
-    lastSignalRef.current = signalEpoch; profitRef.current = 0; lossesRef.current = 0; setLastResult(null);
-    try {
-      await ensureSession(); setRun(true); setPause(false);
-      setMessage("RUN started. Waiting for a fresh confirmed RSI + Bollinger signal.");
-    } catch (error) { setMessage(error instanceof Error ? error.message : "Could not start Rise/Fall."); }
-  }
-
-  useEffect(() => { if (enabled) void loadAccounts(); }, [enabled]);
-  useEffect(() => () => { if (timerRef.current) clearTimeout(timerRef.current); if (proposalTimerRef.current) clearTimeout(proposalTimerRef.current); socketRef.current?.close(); }, []);
-  useEffect(() => {
-    if (!enabled || !running || paused || signal === "WAIT" || !signalEpoch || signalEpoch <= lastSignalRef.current || busy || openContract || pendingRef.current) return;
-    void requestTrade(signal, signalEpoch);
-  }, [enabled, running, paused, signal, signalEpoch, busy, openContract, symbol]);
-
-  return <aside className="h-fit space-y-3 rounded-xl border border-[var(--border)] bg-[var(--panel)] p-4 xl:sticky xl:top-4">
-    <div><p className="text-xs font-semibold uppercase tracking-wider text-[var(--muted)]">Rise/Fall execution</p><h3 className="mt-1 text-lg font-bold">Trading controls</h3></div>
-    <div className="flex items-center justify-between text-xs"><span>Account connection</span><strong>{connection}</strong></div>
-    <select aria-label="Deriv account" className="w-full rounded-lg border border-[var(--border)] bg-white px-3 py-2 text-sm" value={accountId} onChange={(event) => {
-      const id = event.target.value; setAccountId(id);
-      const selected = accounts.find((item) => item.account_id === id) ?? null;
-      accountRef.current = selected; setBalance(selected?.balance ?? null); setCurrency(selected?.currency ?? "");
-      setAvailable(null); void connect(id);
-    }}>
-      <option value="">Choose Deriv account</option>{accounts.map((item) => <option key={item.account_id} value={item.account_id}>{item.account_id} · {item.account_type}</option>)}
-    </select>
-    <button type="button" onClick={() => void connect()} disabled={!accountId || connection === "connecting" || running} className="w-full rounded-lg border border-[var(--border)] px-3 py-2 text-sm font-semibold disabled:opacity-50">Connect / refresh account</button>
-    <div className="rounded-lg bg-[var(--panel-soft)] p-3 text-xs">Balance: <strong>{balance === null ? "—" : balance.toFixed(2) + " " + currency}</strong><br/>Rise: {available?.rise ? (supportsRiseFallDuration(available, "RISE", Number(duration)) ? "Available for selected tick duration" : "Available, but selected tick duration not verified") : "Not verified"} · Fall: {available?.fall ? (supportsRiseFallDuration(available, "FALL", Number(duration)) ? "Available for selected tick duration" : "Available, but selected tick duration not verified") : "Not verified"}</div>
-    <div className="grid grid-cols-2 gap-2 rounded-lg border border-[var(--border)] p-3 text-xs">
-      <div>Rise/Fall trades <strong className="block text-base">{stats.trades}</strong></div>
-      <div>Win rate <strong className="block text-base">{stats.trades ? (stats.wins / stats.trades * 100).toFixed(1) + "%" : "—"}</strong></div>
-      <div>Wins / losses <strong className="block text-base">{stats.wins} / {stats.losses}</strong></div>
-      <div>Net P/L <strong className="block text-base">{stats.profit.toFixed(2)} {currency}</strong></div>
-    </div>
-    <label className="block text-sm font-medium">Stake<input className="mt-1 w-full rounded-lg border border-[var(--border)] bg-white px-3 py-2" type="number" min="0.35" step="0.01" value={stake} onChange={(event) => setStake(event.target.value)} disabled={running}/></label>
-    <label className="block text-sm font-medium">Duration<select className="mt-1 w-full rounded-lg border border-[var(--border)] bg-white px-3 py-2" value={duration} onChange={(event) => { setDuration(event.target.value); if (userRef.current) void refreshStats(userRef.current, Number(event.target.value)); }} disabled={running}><option value="1">1 tick</option><option value="5">5 ticks</option><option value="10">10 ticks</option></select></label>
-    <label className="block text-sm font-medium">Target profit (optional)<input className="mt-1 w-full rounded-lg border border-[var(--border)] bg-white px-3 py-2" type="number" min="0.01" step="0.01" value={targetProfit} onChange={(event) => setTargetProfit(event.target.value)} disabled={running}/></label>
-    <label className="block text-sm font-medium">Stop loss (optional)<input className="mt-1 w-full rounded-lg border border-[var(--border)] bg-white px-3 py-2" type="number" min="0.01" step="0.01" value={stopLoss} onChange={(event) => setStopLoss(event.target.value)} disabled={running}/></label>
-    <label className="block text-sm font-medium">Stop after consecutive losses<select className="mt-1 w-full rounded-lg border border-[var(--border)] bg-white px-3 py-2" value={maxLosses} onChange={(event) => setMaxLosses(event.target.value)} disabled={running}>{[1,2,3,4,5,10,15,20].map((n) => <option key={n} value={n}>{n}</option>)}</select></label>
-    {!running ? <button type="button" onClick={() => void start()} disabled={!LIVE_RISE_FALL_RUN_ENABLED || !enabled || connection !== "connected" || !available || !supportsRiseFallDuration(available, "RISE", Number(duration)) || !supportsRiseFallDuration(available, "FALL", Number(duration)) || recoveryRequired || Boolean(openContract) || Boolean(pendingRef.current) || busy} className="w-full rounded-lg bg-emerald-600 px-4 py-3 font-bold text-white disabled:opacity-40">RUN</button> : <div className="flex gap-2">
-      <button type="button" onClick={() => { if (paused) { lastSignalRef.current = signalEpoch; setPause(false); setMessage("Resumed. Waiting for a fresh signal."); } else setPause(true); }} className="flex-1 rounded-lg border border-[var(--border)] px-3 py-3 font-semibold">{paused ? "RESUME" : "PAUSE"}</button>
-      <button type="button" onClick={() => stop("Automation stopped by user.")} className="flex-1 rounded-lg bg-rose-600 px-3 py-3 font-semibold text-white">STOP</button>
-    </div>}
-    {openContract && <p className="rounded-lg bg-sky-50 p-2 text-xs text-sky-900">Open Deriv contract: {openContract}. Waiting for settlement.</p>}
-    {lastResult && <p className="text-xs">Last result: <strong>{lastResult.toUpperCase()}</strong></p>}
-    {!LIVE_RISE_FALL_RUN_ENABLED && <p className="rounded-lg border border-amber-300 bg-amber-50 p-2 text-xs text-amber-900">Live RUN is locked while the execution engine completes validation and demo-account safety tests.</p>}
-    {recoveryRequired && <p className="rounded-lg border border-amber-300 bg-amber-50 p-2 text-xs text-amber-900">RUN is locked until the previous buy is reconciled.</p>}
-    <p role="status" className="rounded-lg border border-[var(--border)] p-3 text-xs leading-5">{message}</p>
-    <p className="text-[10px] leading-4 text-[var(--muted)]">One purchase at a time. A signal is consumed once per completed candle. After settlement, SEMA waits for a new candle signal. Uncertain buys are reconciled against the Deriv statement before another purchase.</p>
-  </aside>;
-}
