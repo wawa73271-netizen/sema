@@ -40,7 +40,6 @@ type Props = {
   onRunStateChange: (running: boolean) => void;
 };
 const CONTRACTS_ID = 8101, BUY_ID = 8103, STATEMENT_ID = 8104, OPEN_ID = 8105;
-const LIVE_RISE_FALL_RUN_ENABLED = true; // Enabled at the user's explicit request.
 
 export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, enabled, stake, stake2, durationTicks, targetProfit, stopLoss, maxConsecutiveLosses, runCommand, onExecutionUiStateChange, onRunStateChange }: Props) {
   const [accounts, setAccounts] = useState<Account[]>([]);
@@ -513,10 +512,14 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, enabled, s
   };
 
   useEffect(() => {
+    if (!enabled) {
+      if (runCommand) lastCommandIdRef.current = runCommand.id;
+      return;
+    }
     if (!runCommand || runCommand.id === lastCommandIdRef.current) return;
     lastCommandIdRef.current = runCommand.id;
     commandHandlersRef.current[runCommand.action]();
-  }, [runCommand]);
+  }, [enabled, runCommand]);
 
   useEffect(() => {
     onExecutionUiStateChange({
