@@ -20,6 +20,7 @@ type DerivMessage = {
   buy?: Record<string, unknown>;
   statement?: { transactions?: Array<Record<string, unknown>> };
   proposal_open_contract?: Record<string, unknown>;
+  subscription?: { id?: string | number };
 };
 type Props = { symbol: string; signal: "RISE" | "FALL" | "WAIT"; signalEpoch: number; enabled: boolean };
 const CONTRACTS_ID = 8101, BUY_ID = 8103, STATEMENT_ID = 8104, OPEN_ID = 8105;
@@ -50,6 +51,7 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, enabled }:
   const pendingRef = useRef<PendingTrade | null>(null);
   const rowRef = useRef("");
   const contractRef = useRef("");
+  const openSubscriptionRef = useRef("");
   const lastSignalRef = useRef(0);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const proposalTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -224,6 +226,7 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, enabled }:
         if (data.msg_type === "proposal_open_contract" && data.proposal_open_contract) {
           const contract = data.proposal_open_contract;
           const id = String(contract.contract_id ?? "");
+          if (id && id === contractRef.current && data.subscription?.id != null) openSubscriptionRef.current = String(data.subscription.id);
           if (id && id === contractRef.current && isRiseFallContractSettled(contract)) void settle(contract);
         }
       };
@@ -429,6 +432,8 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, enabled }:
         });
         if (txError) throw txError;
       }
+      if (openSubscriptionRef.current) socketRef.current?.send(JSON.stringify({ forget: openSubscriptionRef.current }));
+      openSubscriptionRef.current = "";
       setLastResult(result); setOpenContract(""); contractRef.current = ""; rowRef.current = "";
       profitRef.current += profit;
       if (result === "lost") lossesRef.current += 1; else if (result === "won") lossesRef.current = 0;
@@ -450,11 +455,13 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, enabled }:
 
   async function closeSession(status: "stopped" | "completed" | "error", reason: string) {
     if (!sessionRef.current) return;
-    const id = sessionRef.current; sessionRef.current = "";
-    await createClient().from("bot_sessions").update({
+    const id = sessionRef.current;
+    const { error } = await createClient().from("bot_sessions").update({
       status, ended_at: new Date().toISOString(), end_balance: balance, stop_reason: reason,
       metadata: { final_profit: profitRef.current, consecutive_losses: lossesRef.current },
     }).eq("id", id);
+    if (error) { setMessage("Could not save the Rise/Fall session status: " + error.message); return; }
+    sessionRef.current = "";
   }
 
   function stop(reason: string) {
