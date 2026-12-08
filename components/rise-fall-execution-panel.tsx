@@ -292,17 +292,21 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, enabled }:
         purchased_at: new Date().toISOString(), details: { proposal_id: pending.proposalId, direction: pending.direction, recovered_from_statement: recovered },
       }).eq("id", pending.rowId);
       if (error) throw error;
+      let alreadyRecorded = false;
       if (transactionId) {
-        const { data: exists } = await supabase.from("trade_transactions").select("id").eq("deriv_transaction_id", transactionId).eq("transaction_type", "buy").maybeSingle();
-        if (!exists) {
-          const { error: txError } = await supabase.from("trade_transactions").insert({
-            user_id: userRef.current, session_id: pending.sessionId, contract_id: pending.rowId,
-            deriv_transaction_id: transactionId, transaction_type: "buy", amount: -pending.stake,
-            currency: currency, balance_after: Number.isFinite(Number(buy.balance_after)) ? Number(buy.balance_after) : balance,
-            details: { contract_id: contractId, proposal_id: pending.proposalId },
-          });
-          if (txError) throw txError;
-        }
+        const { data: exists, error: lookupError } = await supabase.from("trade_transactions")
+          .select("id").eq("deriv_transaction_id", transactionId).eq("transaction_type", "buy").maybeSingle();
+        if (lookupError) throw lookupError;
+        alreadyRecorded = Boolean(exists);
+      }
+      if (!alreadyRecorded) {
+        const { error: txError } = await supabase.from("trade_transactions").insert({
+          user_id: userRef.current, session_id: pending.sessionId, contract_id: pending.rowId,
+          deriv_transaction_id: transactionId, transaction_type: "buy", amount: -pending.stake,
+          currency, balance_after: Number.isFinite(Number(buy.balance_after)) ? Number(buy.balance_after) : balance,
+          details: { contract_id: contractId, proposal_id: pending.proposalId, recovered_from_statement: recovered },
+        });
+        if (txError) throw txError;
       }
       if (timerRef.current) clearTimeout(timerRef.current);
       pendingRef.current = null; setRecoveryRequired(false); rowRef.current = pending.rowId; contractRef.current = contractId;
