@@ -454,7 +454,7 @@ export default function Home() {
         symbol={market.selectedSymbol}
         markets={market.markets}
         onMarketChange={market.setSelectedSymbol}
-        marketChangeDisabled={botRunning}
+        marketChangeDisabled={botRunning || riseFallExecutionUi.contractOpen}
         connection={market.connection}
         enabled={contractFamily === "rise_fall"}
         signalIntervalMinutes={Number(candleInterval) || 1}
