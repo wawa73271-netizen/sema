@@ -12,12 +12,12 @@ import {
 import { BuyAttemptGuard } from "../lib/deriv-trading.ts";
 
 const common = { amount: 0.35, currency: "USD", underlyingSymbol: "1HZ100V", duration: 1 };
-assert.equal(derivContractForDirection("RISE"), "CALL");
-assert.equal(derivContractForDirection("FALL"), "PUT");
-assert.equal(directionForDerivContract("CALL"), "RISE");
-assert.equal(directionForDerivContract("PUT"), "FALL");
-assert.equal(buildRiseFallProposal(common, "RISE").contract_type, "CALL");
-assert.equal(buildRiseFallProposal(common, "FALL").contract_type, "PUT");
+assert.equal(derivContractForDirection("RISE"), "PUT");
+assert.equal(derivContractForDirection("FALL"), "CALL");
+assert.equal(directionForDerivContract("PUT"), "RISE");
+assert.equal(directionForDerivContract("CALL"), "FALL");
+assert.equal(buildRiseFallProposal(common, "RISE").contract_type, "PUT");
+assert.equal(buildRiseFallProposal(common, "FALL").contract_type, "CALL");
 assert.throws(() => buildRiseFallProposal({ ...common, amount: 0.34 }, "RISE"), /at least 0.35/);
 assert.throws(() => buildRiseFallProposal({ ...common, duration: 2 }, "RISE"), /1, 5, or 10/);
 assert.throws(() => buildRiseFallProposal({ ...common, currency: "!" }, "FALL"), /currency/);
@@ -25,8 +25,8 @@ assert.throws(() => buildRiseFallProposal({ ...common, underlyingSymbol: "" }, "
 
 const available = parseAvailableRiseFallContracts({
   contracts_for: { available: [
-    { contract_type: "CALL", min_contract_duration: "1t", max_contract_duration: "10t" },
-    { contract_type: "PUT", min_contract_duration: "1t", max_contract_duration: "5t" },
+    { contract_type: "PUT", min_contract_duration: "1t", max_contract_duration: "10t" },
+    { contract_type: "CALL", min_contract_duration: "1t", max_contract_duration: "5t" },
   ] },
 });
 assert.equal(available.rise, true);
