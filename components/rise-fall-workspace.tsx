@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { DERIV_PUBLIC_WS } from "@/lib/deriv";
 
 type Candle = { time: number; open: number; high: number; low: number; close: number };
@@ -69,7 +69,7 @@ export function RiseFallWorkspace({ symbol, connection, enabled, signalIntervalM
   chartGranularityRef.current = chartGranularity;
   signalGranularityRef.current = signalGranularity;
 
-  function subscribeCandleStream(kind: "chart" | "signal") {
+  const subscribeCandleStream = useCallback((kind: "chart" | "signal") => {
     const socket = socketRef.current;
     if (!socket || socket.readyState !== WebSocket.OPEN) return;
     const isChart = kind === "chart";
@@ -94,7 +94,7 @@ export function RiseFallWorkspace({ symbol, connection, enabled, signalIntervalM
       subscribe: 1,
       req_id: requestId,
     }));
-  }
+  }, [symbol]);
 
   useEffect(() => {
     if (!enabled || !symbol) {
@@ -157,15 +157,15 @@ export function RiseFallWorkspace({ symbol, connection, enabled, signalIntervalM
       if (socketRef.current === socket) socketRef.current = null;
       socket.close();
     };
-  }, [symbol, enabled]);
+  }, [symbol, enabled, subscribeCandleStream]);
 
   useEffect(() => {
     if (enabled && symbol && socketRef.current?.readyState === WebSocket.OPEN) subscribeCandleStream("chart");
-  }, [chartGranularity, enabled, symbol]);
+  }, [chartGranularity, enabled, symbol, subscribeCandleStream]);
 
   useEffect(() => {
     if (enabled && symbol && socketRef.current?.readyState === WebSocket.OPEN) subscribeCandleStream("signal");
-  }, [signalGranularity, enabled, symbol]);
+  }, [signalGranularity, enabled, symbol, subscribeCandleStream]);
 
   const nowEpoch = Math.floor(Date.now() / 1000);
   const completedChartCandles = chartCandles.filter((candle) => candle.time + chartGranularity <= nowEpoch);
