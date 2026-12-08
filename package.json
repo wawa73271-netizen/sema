@@ -10,7 +10,8 @@
     "cf:preview": "opennextjs-cloudflare build && opennextjs-cloudflare preview",
     "cf:deploy": "wrangler deploy",
     "lint": "eslint .",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test:trading": "node --experimental-strip-types scripts/test-rise-fall.mjs"
   },
   "dependencies": {
     "@supabase/ssr": "^0.12.7",
