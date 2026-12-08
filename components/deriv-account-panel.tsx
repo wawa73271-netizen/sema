@@ -828,34 +828,39 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
         return;
       }
     }
-    const { data: open } = await supabase.from("trading_contracts")
-      .select("id,session_id,deriv_contract_id,deriv_transaction_id,stake,currency")
-      .eq("user_id", user.id).eq("underlying_symbol", marketSymbol).eq("status", "open").order("purchased_at", { ascending: false }).limit(1).maybeSingle();
-    if (open?.deriv_contract_id) {
+    const { data: openRows } = await supabase.from("trading_contracts")
+      .select("id,session_id,deriv_contract_id,deriv_transaction_id,stake,currency,contract_type")
+      .eq("user_id", user.id).eq("underlying_symbol", marketSymbol).eq("status", "open").order("purchased_at", { ascending: false }).limit(20);
+    openTradesRef.current.clear();
+    for (const open of openRows ?? []) {
       const contractId = Number(open.deriv_contract_id);
-      if (Number.isSafeInteger(contractId) && contractId > 0) {
-        const { data: buyTx } = await supabase.from("trade_transactions").select("id")
-          .eq("contract_id", open.id).eq("transaction_type", "buy").maybeSingle();
-        if (!buyTx) {
-          await supabase.from("trade_transactions").insert({
-            user_id: user.id, session_id: open.session_id, contract_id: open.id,
-            deriv_transaction_id: open.deriv_transaction_id, transaction_type: "buy",
-            amount: -Number(open.stake), currency: open.currency, balance_after: balanceRef.current,
-            details: { recovered_from_open_contract_record: true, contract_id: contractId },
-          });
-        }
-        contractRowRef.current = open.id;
-        sessionIdRef.current = open.session_id;
-        activeContractRef.current = String(contractId);
-        activeTradeRef.current = { automated: false, stake: Number(open.stake), side: "DIGITEVEN" };
-        setActiveContractId(String(contractId));
-        socketRef.current?.send(JSON.stringify({ ...buildOpenContractSubscription(contractId), req_id: OPEN_CONTRACT_REQ_ID }));
-        setExecutionMessage("Found an open trade. Waiting for the result.");
+      if (!Number.isSafeInteger(contractId) || contractId <= 0) continue;
+      const { data: buyTx } = await supabase.from("trade_transactions").select("id")
+        .eq("contract_id", open.id).eq("transaction_type", "buy").maybeSingle();
+      if (!buyTx) {
+        await supabase.from("trade_transactions").insert({
+          user_id: user.id, session_id: open.session_id, contract_id: open.id,
+          deriv_transaction_id: open.deriv_transaction_id, transaction_type: "buy",
+          amount: -Number(open.stake), currency: open.currency, balance_after: balanceRef.current,
+          details: { recovered_from_open_contract_record: true, contract_id: contractId },
+        });
       }
-    } else {
+      const side = open.contract_type === "DIGITODD" ? "DIGITODD" : "DIGITEVEN";
+      const trackedTrade = { automated: false, stake: Number(open.stake), side };
+      openTradesRef.current.set(String(contractId), { rowId: open.id, sessionId: open.session_id, trade: trackedTrade, subscriptionId: null });
+      sessionIdRef.current = open.session_id;
+      socketRef.current?.send(JSON.stringify({ ...buildOpenContractSubscription(contractId), req_id: OPEN_CONTRACT_REQ_ID }));
+    }
+    const recoveredIds = Array.from(openTradesRef.current.keys());
+    activeContractRef.current = recoveredIds[recoveredIds.length - 1] ?? "";
+    const latestRecovered = activeContractRef.current ? openTradesRef.current.get(activeContractRef.current) : null;
+    contractRowRef.current = latestRecovered?.rowId ?? null;
+    activeTradeRef.current = latestRecovered?.trade ?? null;
+    setActiveContractId(recoveredIds.join(", "));
+    if (recoveredIds.length) setExecutionMessage("Recovered " + recoveredIds.length + " open contract(s). Monitoring each until settlement.");
+    else {
       activeContractRef.current = "";
       activeTradeRef.current = null;
-      setActiveContractId("");
     }
     const { data: settledRows } = await supabase.from("trading_contracts")
       .select("id,session_id,deriv_contract_id,status,profit,currency,settled_at")
