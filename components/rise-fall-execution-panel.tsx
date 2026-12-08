@@ -22,6 +22,7 @@ type DerivMessage = {
 };
 type Props = { symbol: string; signal: "RISE" | "FALL" | "WAIT"; signalEpoch: number; enabled: boolean };
 const CONTRACTS_ID = 8101, PROPOSAL_ID = 8102, BUY_ID = 8103, STATEMENT_ID = 8104, OPEN_ID = 8105;
+const LIVE_RISE_FALL_RUN_ENABLED = false; // Release only after all CI and demo-account safety tests pass.
 
 export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, enabled }: Props) {
   const [accounts, setAccounts] = useState<Account[]>([]);
@@ -435,12 +436,13 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, enabled }:
     <label className="block text-sm font-medium">Target profit (optional)<input className="mt-1 w-full rounded-lg border border-[var(--border)] bg-white px-3 py-2" type="number" min="0.01" step="0.01" value={targetProfit} onChange={(event) => setTargetProfit(event.target.value)} disabled={running}/></label>
     <label className="block text-sm font-medium">Stop loss (optional)<input className="mt-1 w-full rounded-lg border border-[var(--border)] bg-white px-3 py-2" type="number" min="0.01" step="0.01" value={stopLoss} onChange={(event) => setStopLoss(event.target.value)} disabled={running}/></label>
     <label className="block text-sm font-medium">Stop after consecutive losses<select className="mt-1 w-full rounded-lg border border-[var(--border)] bg-white px-3 py-2" value={maxLosses} onChange={(event) => setMaxLosses(event.target.value)} disabled={running}>{[1,2,3,4,5,10,15,20].map((n) => <option key={n} value={n}>{n}</option>)}</select></label>
-    {!running ? <button type="button" onClick={() => void start()} disabled={!enabled || connection !== "connected" || !available?.rise || !available?.fall || recoveryRequired || Boolean(openContract) || Boolean(pendingRef.current)} className="w-full rounded-lg bg-emerald-600 px-4 py-3 font-bold text-white disabled:opacity-40">RUN</button> : <div className="flex gap-2">
+    {!running ? <button type="button" onClick={() => void start()} disabled={!LIVE_RISE_FALL_RUN_ENABLED || !enabled || connection !== "connected" || !available?.rise || !available?.fall || recoveryRequired || Boolean(openContract) || Boolean(pendingRef.current)} className="w-full rounded-lg bg-emerald-600 px-4 py-3 font-bold text-white disabled:opacity-40">RUN</button> : <div className="flex gap-2">
       <button type="button" onClick={() => { if (paused) { lastSignalRef.current = signalEpoch; setPause(false); setMessage("Resumed. Waiting for a fresh signal."); } else setPause(true); }} className="flex-1 rounded-lg border border-[var(--border)] px-3 py-3 font-semibold">{paused ? "RESUME" : "PAUSE"}</button>
       <button type="button" onClick={() => stop("Automation stopped by user.")} className="flex-1 rounded-lg bg-rose-600 px-3 py-3 font-semibold text-white">STOP</button>
     </div>}
     {openContract && <p className="rounded-lg bg-sky-50 p-2 text-xs text-sky-900">Open Deriv contract: {openContract}. Waiting for settlement.</p>}
     {lastResult && <p className="text-xs">Last result: <strong>{lastResult.toUpperCase()}</strong></p>}
+    {!LIVE_RISE_FALL_RUN_ENABLED && <p className="rounded-lg border border-amber-300 bg-amber-50 p-2 text-xs text-amber-900">Live RUN is locked while the execution engine completes validation and demo-account safety tests.</p>}
     {recoveryRequired && <p className="rounded-lg border border-amber-300 bg-amber-50 p-2 text-xs text-amber-900">RUN is locked until the previous buy is reconciled.</p>}
     <p role="status" className="rounded-lg border border-[var(--border)] p-3 text-xs leading-5">{message}</p>
     <p className="text-[10px] leading-4 text-[var(--muted)]">One purchase at a time. A signal is consumed once per completed candle. After settlement, SEMA waits for a new candle signal. Uncertain buys are reconciled against the Deriv statement before another purchase.</p>
