@@ -87,7 +87,12 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, signalVers
   const candleRemainingRef = useRef(candleRemainingSeconds);
   const signalEpochRef = useRef(signalEpoch);
   const signalVersionRef = useRef(signalVersion);
-  useEffect(() => { candleRemainingRef.current = candleRemainingSeconds; signalEpochRef.current = signalEpoch; signalVersionRef.current = signalVersion; }, [candleRemainingSeconds, signalEpoch, signalVersion]);
+  useEffect(() => {
+    candleRemainingRef.current = candleRemainingSeconds;
+    signalEpochRef.current = signalEpoch;
+    signalVersionRef.current = signalVersion;
+    if (burstEpochRef.current && signalEpoch !== burstEpochRef.current) burstRemainingRef.current = 0;
+  }, [candleRemainingSeconds, signalEpoch, signalVersion]);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const proposalTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const proposalAttemptRef = useRef<ProposalAttempt | null>(null);
@@ -238,10 +243,10 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, signalVers
           if (proposalAttemptRef.current && data.req_id === proposalAttemptRef.current.reqId) {
             if (proposalTimerRef.current) clearTimeout(proposalTimerRef.current);
             proposalAttemptRef.current = null;
-            setBusy(false); setMessage("Proposal rejected: " + text);
+            burstRemainingRef.current = 0; setBusy(false); setMessage("Proposal rejected: " + text);
           } else if (data.req_id === BUY_ID && pendingRef.current) {
             const pending = pendingRef.current;
-            pendingRef.current = null; requiredAccountIdRef.current = "";
+            pendingRef.current = null; burstRemainingRef.current = 0; requiredAccountIdRef.current = "";
             if (timerRef.current) clearTimeout(timerRef.current);
             void createClient().from("trading_contracts").update({ status: "error", details: { buy_error: text } }).eq("id", pending.rowId);
             setBusy(false); setMessage("Deriv rejected the purchase: " + text);
@@ -388,7 +393,7 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, signalVers
       proposalTimerRef.current = setTimeout(() => {
         if (proposalAttemptRef.current?.reqId !== reqId) return;
         proposalAttemptRef.current = null;
-        setBusy(false);
+        burstRemainingRef.current = 0; setBusy(false);
         setMessage("Proposal timed out. No purchase was sent; waiting for a fresh signal.");
       }, 8000);
       setMessage("Requesting a fresh " + direction + " proposal…");
@@ -592,13 +597,14 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, signalVers
     proposalAttemptRef.current = null;
     if (proposalTimerRef.current) clearTimeout(proposalTimerRef.current);
     if (!pendingRef.current) setBusy(false);
-    if (!contractRef.current && !pendingRef.current) void closeSession("stopped", reason);
+    burstRemainingRef.current = 0;
+    if (!contractRef.current && !pendingRef.current && openTradesRef.current.size === 0) void closeSession("stopped", reason);
   }
 
   async function start() {
     const amount = Number(stake), nextAmount = Number(stake2), ticks = Number(durationTicks), target = targetProfit === "" ? null : Number(targetProfit);
     const stopAmount = stopLoss === "" ? null : Number(stopLoss), max = Number(maxConsecutiveLosses), account = accountRef.current;
-    if (busy || proposalAttemptRef.current || pendingRef.current || contractRef.current || sessionRef.current || recoveryRequired) { setMessage("Resolve the previous session, proposal, or contract before starting another run."); return; }
+    if (busy || proposalAttemptRef.current || pendingRef.current || contractRef.current || openTradesRef.current.size > 0 || sessionRef.current || recoveryRequired) { setMessage("Resolve the previous session, proposal, or open contracts before starting another run."); return; }
     if (!enabled) { setMessage("Open the Rise/Fall strategy tab before running."); return; }
     if (connection !== "connected" || !socketRef.current || socketRef.current.readyState !== WebSocket.OPEN || !available || !account || !currency || balance === null) {
       pendingStartRef.current = true;
@@ -627,8 +633,8 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, signalVers
   commandHandlersRef.current = {
     start: () => { void start(); },
     stop: () => stop("Automation stopped by user."),
-    pause: () => { setPause(true); setMessage("Paused. Any open contract will still be monitored."); },
-    resume: () => { lastSignalRef.current = signalVersion; setPause(false); setMessage("Resumed. Continuing entries when the current live-candle signal is valid."); },
+    pause: () => { burstRemainingRef.current = 0; setPause(true); setMessage("Paused. Unsent burst purchases are cancelled; open contracts will still be monitored."); },
+    resume: () => { lastSignalRef.current = signalVersion; setPause(false); setMessage("Resumed. Waiting for a valid candle signal before the next burst."); },
   };
 
   useEffect(() => {
