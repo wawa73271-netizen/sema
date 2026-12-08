@@ -61,7 +61,7 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, signalVers
   const socketRef = useRef<WebSocket | null>(null);
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const reconnectAttemptsRef = useRef(0);
-  const intentionalCloseRef = useRef(false);
+  const intentionallyClosedSocketsRef = useRef(new WeakSet<WebSocket>());
   const contractsRequestIdRef = useRef(CONTRACTS_ID);
   const accountRef = useRef<Account | null>(null);
   const availableRef = useRef<AvailableRiseFallContracts | null>(null);
@@ -179,8 +179,7 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, signalVers
       const returnedAppId = Number(otpData.app_id);
       appIdRef.current = Number.isSafeInteger(returnedAppId) && returnedAppId > 0 ? returnedAppId : null;
       if (pendingRef.current) pendingRef.current = { ...pendingRef.current, appId: appIdRef.current };
-      if (socketRef.current) { intentionalCloseRef.current = true; socketRef.current.close(); }
-      intentionalCloseRef.current = false;
+      if (socketRef.current) { intentionallyClosedSocketsRef.current.add(socketRef.current); socketRef.current.close(); }
       const socket = new WebSocket(otpData.url);
       socketRef.current = socket;
       setMessage("Connecting to Deriv…");
@@ -262,20 +261,28 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, signalVers
         if (socketRef.current !== socket) return;
         setConnection("disconnected");
         onConnectionStatusChange("disconnected");
-        if (intentionalCloseRef.current) return;
+        if (intentionallyClosedSocketsRef.current.has(socket)) return;
         if (pendingRef.current) setMessage("Connection interrupted during purchase confirmation. Checking the account statement after reconnect; duplicate purchases are blocked.");
         else if (contractRef.current) setMessage("Connection interrupted. Reconnecting to resume monitoring the open contract.");
         else if (runningRef.current) setMessage("Connection interrupted. Reconnecting; the strategy is paused from submitting new purchases until recovery.");
         if (runningRef.current || pendingRef.current || contractRef.current) scheduleReconnect(selectedId);
       };
     } catch (error) {
-      setConnection("error"); onConnectionStatusChange("error"); setMessage(error instanceof Error ? error.message : "Could not connect to Deriv.");
+      setConnection("error"); onConnectionStatusChange("error");
+      setMessage(error instanceof Error ? error.message : "Could not connect to Deriv.");
+      if (isRecovery && (runningRef.current || pendingRef.current || contractRef.current)) scheduleReconnect(selectedId);
     }
   }
 
   function scheduleReconnect(selectedId: string) {
     if (reconnectTimerRef.current || !(runningRef.current || pendingRef.current || contractRef.current)) return;
     const attempt = reconnectAttemptsRef.current;
+    if (attempt >= 10) {
+      setRun(false);
+      setPause(true);
+      setMessage("Automatic recovery paused after 10 failed attempts. Reconnect the same Deriv account to reconcile any pending or open contract before resuming.");
+      return;
+    }
     const baseDelay = Math.min(30000, 1000 * (2 ** Math.min(attempt, 5)));
     const delay = Math.round(baseDelay * (0.8 + Math.random() * 0.4));
     reconnectAttemptsRef.current += 1;
@@ -588,7 +595,7 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, signalVers
     if (timerRef.current) clearTimeout(timerRef.current);
     if (proposalTimerRef.current) clearTimeout(proposalTimerRef.current);
     if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
-    intentionalCloseRef.current = true;
+    if (socketRef.current) intentionallyClosedSocketsRef.current.add(socketRef.current);
     socketRef.current?.close();
   }, []);
   useEffect(() => {
