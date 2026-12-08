@@ -159,7 +159,7 @@ export default function Home() {
     </header>
 
     <nav aria-label="Main navigation" className="mt-6 flex w-full gap-2 rounded-xl border border-[var(--border)] bg-[var(--panel)] p-1 sm:w-fit">
-      {(["analyzer", "bot-builder", "rise-fall"] as const).map((tab) => <button key={tab} type="button" onClick={() => setActiveTab(tab)}
+      {(["analyzer", "bot-builder", "rise-fall"] as const).map((tab) => <button key={tab} type="button" onClick={() => { if (tab === "rise-fall") setContractFamily("rise_fall"); setActiveTab(tab); }}
         aria-current={activeTab === tab ? "page" : undefined}
         className={`rounded-lg px-5 py-3 text-sm font-semibold transition ${activeTab === tab ? "bg-emerald-600 text-white shadow-sm" : "text-slate-600 hover:bg-slate-100 hover:text-slate-950"}`}>
         {tab === "analyzer" ? "Analyzer" : tab === "bot-builder" ? "Bot Builder" : "Rise/Fall"}
@@ -321,7 +321,7 @@ export default function Home() {
           </div>
         </BotWidget>
 
-        {contractFamily !== "rise_fall" && <BotWidget id="run-once" title="Run once at start">
+        <BotWidget id="run-once" title="Run once at start">
           <div className="bot-block-body">
             <label className="bot-row"><span>Target profit</span>
               <input aria-label="Target profit" type="number" min="0.01" step="0.01" value={targetProfit} onChange={(event) => setTargetProfit(event.target.value)} placeholder="Not set" disabled={botRunning} className="bot-number" />
@@ -343,26 +343,26 @@ export default function Home() {
                 <option value="1">1 loss</option><option value="2">2 losses</option><option value="3">3 losses</option><option value="4">4 losses</option><option value="5">5 losses</option><option value="10">10 losses</option><option value="15">15 losses</option><option value="20">20 losses</option>
               </select>
             </div>
-            <div className="bot-row">
+            {contractFamily !== "rise_fall" && <div className="bot-row">
               <label htmlFor="execution-mode">Mode:</label>
               <select id="execution-mode" value={mode} onChange={(event) => setMode(event.target.value as Mode)} disabled={botRunning} className="bot-select">
                 <option value="run">RUN</option><option value="strategy">Strategy</option>
               </select>
-            </div>
+            </div>}
             <p className="bot-note">Stake 1 is used first; Stake 2 follows a loss; a win resets to Stake 1. Automation stops at your selected consecutive-loss limit.</p>
           </div>
-        </BotWidget>}
+        </BotWidget>
 
-        {contractFamily !== "rise_fall" && <BotWidget id="trade-options" title="Trade options">
+        <BotWidget id="trade-options" title="Trade options">
           <div className="bot-block-body">
             <div className="bot-row">
               <label htmlFor="duration-ticks">Duration:</label><span>Ticks</span>
               <select id="duration-ticks" value={durationTicks} onChange={(event) => setDurationTicks(event.target.value)} disabled={botRunning} className="bot-select">
-                <option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="5">5</option><option value="10">10</option><option value="15">15</option><option value="20">20</option><option value="30">30</option><option value="50">50</option><option value="100">100</option>
+                {(contractFamily === "rise_fall" ? [1, 5, 10] : [1, 2, 3, 5, 10, 15, 20, 30, 50, 100]).map((ticks) => <option key={ticks} value={String(ticks)}>{ticks}</option>)}
               </select>
             </div>
           </div>
-        </BotWidget>}
+        </BotWidget>
         </BotBuilderWorkspace>
         </div>
 
