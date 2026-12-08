@@ -475,7 +475,7 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, enabled }:
   async function start() {
     const amount = Number(stake), ticks = Number(duration), target = targetProfit === "" ? null : Number(targetProfit);
     const stopAmount = stopLoss === "" ? null : Number(stopLoss), max = Number(maxLosses), account = accountRef.current;
-    if (busy || proposalAttemptRef.current || pendingRef.current || contractRef.current || recoveryRequired) { setMessage("Resolve the current proposal or contract before starting another run."); return; }
+    if (busy || proposalAttemptRef.current || pendingRef.current || contractRef.current || sessionRef.current || recoveryRequired) { setMessage("Resolve the previous session, proposal, or contract before starting another run."); return; }
     if (!enabled || connection !== "connected" || !socketRef.current || !available || !account || !currency) { setMessage("Connect the selected Deriv account and verify contract availability first."); return; }
     if (!Number.isFinite(amount) || amount < 0.35 || ![1, 5, 10].includes(ticks) || !Number.isSafeInteger(max) || max < 1 || max > 20 ||
       (target !== null && (!Number.isFinite(target) || target <= 0)) || (stopAmount !== null && (!Number.isFinite(stopAmount) || stopAmount <= 0))) {
