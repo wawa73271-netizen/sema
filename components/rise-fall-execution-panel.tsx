@@ -586,12 +586,12 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, signalVers
     if (balance === null || amount > balance) { setMessage("Stake is greater than the live account balance."); return; }
     const real = account.account_type.toLowerCase().includes("real");
     if (!window.confirm("Start Rise/Fall RSI + Bollinger strategy on " + (real ? "REAL" : "demo") + " account " + account.account_id + "?\n\n" +
-      (real ? "REAL MONEY WILL BE TRADED. " : "") + "Stake 1: " + amount + " " + currency + "\nStake 2 after a loss: " + nextAmount + " " + currency + "\nDuration: " + ticks + " tick(s)\nStop after " + max + " consecutive losses.\nSignals are evaluated inside each forming " + signalIntervalMinutes + "-minute candle. Entry requires 3 consecutive adverse ticks then 1 tick back with the trend, with a 5-second no-entry window before candle close.")) return;
+      (real ? "REAL MONEY WILL BE TRADED. " : "") + "Stake 1: " + amount + " " + currency + "\nStake 2 after a loss: " + nextAmount + " " + currency + "\nDuration: " + ticks + " tick(s)\nStop after " + max + " consecutive losses.\nSignals are evaluated inside each forming " + signalIntervalMinutes + "-minute candle. Entry can trigger after 3 consecutive adverse price moves followed by a move with the trend, or 5 consecutive trend-direction moves with strengthening RSI and Bollinger confirmation. Both patterns reset each candle; no new purchase in the final 5 seconds.")) return;
     configRef.current = { stake: amount, baseStake: amount, secondStake: nextAmount, duration: ticks, target, stop: stopAmount, maxLosses: max };
     lastSignalRef.current = signalVersion; lastSignalCandleRef.current = 0; profitRef.current = 0; lossesRef.current = 0; setLastResult(null);
     try {
       await ensureSession(); setRun(true); setPause(false);
-      setMessage("RUN started. Watching " + signalIntervalMinutes + "-minute forming candles for RSI + Bollinger trend confirmation, 3-tick pullbacks and same-candle re-entry. No new purchases in the final 5 seconds.");
+      setMessage("RUN started. Watching " + signalIntervalMinutes + "-minute forming candles for RSI + Bollinger trend confirmation, 3-move pullback re-entry or 5-move continuous momentum entry, with RSI + Bollinger confirmation. Both patterns reset each candle; no new purchases in the final 5 seconds.");
     } catch (error) { setMessage(error instanceof Error ? error.message : "Could not start Rise/Fall."); }
   }
 
