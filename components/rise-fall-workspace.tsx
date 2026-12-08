@@ -1,29 +1,12 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { DERIV_PUBLIC_WS, type TickPoint } from "@/lib/deriv";
+import { DERIV_PUBLIC_WS } from "@/lib/deriv";
 import { RiseFallExecutionPanel } from "@/components/rise-fall-execution-panel";
 
 type Candle = { time: number; open: number; high: number; low: number; close: number };
 type IndicatorPoint = { candle: Candle; rsi: number | null; middle: number | null; upper: number | null; lower: number | null };
-type Props = { ticks: TickPoint[]; symbol: string; connection: string; enabled: boolean };
-
-function buildCandles(ticks: TickPoint[]): Candle[] {
-  const candles = new Map<number, Candle>();
-  for (const tick of ticks) {
-    const time = Math.floor(tick.epoch / 120) * 120;
-    const price = Number(tick.quote);
-    if (!Number.isFinite(price)) continue;
-    const current = candles.get(time);
-    if (!current) candles.set(time, { time, open: price, high: price, low: price, close: price });
-    else {
-      current.high = Math.max(current.high, price);
-      current.low = Math.min(current.low, price);
-      current.close = price;
-    }
-  }
-  return [...candles.values()].sort((a, b) => a.time - b.time);
-}
+type Props = { symbol: string; connection: string; enabled: boolean };
 
 function calculateRsi(closes: number[], period = 14): Array<number | null> {
   const result: Array<number | null> = Array(closes.length).fill(null);
@@ -119,7 +102,7 @@ export function RiseFallWorkspace({ ticks, symbol, connection, enabled }: Props)
     previous.rsi > 70 && latest.rsi < previous.rsi && previous.upper !== null &&
     previous.candle.high >= previous.upper && latest.middle !== null &&
     latest.candle.close < latest.upper! && latest.candle.close > latest.lower!);
-  const signal = riseSignal ? "RISE" : fallSignal ? "FALL" : "WAIT";
+  const signal = !enough ? "WAIT" : riseSignal ? "RISE" : fallSignal ? "FALL" : "WAIT";
   const prices = visible.flatMap((item) => [item.candle.low, item.candle.high, item.lower, item.upper].filter((value): value is number => value !== null));
   const min = prices.length ? Math.min(...prices) : 0;
   const max = prices.length ? Math.max(...prices) : 1;
