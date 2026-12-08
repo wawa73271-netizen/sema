@@ -29,6 +29,7 @@ type Props = {
   signal: "RISE" | "FALL" | "WAIT";
   signalEpoch: number;
   signalVersion: number;
+  candleRemainingSeconds: number;
   signalIntervalMinutes: number;
   enabled: boolean;
   stake: string;
@@ -46,7 +47,7 @@ type Props = {
 };
 const CONTRACTS_ID = 8101, BUY_ID = 8103, STATEMENT_ID = 8104, OPEN_ID = 8105;
 
-export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, signalVersion, signalIntervalMinutes, enabled, stake, stake2, durationTicks, targetProfit, stopLoss, maxConsecutiveLosses, runCommand, onExecutionUiStateChange, onRunStateChange, onConnectionStatusChange, onLoginStateChange, onBalanceChange }: Props) {
+export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, signalVersion, candleRemainingSeconds, signalIntervalMinutes, enabled, stake, stake2, durationTicks, targetProfit, stopLoss, maxConsecutiveLosses, runCommand, onExecutionUiStateChange, onRunStateChange, onConnectionStatusChange, onLoginStateChange, onBalanceChange }: Props) {
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [showAccountPicker, setShowAccountPicker] = useState(false);
   const pendingStartRef = useRef(false);
@@ -79,6 +80,9 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, signalVers
   const openSubscriptionRef = useRef("");
   const lastSignalRef = useRef(0);
   const lastSignalCandleRef = useRef(0);
+  const candleRemainingRef = useRef(candleRemainingSeconds);
+  const signalEpochRef = useRef(signalEpoch);
+  useEffect(() => { candleRemainingRef.current = candleRemainingSeconds; signalEpochRef.current = signalEpoch; }, [candleRemainingSeconds, signalEpoch]);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const proposalTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const proposalAttemptRef = useRef<ProposalAttempt | null>(null);
@@ -343,7 +347,7 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, signalVers
 
   async function requestTrade(direction: RiseFallDirection, epoch: number, version: number) {
     const socket = socketRef.current, account = accountRef.current, config = configRef.current;
-    if (!runningRef.current || pausedRef.current || busy || pendingRef.current || contractRef.current || !socket || socket.readyState !== WebSocket.OPEN || lastSignalCandleRef.current === epoch) return;
+    if (!runningRef.current || pausedRef.current || candleRemainingRef.current <= 5 || signalEpochRef.current !== epoch || busy || pendingRef.current || contractRef.current || !socket || socket.readyState !== WebSocket.OPEN || lastSignalCandleRef.current === epoch) return;
     const availableNow = availableRef.current;
     if (!availableNow || !(direction === "RISE" ? availableNow.rise : availableNow.fall)) {
       stop("The selected Rise/Fall contract is unavailable on this market."); return;
@@ -362,8 +366,8 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, signalVers
       const { error: eventError } = await createClient().from("strategy_events").insert({
         user_id: userRef.current, session_id: sessionId, strategy_type: "rise_fall",
         event_type: "entry_signal_confirmed", signal_side: direction.toLowerCase(),
-        message: "RSI and Bollinger reversal conditions confirmed on a live forming candle.",
-        event_data: { signal_epoch: epoch, signal_interval_minutes: signalIntervalMinutes, signal_version: version, duration_ticks: config.duration, rsi_period: 14, bollinger_period: 20, bollinger_deviation: 2 },
+        message: "RSI and Bollinger trend confirmed; three adverse ticks followed by a with-trend tick triggered entry within the same forming candle.",
+        event_data: { signal_epoch: epoch, signal_interval_minutes: signalIntervalMinutes, signal_version: version, duration_ticks: config.duration, pullback_ticks: 3, confirmation_ticks: 1, candle_entry_cutoff_seconds: 5, rsi_period: 14, bollinger_period: 20, bollinger_deviation: 2 },
       });
       if (eventError) throw eventError;
       const reqId = ++nextRequestIdRef.current;
@@ -387,6 +391,9 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, signalVers
     if (!id || !Number.isFinite(price) || price <= 0 || !account?.currency || account.account_id !== attempt.accountId || !sessionRef.current || !runningRef.current || pausedRef.current) {
       setBusy(false); setMessage("Proposal is incomplete or the strategy is no longer running."); return;
     }
+    if (signalEpochRef.current !== attempt.epoch || candleRemainingRef.current <= 5) {
+      setBusy(false); setMessage("Candle entry window closed before the proposal returned. No purchase was sent; waiting for the next candle pattern."); return;
+    }
     try {
       const supabase = createClient();
       const contractType = direction === "RISE" ? "PUT" : "CALL";
@@ -398,8 +405,8 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, signalVers
       }).select("id").single();
       if (error) throw error;
       const pending: PendingTrade = { rowId: row.id, sessionId: attempt.sessionId, direction, contractType, stake: configRef.current.stake, duration: configRef.current.duration, appId: attempt.appId, accountId: attempt.accountId, proposalId: id, price, sentAt: Date.now() };
-      if (!runningRef.current || pausedRef.current || socketRef.current !== socket || socket.readyState !== WebSocket.OPEN) {
-        await supabase.from("trading_contracts").update({ status: "error", details: { purchase_cancelled: "Strategy stopped or connection changed before purchase." } }).eq("id", row.id);
+      if (!runningRef.current || pausedRef.current || signalEpochRef.current !== attempt.epoch || candleRemainingRef.current <= 5 || socketRef.current !== socket || socket.readyState !== WebSocket.OPEN) {
+        await supabase.from("trading_contracts").update({ status: "error", details: { purchase_cancelled: "Strategy stopped, candle entry window closed, or connection changed before purchase." } }).eq("id", row.id);
         setBusy(false); return;
       }
       pendingRef.current = pending;
@@ -579,12 +586,12 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, signalVers
     if (balance === null || amount > balance) { setMessage("Stake is greater than the live account balance."); return; }
     const real = account.account_type.toLowerCase().includes("real");
     if (!window.confirm("Start Rise/Fall RSI + Bollinger strategy on " + (real ? "REAL" : "demo") + " account " + account.account_id + "?\n\n" +
-      (real ? "REAL MONEY WILL BE TRADED. " : "") + "Stake 1: " + amount + " " + currency + "\nStake 2 after a loss: " + nextAmount + " " + currency + "\nDuration: " + ticks + " tick(s)\nStop after " + max + " consecutive losses.\nSignals are evaluated live during each forming " + signalIntervalMinutes + "-minute candle (no need to wait for candle close).")) return;
+      (real ? "REAL MONEY WILL BE TRADED. " : "") + "Stake 1: " + amount + " " + currency + "\nStake 2 after a loss: " + nextAmount + " " + currency + "\nDuration: " + ticks + " tick(s)\nStop after " + max + " consecutive losses.\nSignals are evaluated inside each forming " + signalIntervalMinutes + "-minute candle. Entry requires 3 consecutive adverse ticks then 1 tick back with the trend, with a 5-second no-entry window before candle close.")) return;
     configRef.current = { stake: amount, baseStake: amount, secondStake: nextAmount, duration: ticks, target, stop: stopAmount, maxLosses: max };
     lastSignalRef.current = signalVersion; lastSignalCandleRef.current = 0; profitRef.current = 0; lossesRef.current = 0; setLastResult(null);
     try {
       await ensureSession(); setRun(true); setPause(false);
-      setMessage("RUN started. Watching live " + signalIntervalMinutes + "-minute candles for RSI + Bollinger confirmation.");
+      setMessage("RUN started. Watching " + signalIntervalMinutes + "-minute forming candles for RSI + Bollinger trend confirmation, 3-tick pullbacks and same-candle re-entry. No new purchases in the final 5 seconds.");
     } catch (error) { setMessage(error instanceof Error ? error.message : "Could not start Rise/Fall."); }
   }
 
@@ -638,9 +645,9 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, signalVers
     socketRef.current?.close();
   }, []);
   useEffect(() => {
-    if (!enabled || !running || paused || signal === "WAIT" || !signalEpoch || signalVersion <= lastSignalRef.current || signalEpoch === lastSignalCandleRef.current || busy || openContract || pendingRef.current) return;
+    if (!enabled || !running || paused || signal === "WAIT" || !signalEpoch || candleRemainingSeconds <= 5 || signalVersion <= lastSignalRef.current || signalEpoch === lastSignalCandleRef.current || busy || openContract || pendingRef.current) return;
     void requestTrade(signal, signalEpoch, signalVersion);
-  }, [enabled, running, paused, signal, signalEpoch, signalVersion, busy, openContract, symbol]);
+  }, [enabled, running, paused, signal, signalEpoch, signalVersion, candleRemainingSeconds, busy, openContract, symbol]);
 
   return <div className="space-y-3">
     <div className="flex items-center justify-between gap-2 text-xs"><span>Deriv account</span><strong>{connection === "connected" ? "Connected" : connection === "connecting" ? "Connecting…" : connection === "error" ? "Needs attention" : "Reconnecting…"}</strong></div>
