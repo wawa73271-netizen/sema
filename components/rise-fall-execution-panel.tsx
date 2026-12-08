@@ -9,8 +9,8 @@ import {
 } from "@/lib/rise-fall-trading";
 
 type Account = { account_id: string; account_type: string; currency: string; balance?: number };
-type PendingTrade = { rowId: string; sessionId: string; direction: RiseFallDirection; contractType: "PUT" | "CALL"; stake: number; duration: number; proposalId: string; price: number; sentAt: number };
-type ProposalAttempt = { reqId: number; direction: RiseFallDirection; epoch: number; socket: WebSocket; sessionId: string };
+type PendingTrade = { rowId: string; sessionId: string; direction: RiseFallDirection; contractType: "PUT" | "CALL"; stake: number; duration: number; appId: number | null; proposalId: string; price: number; sentAt: number };
+type ProposalAttempt = { reqId: number; direction: RiseFallDirection; epoch: number; socket: WebSocket; sessionId: string; appId: number | null };
 type DerivMessage = {
   error?: { message?: string };
   msg_type?: string;
@@ -48,6 +48,7 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, enabled }:
   const availableRef = useRef<AvailableRiseFallContracts | null>(null);
   const sessionRef = useRef("");
   const userRef = useRef("");
+  const appIdRef = useRef<number | null>(null);
   const pendingRef = useRef<PendingTrade | null>(null);
   const rowRef = useRef("");
   const contractRef = useRef("");
@@ -134,7 +135,7 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, enabled }:
           const direction = contractType === "PUT" ? "RISE" : "FALL";
           pendingRef.current = {
             rowId: unresolved.id, sessionId: unresolved.session_id, direction, contractType,
-            stake: Number(unresolved.stake), duration: Number(details.duration_ticks ?? 1), proposalId: String(details.proposal_id ?? ""),
+            stake: Number(unresolved.stake), duration: Number(details.duration_ticks ?? 1), appId: Number.isSafeInteger(Number(details.app_id)) ? Number(details.app_id) : null, proposalId: String(details.proposal_id ?? ""),
             price: Number(details.quote_ask_price ?? 0), sentAt: new Date(unresolved.created_at).getTime(),
           };
           setRecoveryRequired(true);
@@ -165,6 +166,9 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, enabled }:
       });
       const otpData = await otp.json();
       if (!otp.ok || !otpData.url) throw new Error(otpData.error ?? "Could not open the Deriv trading connection.");
+      const returnedAppId = Number(otpData.app_id);
+      appIdRef.current = Number.isSafeInteger(returnedAppId) && returnedAppId > 0 ? returnedAppId : null;
+      if (pendingRef.current) pendingRef.current = { ...pendingRef.current, appId: appIdRef.current };
       socketRef.current?.close();
       const socket = new WebSocket(otpData.url);
       socketRef.current = socket;
@@ -293,7 +297,7 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, enabled }:
       });
       if (eventError) throw eventError;
       const reqId = ++nextRequestIdRef.current;
-      const attempt: ProposalAttempt = { reqId, direction, epoch, socket, sessionId };
+      const attempt: ProposalAttempt = { reqId, direction, epoch, socket, sessionId, appId: appIdRef.current };
       proposalAttemptRef.current = attempt;
       socket.send(JSON.stringify({ ...request, req_id: reqId }));
       if (proposalTimerRef.current) clearTimeout(proposalTimerRef.current);
@@ -323,7 +327,7 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, enabled }:
         details: { strategy: "rsi_bollinger_reversal", direction, proposal_id: id, quote_ask_price: price, signal_epoch: attempt.epoch, duration_ticks: configRef.current.duration },
       }).select("id").single();
       if (error) throw error;
-      const pending: PendingTrade = { rowId: row.id, sessionId: attempt.sessionId, direction, contractType, stake: configRef.current.stake, duration: configRef.current.duration, proposalId: id, price, sentAt: Date.now() };
+      const pending: PendingTrade = { rowId: row.id, sessionId: attempt.sessionId, direction, contractType, stake: configRef.current.stake, duration: configRef.current.duration, appId: attempt.appId, proposalId: id, price, sentAt: Date.now() };
       if (!runningRef.current || pausedRef.current || socketRef.current !== socket || socket.readyState !== WebSocket.OPEN) {
         await supabase.from("trading_contracts").update({ status: "error", details: { purchase_cancelled: "Strategy stopped or connection changed before purchase." } }).eq("id", row.id);
         setBusy(false); return;
@@ -354,7 +358,7 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, enabled }:
       const { error } = await supabase.from("trading_contracts").update({
         deriv_contract_id: contractId, deriv_transaction_id: transactionId, buy_price: Number(buy.buy_price ?? pending.price),
         payout: Number.isFinite(Number(buy.payout)) ? Number(buy.payout) : null, status: "open",
-        purchased_at: new Date().toISOString(), details: { strategy: "rsi_bollinger_reversal", proposal_id: pending.proposalId, direction: pending.direction, duration_ticks: pending.duration, quote_ask_price: pending.price, recovered_from_statement: recovered },
+        purchased_at: new Date().toISOString(), details: { strategy: "rsi_bollinger_reversal", proposal_id: pending.proposalId, direction: pending.direction, duration_ticks: pending.duration, app_id: pending.appId, quote_ask_price: pending.price, recovered_from_statement: recovered },
       }).eq("id", pending.rowId);
       if (error) throw error;
       const { data: existingBuy, error: lookupError } = await supabase.from("trade_transactions")
@@ -388,11 +392,11 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, enabled }:
     const pendingCurrency = accountRef.current?.currency ?? currency;
     const match = findMatchingRiseFallBuy(rows, {
       contractType: pending.contractType, stake: pending.stake,
-      sentAtEpoch: Math.floor(pending.sentAt / 1000), currency: pendingCurrency,
+      sentAtEpoch: Math.floor(pending.sentAt / 1000), currency: pendingCurrency, appId: pending.appId,
     });
     if (match) {
       await recordBuy({ contract_id: match.contract_id, transaction_id: match.transaction_id, buy_price: pending.price, balance_after: match.balance_after }, true);
-    } else if (hasRecentBuyAfterAttempt(rows, Math.floor(pending.sentAt / 1000))) {
+    } else if (hasRecentBuyAfterAttempt(rows, Math.floor(pending.sentAt / 1000), pending.appId)) {
       if (timerRef.current) clearTimeout(timerRef.current);
       setRecoveryRequired(true); setBusy(true);
       setMessage("A recent Deriv buy exists but could not be matched safely to this proposal. Another purchase remains blocked; reconnect to reconcile again.");
