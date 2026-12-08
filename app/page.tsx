@@ -5,9 +5,9 @@ import { useDerivMarket } from "@/hooks/use-deriv-market";
 import { DerivAccountPanel } from "@/components/deriv-account-panel";
 import { BotPersistencePanel } from "@/components/bot-persistence-panel";
 import { BotPerformanceSidebar } from "@/components/bot-performance-sidebar";
-import { BotBuilderWorkspace, BotWidget } from "@/components/bot-builder-workspace";
+import { BotBuilderWorkspace, BotWidget } from "@/components/bot-builder-workspace";\nimport { RiseFallWorkspace } from "@/components/rise-fall-workspace";
 
-type Tab = "analyzer" | "bot-builder";
+type Tab = "analyzer" | "bot-builder" | "rise-fall";
 type Mode = "run" | "strategy";
 type DerivConnectionStatus = "connected" | "connecting" | "error" | "disconnected";
 type AccountBalance = { accountId: string; balance: number | null; currency: string | null; accountType: "Demo" | "Real" };
@@ -145,10 +145,10 @@ export default function Home() {
     </header>
 
     <nav aria-label="Main navigation" className="mt-6 flex w-full gap-2 rounded-xl border border-[var(--border)] bg-[var(--panel)] p-1 sm:w-fit">
-      {(["analyzer", "bot-builder"] as const).map((tab) => <button key={tab} type="button" onClick={() => setActiveTab(tab)}
+      {(["analyzer", "bot-builder", "rise-fall"] as const).map((tab) => <button key={tab} type="button" onClick={() => setActiveTab(tab)}
         aria-current={activeTab === tab ? "page" : undefined}
         className={`rounded-lg px-5 py-3 text-sm font-semibold transition ${activeTab === tab ? "bg-emerald-600 text-white shadow-sm" : "text-slate-600 hover:bg-slate-100 hover:text-slate-950"}`}>
-        {tab === "analyzer" ? "Analyzer" : "Bot Builder"}
+        {tab === "analyzer" ? "Analyzer" : tab === "bot-builder" ? "Bot Builder" : "Rise/Fall"}
       </button>)}
     </nav>
 
@@ -257,7 +257,7 @@ export default function Home() {
         })}</div>
       </section>
     </div>
-    <div hidden={activeTab !== "bot-builder"}>
+    <div hidden={activeTab !== "rise-fall"} className="mt-7">\n      <RiseFallWorkspace ticks={market.ticks} symbol={market.selectedMarket?.name ?? market.selectedSymbol} connection={market.connection} />\n    </div>\n\n    <div hidden={activeTab !== "bot-builder"}>
       <div className="bot-builder-layout">
         <div className="bot-builder-main">
         <div className="bot-builder-canvas">
