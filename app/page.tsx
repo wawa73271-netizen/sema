@@ -452,6 +452,9 @@ export default function Home() {
     <div hidden={!(activeTab === "rise-fall" || (activeTab === "bot-builder" && contractFamily === "rise_fall"))} className="mt-7">
       <RiseFallWorkspace
         symbol={market.selectedSymbol}
+        markets={market.markets}
+        onMarketChange={market.setSelectedSymbol}
+        marketChangeDisabled={botRunning}
         connection={market.connection}
         enabled={contractFamily === "rise_fall"}
         signalIntervalMinutes={Number(candleInterval) || 1}
