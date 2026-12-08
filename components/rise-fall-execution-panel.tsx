@@ -97,6 +97,16 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, enabled }:
       if (!user) throw new Error("Sign in to connect a Deriv account.");
       userRef.current = user.id;
       await refreshStats(user.id);
+      const { data: savedConfig } = await supabase.from("bot_configs")
+        .select("stake,duration,strategy_settings").eq("user_id", user.id).eq("strategy_type", "rise_fall").maybeSingle();
+      if (savedConfig) {
+        setStake(String(savedConfig.stake ?? 0.35));
+        setDuration(String(savedConfig.duration ?? 1));
+        const savedSettings = (savedConfig.strategy_settings ?? {}) as Record<string, unknown>;
+        if (savedSettings.target_profit != null) setTargetProfit(String(savedSettings.target_profit));
+        if (savedSettings.stop_loss != null) setStopLoss(String(savedSettings.stop_loss));
+        if (savedSettings.max_consecutive_losses != null) setMaxLosses(String(savedSettings.max_consecutive_losses));
+      }
       const { data: profile } = await supabase.from("profiles").select("deriv_account_id").eq("user_id", user.id).maybeSingle();
       const saved = String(profile?.deriv_account_id ?? "");
       const chosen = parsed.find((item: Account) => item.account_id === saved);
@@ -225,11 +235,23 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, enabled }:
     const { data: { user }, error } = await supabase.auth.getUser();
     if (error || !user) throw new Error("Sign in before starting Rise/Fall.");
     userRef.current = user.id;
+    const settings = {
+      strategy: "rsi_bollinger_reversal", candle_seconds: 120, rsi_period: 14,
+      rsi_oversold: 30, rsi_overbought: 70, bollinger_period: 20, bollinger_deviation: 2,
+      target_profit: configRef.current.target, stop_loss: configRef.current.stop,
+      max_consecutive_losses: configRef.current.maxLosses,
+    };
+    const { data: botConfig, error: configError } = await supabase.from("bot_configs").upsert({
+      user_id: user.id, strategy_type: "rise_fall", name: "Rise/Fall RSI + Bollinger",
+      underlying_symbol: symbol, contract_type: null, stake: configRef.current.stake, currency,
+      duration: configRef.current.duration, duration_unit: "t", amount_basis: "stake",
+      operating_mode: "strategy", strategy_settings: settings,
+    }, { onConflict: "user_id,strategy_type" }).select("id").single();
+    if (configError) throw configError;
     const { data, error: insertError } = await supabase.from("bot_sessions").insert({
-      user_id: user.id, operating_mode: "strategy", strategy_type: "rise_fall",
+      user_id: user.id, bot_config_id: botConfig.id, operating_mode: "strategy", strategy_type: "rise_fall",
       underlying_symbol: symbol, status: "running", start_balance: balance, currency,
-      started_at: new Date().toISOString(),
-      metadata: { strategy: "rsi_bollinger_reversal", candle_seconds: 120, rsi_period: 14, rsi_oversold: 30, rsi_overbought: 70, bollinger_period: 20, bollinger_deviation: 2, duration_ticks: configRef.current.duration },
+      started_at: new Date().toISOString(), metadata: settings,
     }).select("id").single();
     if (insertError) throw insertError;
     sessionRef.current = data.id;
