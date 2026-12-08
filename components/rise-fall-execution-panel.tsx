@@ -60,6 +60,8 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, signalVers
   const [lastResult, setLastResult] = useState<"won" | "lost" | "sold" | "expired" | null>(null);
   const socketRef = useRef<WebSocket | null>(null);
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const heartbeatTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const lastSocketMessageAtRef = useRef(0);
   const reconnectAttemptsRef = useRef(0);
   const intentionallyClosedSocketsRef = useRef(new WeakSet<WebSocket>());
   const contractsRequestIdRef = useRef(CONTRACTS_ID);
@@ -186,6 +188,17 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, signalVers
       socket.onopen = () => {
         if (socketRef.current !== socket) return;
         reconnectAttemptsRef.current = 0;
+        lastSocketMessageAtRef.current = Date.now();
+        if (heartbeatTimerRef.current) clearInterval(heartbeatTimerRef.current);
+        heartbeatTimerRef.current = setInterval(() => {
+          if (socketRef.current !== socket || socket.readyState !== WebSocket.OPEN) return;
+          if (Date.now() - lastSocketMessageAtRef.current > 45000) {
+            setMessage("Deriv heartbeat timed out. Reconnecting automatically…");
+            socket.close();
+            return;
+          }
+          socket.send(JSON.stringify({ ping: 1 }));
+        }, 20000);
         setConnection("connected");
         onConnectionStatusChange("connected");
         socket.send(JSON.stringify({ balance: 1, subscribe: 1 }));
@@ -201,6 +214,7 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, signalVers
       };
       socket.onmessage = (event) => {
         if (socketRef.current !== socket) return;
+        lastSocketMessageAtRef.current = Date.now();
         let data: DerivMessage;
         try { data = JSON.parse(String(event.data)); } catch { return; }
         if (data.error) {
@@ -259,6 +273,8 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, signalVers
       };
       socket.onclose = () => {
         if (socketRef.current !== socket) return;
+        if (heartbeatTimerRef.current) clearInterval(heartbeatTimerRef.current);
+        heartbeatTimerRef.current = null;
         setConnection("disconnected");
         onConnectionStatusChange("disconnected");
         if (intentionallyClosedSocketsRef.current.has(socket)) return;
@@ -527,6 +543,10 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, signalVers
 
   function stop(reason: string) {
     setRun(false); setPause(false); setMessage(reason);
+    if (!pendingRef.current && !contractRef.current && reconnectTimerRef.current) {
+      clearTimeout(reconnectTimerRef.current);
+      reconnectTimerRef.current = null;
+    }
     proposalAttemptRef.current = null;
     if (proposalTimerRef.current) clearTimeout(proposalTimerRef.current);
     if (!pendingRef.current) setBusy(false);
@@ -595,6 +615,7 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, signalVers
     if (timerRef.current) clearTimeout(timerRef.current);
     if (proposalTimerRef.current) clearTimeout(proposalTimerRef.current);
     if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
+    if (heartbeatTimerRef.current) clearInterval(heartbeatTimerRef.current);
     if (socketRef.current) intentionallyClosedSocketsRef.current.add(socketRef.current);
     socketRef.current?.close();
   }, []);
