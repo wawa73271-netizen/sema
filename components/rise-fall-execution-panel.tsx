@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import {
-  buildRiseFallBuy, buildRiseFallProposal, findMatchingRiseFallBuy, isRiseFallContractSettled,
+  buildRiseFallBuy, buildRiseFallProposal, findMatchingRiseFallBuy, hasRecentBuyAfterAttempt, isRiseFallContractSettled,
   parseAvailableRiseFallContracts, riseFallResult, supportsRiseFallDuration,
   type AvailableRiseFallContracts, type RiseFallDirection,
 } from "@/lib/rise-fall-trading";
@@ -392,11 +392,15 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, enabled }:
     });
     if (match) {
       await recordBuy({ contract_id: match.contract_id, transaction_id: match.transaction_id, buy_price: pending.price, balance_after: match.balance_after }, true);
+    } else if (hasRecentBuyAfterAttempt(rows, Math.floor(pending.sentAt / 1000))) {
+      if (timerRef.current) clearTimeout(timerRef.current);
+      setRecoveryRequired(true); setBusy(true);
+      setMessage("A recent Deriv buy exists but could not be matched safely to this proposal. Another purchase remains blocked; reconnect to reconcile again.");
     } else {
       pendingRef.current = null; setRecoveryRequired(false);
       if (timerRef.current) clearTimeout(timerRef.current);
-      await createClient().from("trading_contracts").update({ status: "error", details: { reconciliation: "No matching buy found in Deriv statement." } }).eq("id", pending.rowId);
-      setBusy(false); setMessage("No matching buy was found in the Deriv statement. You may request a fresh signal.");
+      await createClient().from("trading_contracts").update({ status: "error", details: { reconciliation: "No buy transaction exists after the proposal request." } }).eq("id", pending.rowId);
+      setBusy(false); setMessage("No buy transaction was found after the proposal request. A fresh signal may be used.");
       if (!runningRef.current) await closeSession("stopped", "Statement reconciliation confirmed no purchase was made.");
     }
   }
