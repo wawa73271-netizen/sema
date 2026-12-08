@@ -230,6 +230,7 @@ export function RiseFallWorkspace({ symbol, connection, enabled, signalIntervalM
             {[1, 2, 3, 5, 10, 15, 30, 60].map((minutes) => <option key={minutes} value={minutes}>{minutes} minute{minutes === 1 ? "" : "s"}</option>)}
           </select>
           <span className="rounded-md bg-slate-100 px-2 py-1">Bot signals: {signalIntervalMinutes} min live candles</span>
+          <span className={`rounded-md px-2 py-1 font-semibold ${signal === "RISE" ? "bg-emerald-100 text-emerald-800" : signal === "FALL" ? "bg-rose-100 text-rose-800" : "bg-amber-100 text-amber-800"}`}>Live bot signal: {signalReady ? signal : "COLLECTING"}</span>
           <span className="rounded-md bg-slate-100 px-2 py-1">Bollinger 20, 2σ</span>
           <span className="rounded-md bg-slate-100 px-2 py-1">RSI 14</span>
         </div>
