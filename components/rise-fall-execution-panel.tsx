@@ -22,22 +22,33 @@ type DerivMessage = {
   proposal_open_contract?: Record<string, unknown>;
   subscription?: { id?: string | number };
 };
-type Props = { symbol: string; signal: "RISE" | "FALL" | "WAIT"; signalEpoch: number; enabled: boolean };
+type RunCommand = { id: number; action: "start" | "stop" | "pause" | "resume" };
+type ExecutionUiState = { started: boolean; running: boolean; paused: boolean; contractOpen: boolean; ticks: number | null; duration: number; result: "won" | "lost" | null };
+type Props = {
+  symbol: string;
+  signal: "RISE" | "FALL" | "WAIT";
+  signalEpoch: number;
+  enabled: boolean;
+  stake: string;
+  stake2: string;
+  durationTicks: string;
+  targetProfit: string;
+  stopLoss: string;
+  maxConsecutiveLosses: string;
+  runCommand: RunCommand | null;
+  onExecutionUiStateChange: (state: ExecutionUiState) => void;
+  onRunStateChange: (running: boolean) => void;
+};
 const CONTRACTS_ID = 8101, BUY_ID = 8103, STATEMENT_ID = 8104, OPEN_ID = 8105;
 const LIVE_RISE_FALL_RUN_ENABLED = true; // Enabled at the user's explicit request.
 
-export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, enabled }: Props) {
+export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, enabled, stake, stake2, durationTicks, targetProfit, stopLoss, maxConsecutiveLosses, runCommand, onExecutionUiStateChange, onRunStateChange }: Props) {
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [accountId, setAccountId] = useState("");
   const [connection, setConnection] = useState<"disconnected" | "connecting" | "connected" | "error">("disconnected");
   const [balance, setBalance] = useState<number | null>(null);
   const [currency, setCurrency] = useState("");
   const [available, setAvailable] = useState<AvailableRiseFallContracts | null>(null);
-  const [stake, setStake] = useState("0.35");
-  const [duration, setDuration] = useState("1");
-  const [targetProfit, setTargetProfit] = useState("");
-  const [stopLoss, setStopLoss] = useState("");
-  const [maxLosses, setMaxLosses] = useState("2");
   const [running, setRunning] = useState(false);
   const [paused, setPaused] = useState(false);
   const [openContract, setOpenContract] = useState("");
@@ -63,29 +74,21 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, enabled }:
   const pausedRef = useRef(false);
   const profitRef = useRef(0);
   const lossesRef = useRef(0);
-  const configRef = useRef({ stake: 0.35, duration: 1, target: null as number | null, stop: null as number | null, maxLosses: 2 });
+  const configRef = useRef({ stake: 0.35, baseStake: 0.35, secondStake: 0.70, duration: 1, target: null as number | null, stop: null as number | null, maxLosses: 2 });
   const settledRef = useRef(new Set<string>());
   const [busy, setBusy] = useState(false);
   const [recoveryRequired, setRecoveryRequired] = useState(false);
-  const [stats, setStats] = useState({ trades: 0, wins: 0, losses: 0, profit: 0 });
+  const lastCommandIdRef = useRef(0);
+  const commandHandlersRef = useRef<{ start: () => void; stop: () => void; pause: () => void; resume: () => void }>({
+    start: () => {}, stop: () => {}, pause: () => {}, resume: () => {},
+  });
 
-  const setRun = useCallback((value: boolean) => { runningRef.current = value; setRunning(value); }, []);
+  const setRun = useCallback((value: boolean) => {
+    runningRef.current = value;
+    setRunning(value);
+    onRunStateChange(value);
+  }, [onRunStateChange]);
   const setPause = useCallback((value: boolean) => { pausedRef.current = value; setPaused(value); }, []);
-
-  async function refreshStats(userId: string, durationTicks: number) {
-    const { data, error } = await createClient().from("trading_contracts")
-      .select("status,profit,details").eq("user_id", userId).eq("strategy_type", "rise_fall")
-      .in("status", ["won", "lost", "sold", "expired"]);
-    if (error) return;
-    const rows = (data ?? []) as Array<{ status: string; profit: number | string | null; details: Record<string, unknown> | null }>;
-    const selectedRows = rows.filter((row) => Number(row.details?.duration_ticks ?? 1) === durationTicks);
-    setStats({
-      trades: selectedRows.length,
-      wins: selectedRows.filter((row) => row.status === "won").length,
-      losses: selectedRows.filter((row) => row.status === "lost").length,
-      profit: selectedRows.reduce((sum: number, row) => sum + Number(row.profit ?? 0), 0),
-    });
-  }
 
   async function loadAccounts() {
     try {
@@ -105,17 +108,6 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, enabled }:
       const { data: { user } } = await supabase.auth.getUser();
       if (!user) throw new Error("Sign in to connect a Deriv account.");
       userRef.current = user.id;
-      const { data: savedConfig } = await supabase.from("bot_configs")
-        .select("stake,duration,strategy_settings").eq("user_id", user.id).eq("strategy_type", "rise_fall").maybeSingle();
-      if (savedConfig) {
-        setStake(String(savedConfig.stake ?? 0.35));
-        setDuration(String(savedConfig.duration ?? 1));
-        const savedSettings = (savedConfig.strategy_settings ?? {}) as Record<string, unknown>;
-        if (savedSettings.target_profit != null) setTargetProfit(String(savedSettings.target_profit));
-        if (savedSettings.stop_loss != null) setStopLoss(String(savedSettings.stop_loss));
-        if (savedSettings.max_consecutive_losses != null) setMaxLosses(String(savedSettings.max_consecutive_losses));
-      }
-      await refreshStats(user.id, Number(savedConfig?.duration ?? 1));
       const { data: profile } = await supabase.from("profiles").select("deriv_account_id").eq("user_id", user.id).maybeSingle();
       const saved = String(profile?.deriv_account_id ?? "");
       const chosen = parsed.find((item: Account) => item.account_id === saved);
@@ -266,7 +258,7 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, enabled }:
     };
     const { data: botConfig, error: configError } = await supabase.from("bot_configs").upsert({
       user_id: user.id, strategy_type: "rise_fall", name: "Rise/Fall RSI + Bollinger",
-      underlying_symbol: symbol, contract_type: null, stake: configRef.current.stake, currency,
+      underlying_symbol: symbol, contract_type: null, stake: configRef.current.baseStake, currency,
       duration: configRef.current.duration, duration_unit: "t", amount_basis: "stake",
       operating_mode: "strategy", strategy_settings: settings,
     }, { onConflict: "user_id,strategy_type" }).select("id").single();
@@ -450,8 +442,13 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, enabled }:
       openSubscriptionRef.current = "";
       setLastResult(result); setOpenContract(""); contractRef.current = ""; rowRef.current = ""; requiredAccountIdRef.current = "";
       profitRef.current += profit;
-      if (result === "lost") lossesRef.current += 1; else if (result === "won") lossesRef.current = 0;
-      await refreshStats(userRef.current, configRef.current.duration);
+      if (result === "lost") {
+        lossesRef.current += 1;
+        configRef.current.stake = configRef.current.secondStake;
+      } else if (result === "won") {
+        lossesRef.current = 0;
+        configRef.current.stake = configRef.current.baseStake;
+      }
       if (configRef.current.target !== null && profitRef.current >= configRef.current.target) stop("Target profit reached.");
       else if (configRef.current.stop !== null && profitRef.current <= -configRef.current.stop) stop("Stop loss reached.");
       else if (lossesRef.current >= configRef.current.maxLosses) stop("Maximum consecutive losses reached.");
@@ -487,11 +484,11 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, enabled }:
   }
 
   async function start() {
-    const amount = Number(stake), ticks = Number(duration), target = targetProfit === "" ? null : Number(targetProfit);
-    const stopAmount = stopLoss === "" ? null : Number(stopLoss), max = Number(maxLosses), account = accountRef.current;
+    const amount = Number(stake), nextAmount = Number(stake2), ticks = Number(durationTicks), target = targetProfit === "" ? null : Number(targetProfit);
+    const stopAmount = stopLoss === "" ? null : Number(stopLoss), max = Number(maxConsecutiveLosses), account = accountRef.current;
     if (busy || proposalAttemptRef.current || pendingRef.current || contractRef.current || sessionRef.current || recoveryRequired) { setMessage("Resolve the previous session, proposal, or contract before starting another run."); return; }
     if (!enabled || connection !== "connected" || !socketRef.current || !available || !account || !currency) { setMessage("Connect the selected Deriv account and verify contract availability first."); return; }
-    if (!Number.isFinite(amount) || amount < 0.35 || ![1, 5, 10].includes(ticks) || !Number.isSafeInteger(max) || max < 1 || max > 20 ||
+    if (!Number.isFinite(amount) || amount < 0.35 || !Number.isFinite(nextAmount) || nextAmount < 0.35 || ![1, 5, 10].includes(ticks) || !Number.isSafeInteger(max) || max < 1 || max > 20 ||
       (target !== null && (!Number.isFinite(target) || target <= 0)) || (stopAmount !== null && (!Number.isFinite(stopAmount) || stopAmount <= 0))) {
       setMessage("Check stake, duration, target, stop loss, and consecutive-loss limit."); return;
     }
@@ -499,14 +496,36 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, enabled }:
     if (balance === null || amount > balance) { setMessage("Stake is greater than the live account balance."); return; }
     const real = account.account_type.toLowerCase().includes("real");
     if (!window.confirm("Start Rise/Fall RSI + Bollinger strategy on " + (real ? "REAL" : "demo") + " account " + account.account_id + "?\n\n" +
-      (real ? "REAL MONEY WILL BE TRADED. " : "") + "Stake: " + amount + " " + currency + "\nDuration: " + ticks + " tick(s)\nStop after " + max + " consecutive losses.\nSignals require completed 2-minute candles.")) return;
-    configRef.current = { stake: amount, duration: ticks, target, stop: stopAmount, maxLosses: max };
+      (real ? "REAL MONEY WILL BE TRADED. " : "") + "Stake 1: " + amount + " " + currency + "\nStake 2 after a loss: " + nextAmount + " " + currency + "\nDuration: " + ticks + " tick(s)\nStop after " + max + " consecutive losses.\nSignals require completed 2-minute candles.")) return;
+    configRef.current = { stake: amount, baseStake: amount, secondStake: nextAmount, duration: ticks, target, stop: stopAmount, maxLosses: max };
     lastSignalRef.current = signalEpoch; profitRef.current = 0; lossesRef.current = 0; setLastResult(null);
     try {
       await ensureSession(); setRun(true); setPause(false);
       setMessage("RUN started. Waiting for a fresh confirmed RSI + Bollinger signal.");
     } catch (error) { setMessage(error instanceof Error ? error.message : "Could not start Rise/Fall."); }
   }
+
+  commandHandlersRef.current = {
+    start: () => { void start(); },
+    stop: () => stop("Automation stopped by user."),
+    pause: () => { setPause(true); setMessage("Paused. Any open contract will still be monitored."); },
+    resume: () => { lastSignalRef.current = signalEpoch; setPause(false); setMessage("Resumed. Waiting for a fresh signal."); },
+  };
+
+  useEffect(() => {
+    if (!runCommand || runCommand.id === lastCommandIdRef.current) return;
+    lastCommandIdRef.current = runCommand.id;
+    commandHandlersRef.current[runCommand.action]();
+  }, [runCommand]);
+
+  useEffect(() => {
+    onExecutionUiStateChange({
+      started: running || Boolean(openContract) || Boolean(lastResult),
+      running, paused, contractOpen: Boolean(openContract), ticks: null,
+      duration: Number(durationTicks) || 1,
+      result: lastResult === "won" || lastResult === "lost" ? lastResult : null,
+    });
+  }, [running, paused, openContract, lastResult, durationTicks, onExecutionUiStateChange]);
 
   useEffect(() => { if (enabled) void loadAccounts(); }, [enabled]);
   useEffect(() => () => { if (timerRef.current) clearTimeout(timerRef.current); if (proposalTimerRef.current) clearTimeout(proposalTimerRef.current); socketRef.current?.close(); }, []);
@@ -515,8 +534,8 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, enabled }:
     void requestTrade(signal, signalEpoch);
   }, [enabled, running, paused, signal, signalEpoch, busy, openContract, symbol]);
 
-  return <aside className="h-fit space-y-3 rounded-xl border border-[var(--border)] bg-[var(--panel)] p-4 xl:sticky xl:top-4">
-    <div><p className="text-xs font-semibold uppercase tracking-wider text-[var(--muted)]">Rise/Fall execution</p><h3 className="mt-1 text-lg font-bold">Trading controls</h3></div>
+  return <div className="space-y-3">
+    <div className="flex items-center justify-between text-xs"><span>Account connection</span><strong>{connection}</strong></div>
     <div className="flex items-center justify-between text-xs"><span>Account connection</span><strong>{connection}</strong></div>
     <select aria-label="Deriv account" className="w-full rounded-lg border border-[var(--border)] bg-white px-3 py-2 text-sm" value={accountId} onChange={(event) => {
       const id = event.target.value; setAccountId(id);
@@ -527,26 +546,9 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, enabled }:
       <option value="">Choose Deriv account</option>{accounts.map((item) => <option key={item.account_id} value={item.account_id}>{item.account_id} · {item.account_type}</option>)}
     </select>
     <button type="button" onClick={() => void connect()} disabled={!accountId || connection === "connecting" || running} className="w-full rounded-lg border border-[var(--border)] px-3 py-2 text-sm font-semibold disabled:opacity-50">Connect / refresh account</button>
-    <div className="rounded-lg bg-[var(--panel-soft)] p-3 text-xs">Balance: <strong>{balance === null ? "—" : balance.toFixed(2) + " " + currency}</strong><br/>Rise: {available?.rise ? (supportsRiseFallDuration(available, "RISE", Number(duration)) ? "Available for selected tick duration" : "Available, but selected tick duration not verified") : "Not verified"} · Fall: {available?.fall ? (supportsRiseFallDuration(available, "FALL", Number(duration)) ? "Available for selected tick duration" : "Available, but selected tick duration not verified") : "Not verified"}</div>
-    <div className="grid grid-cols-2 gap-2 rounded-lg border border-[var(--border)] p-3 text-xs">
-      <div>Rise/Fall trades <strong className="block text-base">{stats.trades}</strong></div>
-      <div>Win rate <strong className="block text-base">{stats.trades ? (stats.wins / stats.trades * 100).toFixed(1) + "%" : "—"}</strong></div>
-      <div>Wins / losses <strong className="block text-base">{stats.wins} / {stats.losses}</strong></div>
-      <div>Net P/L <strong className="block text-base">{stats.profit.toFixed(2)} {currency}</strong></div>
-    </div>
-    <label className="block text-sm font-medium">Stake<input className="mt-1 w-full rounded-lg border border-[var(--border)] bg-white px-3 py-2" type="number" min="0.35" step="0.01" value={stake} onChange={(event) => setStake(event.target.value)} disabled={running}/></label>
-    <label className="block text-sm font-medium">Duration<select className="mt-1 w-full rounded-lg border border-[var(--border)] bg-white px-3 py-2" value={duration} onChange={(event) => { setDuration(event.target.value); if (userRef.current) void refreshStats(userRef.current, Number(event.target.value)); }} disabled={running}><option value="1">1 tick</option><option value="5">5 ticks</option><option value="10">10 ticks</option></select></label>
-    <label className="block text-sm font-medium">Target profit (optional)<input className="mt-1 w-full rounded-lg border border-[var(--border)] bg-white px-3 py-2" type="number" min="0.01" step="0.01" value={targetProfit} onChange={(event) => setTargetProfit(event.target.value)} disabled={running}/></label>
-    <label className="block text-sm font-medium">Stop loss (optional)<input className="mt-1 w-full rounded-lg border border-[var(--border)] bg-white px-3 py-2" type="number" min="0.01" step="0.01" value={stopLoss} onChange={(event) => setStopLoss(event.target.value)} disabled={running}/></label>
-    <label className="block text-sm font-medium">Stop after consecutive losses<select className="mt-1 w-full rounded-lg border border-[var(--border)] bg-white px-3 py-2" value={maxLosses} onChange={(event) => setMaxLosses(event.target.value)} disabled={running}>{[1,2,3,4,5,10,15,20].map((n) => <option key={n} value={n}>{n}</option>)}</select></label>
-    {!running ? <button type="button" onClick={() => void start()} disabled={!LIVE_RISE_FALL_RUN_ENABLED || !enabled || connection !== "connected" || !available || !supportsRiseFallDuration(available, "RISE", Number(duration)) || !supportsRiseFallDuration(available, "FALL", Number(duration)) || recoveryRequired || Boolean(openContract) || Boolean(pendingRef.current) || busy} className="w-full rounded-lg bg-emerald-600 px-4 py-3 font-bold text-white disabled:opacity-40">RUN</button> : <div className="flex gap-2">
-      <button type="button" onClick={() => { if (paused) { lastSignalRef.current = signalEpoch; setPause(false); setMessage("Resumed. Waiting for a fresh signal."); } else setPause(true); }} className="flex-1 rounded-lg border border-[var(--border)] px-3 py-3 font-semibold">{paused ? "RESUME" : "PAUSE"}</button>
-      <button type="button" onClick={() => stop("Automation stopped by user.")} className="flex-1 rounded-lg bg-rose-600 px-3 py-3 font-semibold text-white">STOP</button>
-    </div>}
+    <div className="rounded-lg bg-[var(--panel-soft)] p-3 text-xs">Balance: <strong>{balance === null ? "—" : balance.toFixed(2) + " " + currency}</strong><br/>Rise: {available?.rise ? (supportsRiseFallDuration(available, "RISE", Number(durationTicks)) ? "Available for selected tick duration" : "Available, but selected tick duration not verified") : "Not verified"} · Fall: {available?.fall ? (supportsRiseFallDuration(available, "FALL", Number(durationTicks)) ? "Available for selected tick duration" : "Available, but selected tick duration not verified") : "Not verified"}</div>
     {openContract && <p className="rounded-lg bg-sky-50 p-2 text-xs text-sky-900">Open Deriv contract: {openContract}. Waiting for settlement.</p>}
-    {lastResult && <p className="text-xs">Last result: <strong>{lastResult.toUpperCase()}</strong></p>}
-    {recoveryRequired && <p className="rounded-lg border border-amber-300 bg-amber-50 p-2 text-xs text-amber-900">RUN is locked until the previous buy is reconciled.</p>}
+    {recoveryRequired && <p className="rounded-lg border border-amber-300 bg-amber-50 p-2 text-xs text-amber-900">The previous purchase must be reconciled before another RUN.</p>}
     <p role="status" className="rounded-lg border border-[var(--border)] p-3 text-xs leading-5">{message}</p>
-    <p className="text-[10px] leading-4 text-[var(--muted)]">One purchase at a time. A signal is consumed once per completed candle. After settlement, SEMA waits for a new candle signal. Uncertain buys are reconciled against the Deriv statement before another purchase.</p>
-  </aside>;
+  </div>;
 }
