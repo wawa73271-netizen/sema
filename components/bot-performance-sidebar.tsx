@@ -41,7 +41,7 @@ const EMPTY_PERFORMANCE: Performance = {
   currency: null,
 };
 
-type Props = { running: boolean; paused: boolean; started: boolean; contractOpen: boolean; ticks: number | null; duration: number; result: "won" | "lost" | null; marketSignal: "DIGITEVEN" | "DIGITODD" | null; observedTicks: number; onStartRun: () => void; onStopRun: () => void; onTogglePause: () => void };
+type Props = { running: boolean; paused: boolean; started: boolean; contractOpen: boolean; ticks: number | null; duration: number; result: "won" | "lost" | null; marketSignal: "DIGITEVEN" | "DIGITODD" | "RISE" | "FALL" | null; observedTicks: number; observedTarget?: number; observedUnit?: string; onStartRun: () => void; onStopRun: () => void; onTogglePause: () => void };
 
 function amount(value: number, currency: string | null) {
   return `${Number(value ?? 0).toFixed(2)} ${currency ?? ""}`.trim();
@@ -51,7 +51,12 @@ function dateTime(value: string) {
   return new Date(value).toLocaleString();
 }
 
-export function BotPerformanceSidebar({ running, paused, started, contractOpen, ticks, duration, result, marketSignal, observedTicks, onStartRun, onStopRun, onTogglePause }: Props) {
+export function BotPerformanceSidebar({ running, paused, started, contractOpen, ticks, duration, result, marketSignal, observedTicks, observedTarget = 1000, observedUnit = "ticks", onStartRun, onStopRun, onTogglePause }: Props) {
+  const signalName = marketSignal === "DIGITEVEN" ? "EVEN" : marketSignal === "DIGITODD" ? "ODD" : marketSignal ?? "WAIT";
+  const signalLetter = marketSignal === "DIGITEVEN" ? "E" : marketSignal === "DIGITODD" ? "O" : marketSignal === "RISE" ? "R" : marketSignal === "FALL" ? "F" : "·";
+  const isEvenSignal = marketSignal === "DIGITEVEN" || marketSignal === "RISE";
+  const isOddSignal = marketSignal === "DIGITODD" || marketSignal === "FALL";
+  const signalProgress = Math.min(observedTicks, observedTarget) / Math.max(1, observedTarget) * 100;
   const [collapsed, setCollapsed] = useState(false);
   const [collapsePreferenceLoaded, setCollapsePreferenceLoaded] = useState(false);
   const [tab, setTab] = useState<Tab>("summary");
@@ -149,8 +154,8 @@ export function BotPerformanceSidebar({ running, paused, started, contractOpen, 
 
   if (collapsed) {
     return <aside className="bot-performance-sidebar bot-performance-collapsed">
-      <button type="button" onClick={() => setCollapsed(false)} aria-label={`Expand performance panel. Background signal: ${marketSignal === "DIGITEVEN" ? "Even" : marketSignal === "DIGITODD" ? "Odd" : "Wait"}`} aria-expanded="false" title="Expand performance panel">
-        <span className={`block size-3 rounded-full ${marketSignal === "DIGITEVEN" ? "bg-emerald-500" : marketSignal === "DIGITODD" ? "bg-sky-500" : "bg-amber-400"}`} />
+      <button type="button" onClick={() => setCollapsed(false)} aria-label={`Expand performance panel. Background signal: ${signalName}`} aria-expanded="false" title="Expand performance panel">
+        <span className={`block size-3 rounded-full ${isEvenSignal ? "bg-emerald-500" : isOddSignal ? "bg-sky-500" : "bg-amber-400"}`} />
       </button>
     </aside>;
   }
@@ -171,22 +176,22 @@ export function BotPerformanceSidebar({ running, paused, started, contractOpen, 
     <section aria-label="Background market signal" className="mx-3 mb-3 rounded-xl border border-[var(--border)] bg-[var(--panel)] p-3">
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <span aria-hidden="true" className={`grid size-9 place-items-center rounded-full text-lg font-black text-white ${marketSignal === "DIGITEVEN" ? "bg-emerald-500" : marketSignal === "DIGITODD" ? "bg-sky-500" : "bg-amber-400"}`}>
-            {marketSignal === "DIGITEVEN" ? "E" : marketSignal === "DIGITODD" ? "O" : "·"}
+          <span aria-hidden="true" className={`grid size-9 place-items-center rounded-full text-lg font-black text-white ${isEvenSignal ? "bg-emerald-500" : isOddSignal ? "bg-sky-500" : "bg-amber-400"}`}>
+            {signalLetter}
           </span>
           <div className="leading-tight">
             <p className="text-[10px] font-semibold uppercase tracking-wider text-[var(--muted)]">Market signal</p>
-            <p className="text-sm font-extrabold">{marketSignal === "DIGITEVEN" ? "EVEN" : marketSignal === "DIGITODD" ? "ODD" : "WAIT"}</p>
+            <p className="text-sm font-extrabold">{signalName}</p>
           </div>
         </div>
-        <span aria-label={observedTicks >= 1000 ? "Analysis window ready" : "Collecting ticks"} className={`size-2.5 rounded-full ${observedTicks >= 1000 ? marketSignal ? "bg-emerald-500" : "bg-amber-400" : "bg-slate-400"}`} />
+        <span aria-label={observedTicks >= observedTarget ? "Analysis window ready" : `Collecting ${observedUnit}`} className={`size-2.5 rounded-full ${observedTicks >= observedTarget ? marketSignal ? "bg-emerald-500" : "bg-amber-400" : "bg-slate-400"}`} />
       </div>
       <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-slate-200">
-        <div className="h-full rounded-full bg-sky-500 transition-all" style={{ width: `${Math.min(observedTicks, 1000) / 10}%` }} />
+        <div className="h-full rounded-full bg-sky-500 transition-all" style={{ width: `${signalProgress}%` }} />
       </div>
       <div className="mt-1 flex justify-between text-[10px] tabular-nums text-[var(--muted)]">
-        <span>{observedTicks >= 1000 ? marketSignal ? "Signal active" : "No signal" : "Collecting"}</span>
-        <span>{Math.min(observedTicks, 1000).toLocaleString()}/1,000</span>
+        <span>{observedTicks >= observedTarget ? marketSignal ? "Signal active" : "No signal" : "Collecting"}</span>
+        <span>{Math.min(observedTicks, observedTarget).toLocaleString()}/{observedTarget.toLocaleString()} {observedUnit}</span>
       </div>
     </section>
     {started && <div className="px-3 pb-3">
