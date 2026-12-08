@@ -33,6 +33,8 @@ alter table public.strategy_events drop constraint if exists strategy_events_str
 alter table public.strategy_events add constraint strategy_events_strategy_type_check
   check (strategy_type = any (array['even_odd','rise_fall']::text[]));
 
+create unique index if not exists bot_configs_user_strategy_unique_idx
+  on public.bot_configs (user_id, strategy_type);
 create index if not exists bot_sessions_user_strategy_started_idx
   on public.bot_sessions (user_id, strategy_type, started_at desc);
 create index if not exists trading_contracts_user_strategy_created_idx
