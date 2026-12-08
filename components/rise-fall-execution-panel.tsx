@@ -280,7 +280,7 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, enabled }:
       lastSignalRef.current = epoch;
       const request = buildRiseFallProposal({ amount: config.stake, currency: account.currency, underlyingSymbol: symbol, duration: config.duration }, direction);
       const sessionId = await ensureSession();
-      if (!runningRef.current || pausedRef.current || socketRef.current !== socket || socket.readyState !== WebSocket.OPEN) { setBusy(false); return; }
+      if (!runningRef.current || pausedRef.current || socketRef.current !== socket || socket.readyState !== WebSocket.OPEN) { setBusy(false); await closeSession("stopped", "Strategy stopped before proposal request."); return; }
       const { error: eventError } = await createClient().from("strategy_events").insert({
         user_id: userRef.current, session_id: sessionId, strategy_type: "rise_fall",
         event_type: "entry_signal_confirmed", signal_side: direction.toLowerCase(),
@@ -350,7 +350,7 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, enabled }:
       const { error } = await supabase.from("trading_contracts").update({
         deriv_contract_id: contractId, deriv_transaction_id: transactionId, buy_price: Number(buy.buy_price ?? pending.price),
         payout: Number.isFinite(Number(buy.payout)) ? Number(buy.payout) : null, status: "open",
-        purchased_at: new Date().toISOString(), details: { proposal_id: pending.proposalId, direction: pending.direction, recovered_from_statement: recovered },
+        purchased_at: new Date().toISOString(), details: { strategy: "rsi_bollinger_reversal", proposal_id: pending.proposalId, direction: pending.direction, duration_ticks: pending.duration, quote_ask_price: pending.price, recovered_from_statement: recovered },
       }).eq("id", pending.rowId);
       if (error) throw error;
       const { data: existingBuy, error: lookupError } = await supabase.from("trade_transactions")
@@ -431,7 +431,7 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, enabled }:
       setLastResult(result); setOpenContract(""); contractRef.current = ""; rowRef.current = "";
       profitRef.current += profit;
       if (result === "lost") lossesRef.current += 1; else if (result === "won") lossesRef.current = 0;
-      await refreshStats(userRef.current);
+      await refreshStats(userRef.current, configRef.current.duration);
       if (configRef.current.target !== null && profitRef.current >= configRef.current.target) stop("Target profit reached.");
       else if (configRef.current.stop !== null && profitRef.current <= -configRef.current.stop) stop("Stop loss reached.");
       else if (lossesRef.current >= configRef.current.maxLosses) stop("Maximum consecutive losses reached.");
@@ -504,7 +504,7 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, enabled }:
       <option value="">Choose Deriv account</option>{accounts.map((item) => <option key={item.account_id} value={item.account_id}>{item.account_id} · {item.account_type}</option>)}
     </select>
     <button type="button" onClick={() => void connect()} disabled={!accountId || connection === "connecting" || running} className="w-full rounded-lg border border-[var(--border)] px-3 py-2 text-sm font-semibold disabled:opacity-50">Connect / refresh account</button>
-    <div className="rounded-lg bg-[var(--panel-soft)] p-3 text-xs">Balance: <strong>{balance === null ? "—" : balance.toFixed(2) + " " + currency}</strong><br/>Rise: {available?.rise ? "Available" : "Not verified"} · Fall: {available?.fall ? "Available" : "Not verified"}</div>
+    <div className="rounded-lg bg-[var(--panel-soft)] p-3 text-xs">Balance: <strong>{balance === null ? "—" : balance.toFixed(2) + " " + currency}</strong><br/>Rise: {available?.rise ? (supportsRiseFallDuration(available, "RISE", Number(duration)) ? "Available for selected tick duration" : "Available, but selected tick duration not verified") : "Not verified"} · Fall: {available?.fall ? (supportsRiseFallDuration(available, "FALL", Number(duration)) ? "Available for selected tick duration" : "Available, but selected tick duration not verified") : "Not verified"}</div>
     <div className="grid grid-cols-2 gap-2 rounded-lg border border-[var(--border)] p-3 text-xs">
       <div>Rise/Fall trades <strong className="block text-base">{stats.trades}</strong></div>
       <div>Win rate <strong className="block text-base">{stats.trades ? (stats.wins / stats.trades * 100).toFixed(1) + "%" : "—"}</strong></div>
