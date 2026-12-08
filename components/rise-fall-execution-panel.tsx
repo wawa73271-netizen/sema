@@ -59,9 +59,24 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, enabled }:
   const settledRef = useRef(new Set<string>());
   const [busy, setBusy] = useState(false);
   const [recoveryRequired, setRecoveryRequired] = useState(false);
+  const [stats, setStats] = useState({ trades: 0, wins: 0, losses: 0, profit: 0 });
 
   const setRun = useCallback((value: boolean) => { runningRef.current = value; setRunning(value); }, []);
   const setPause = useCallback((value: boolean) => { pausedRef.current = value; setPaused(value); }, []);
+
+  async function refreshStats(userId: string) {
+    const { data, error } = await createClient().from("trading_contracts")
+      .select("status,profit").eq("user_id", userId).eq("strategy_type", "rise_fall")
+      .in("status", ["won", "lost", "sold", "expired"]);
+    if (error) return;
+    const rows = data ?? [];
+    setStats({
+      trades: rows.length,
+      wins: rows.filter((row) => row.status === "won").length,
+      losses: rows.filter((row) => row.status === "lost").length,
+      profit: rows.reduce((sum, row) => sum + Number(row.profit ?? 0), 0),
+    });
+  }
 
   async function loadAccounts() {
     try {
@@ -81,6 +96,7 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, enabled }:
       const { data: { user } } = await supabase.auth.getUser();
       if (!user) throw new Error("Sign in to connect a Deriv account.");
       userRef.current = user.id;
+      await refreshStats(user.id);
       const { data: profile } = await supabase.from("profiles").select("deriv_account_id").eq("user_id", user.id).maybeSingle();
       const saved = String(profile?.deriv_account_id ?? "");
       const chosen = parsed.find((item: Account) => item.account_id === saved);
@@ -234,6 +250,13 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, enabled }:
       const request = buildRiseFallProposal({ amount: config.stake, currency: account.currency, underlyingSymbol: symbol, duration: config.duration }, direction);
       const sessionId = await ensureSession();
       if (!runningRef.current || pausedRef.current || socketRef.current !== socket || socket.readyState !== WebSocket.OPEN) { setBusy(false); return; }
+      const { error: eventError } = await createClient().from("strategy_events").insert({
+        user_id: userRef.current, session_id: sessionId, strategy_type: "rise_fall",
+        event_type: "entry_signal_confirmed", signal_side: direction.toLowerCase(),
+        message: "RSI and Bollinger reversal conditions confirmed on a completed 2-minute candle.",
+        event_data: { signal_epoch: epoch, duration_ticks: config.duration, rsi_period: 14, bollinger_period: 20, bollinger_deviation: 2 },
+      });
+      if (eventError) throw eventError;
       socket.send(JSON.stringify({ ...request, req_id: PROPOSAL_ID }));
       setMessage("Requesting a fresh " + direction + " proposal…");
       // The proposal response is the only input accepted by the purchase step.
@@ -367,6 +390,7 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, enabled }:
       setLastResult(result); setOpenContract(""); contractRef.current = ""; rowRef.current = "";
       profitRef.current += profit;
       if (result === "lost") lossesRef.current += 1; else if (result === "won") lossesRef.current = 0;
+      await refreshStats(userRef.current);
       if (configRef.current.target !== null && profitRef.current >= configRef.current.target) stop("Target profit reached.");
       else if (configRef.current.stop !== null && profitRef.current <= -configRef.current.stop) stop("Stop loss reached.");
       else if (lossesRef.current >= configRef.current.maxLosses) stop("Maximum consecutive losses reached.");
@@ -437,6 +461,12 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, enabled }:
     </select>
     <button type="button" onClick={() => void connect()} disabled={!accountId || connection === "connecting" || running} className="w-full rounded-lg border border-[var(--border)] px-3 py-2 text-sm font-semibold disabled:opacity-50">Connect / refresh account</button>
     <div className="rounded-lg bg-[var(--panel-soft)] p-3 text-xs">Balance: <strong>{balance === null ? "—" : balance.toFixed(2) + " " + currency}</strong><br/>Rise: {available?.rise ? "Available" : "Not verified"} · Fall: {available?.fall ? "Available" : "Not verified"}</div>
+    <div className="grid grid-cols-2 gap-2 rounded-lg border border-[var(--border)] p-3 text-xs">
+      <div>Rise/Fall trades <strong className="block text-base">{stats.trades}</strong></div>
+      <div>Win rate <strong className="block text-base">{stats.trades ? (stats.wins / stats.trades * 100).toFixed(1) + "%" : "—"}</strong></div>
+      <div>Wins / losses <strong className="block text-base">{stats.wins} / {stats.losses}</strong></div>
+      <div>Net P/L <strong className="block text-base">{stats.profit.toFixed(2)} {currency}</strong></div>
+    </div>
     <label className="block text-sm font-medium">Stake<input className="mt-1 w-full rounded-lg border border-[var(--border)] bg-white px-3 py-2" type="number" min="0.35" step="0.01" value={stake} onChange={(event) => setStake(event.target.value)} disabled={running}/></label>
     <label className="block text-sm font-medium">Duration<select className="mt-1 w-full rounded-lg border border-[var(--border)] bg-white px-3 py-2" value={duration} onChange={(event) => setDuration(event.target.value)} disabled={running}><option value="1">1 tick</option><option value="5">5 ticks</option><option value="10">10 ticks</option></select></label>
     <label className="block text-sm font-medium">Target profit (optional)<input className="mt-1 w-full rounded-lg border border-[var(--border)] bg-white px-3 py-2" type="number" min="0.01" step="0.01" value={targetProfit} onChange={(event) => setTargetProfit(event.target.value)} disabled={running}/></label>
