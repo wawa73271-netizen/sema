@@ -59,6 +59,7 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, signalVers
   const [message, setMessage] = useState("Connect a Deriv account to enable Rise/Fall execution.");
   const [lastResult, setLastResult] = useState<"won" | "lost" | "sold" | "expired" | null>(null);
   const socketRef = useRef<WebSocket | null>(null);
+  const contractsRequestIdRef = useRef(CONTRACTS_ID);
   const accountRef = useRef<Account | null>(null);
   const availableRef = useRef<AvailableRiseFallContracts | null>(null);
   const sessionRef = useRef("");
@@ -183,7 +184,8 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, signalVers
         setConnection("connected");
         onConnectionStatusChange("connected");
         socket.send(JSON.stringify({ balance: 1, subscribe: 1 }));
-        socket.send(JSON.stringify({ contracts_for: symbol, req_id: CONTRACTS_ID }));
+        const contractsReqId = ++contractsRequestIdRef.current;
+        socket.send(JSON.stringify({ contracts_for: symbol, req_id: contractsReqId }));
         setMessage("Connected. Checking Rise/Fall availability…");
         if (contractRef.current) socket.send(JSON.stringify({ proposal_open_contract: 1, contract_id: Number(contractRef.current), subscribe: 1, req_id: OPEN_ID }));
         if (pendingRef.current) {
@@ -224,7 +226,7 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, signalVers
               account.account_type.toLowerCase().includes("real") ? "Real" : "Demo");
           }
         }
-        if (data.msg_type === "contracts_for" && data.req_id === CONTRACTS_ID) {
+        if (data.msg_type === "contracts_for" && data.req_id === contractsRequestIdRef.current) {
           const parsed = parseAvailableRiseFallContracts(data);
           availableRef.current = parsed; setAvailable(parsed);
           setMessage(parsed.rise && parsed.fall ? "Rise and Fall contracts are available. Configure risk limits before RUN." : "Rise/Fall contracts are not both available for this market.");
@@ -546,6 +548,15 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, signalVers
   }, [running, paused, openContract, lastResult, durationTicks, onExecutionUiStateChange]);
 
   useEffect(() => { if (enabled) void loadAccounts(); }, [enabled]);
+  useEffect(() => {
+    const socket = socketRef.current;
+    if (!enabled || !symbol || !socket || socket.readyState !== WebSocket.OPEN) return;
+    availableRef.current = null;
+    setAvailable(null);
+    const reqId = ++contractsRequestIdRef.current;
+    setMessage("Checking Rise/Fall availability for the selected market…");
+    socket.send(JSON.stringify({ contracts_for: symbol, req_id: reqId }));
+  }, [symbol, enabled]);
   useEffect(() => () => { if (timerRef.current) clearTimeout(timerRef.current); if (proposalTimerRef.current) clearTimeout(proposalTimerRef.current); socketRef.current?.close(); }, []);
   useEffect(() => {
     if (!enabled || !running || paused || signal === "WAIT" || !signalEpoch || signalVersion <= lastSignalRef.current || signalEpoch === lastSignalCandleRef.current || busy || openContract || pendingRef.current) return;
