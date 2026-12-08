@@ -30,7 +30,7 @@ export default function Home() {
   const [stake, setStake] = useState("0.35");
   const [stake2, setStake2] = useState("0.70");
   const [maxConsecutiveLosses, setMaxConsecutiveLosses] = useState("2");
-  const [candleInterval, setCandleInterval] = useState("1");
+  const [candleInterval, setCandleInterval] = useState("2");
   const [targetProfit, setTargetProfit] = useState("");
   const [stopLoss, setStopLoss] = useState("");
   const [durationTicks, setDurationTicks] = useState("1");
@@ -46,11 +46,11 @@ export default function Home() {
   const [botRunning, setBotRunning] = useState(false);
   const [executionUi, setExecutionUi] = useState<ExecutionUiState>(EMPTY_EXECUTION_STATE);
   const [riseFallExecutionUi, setRiseFallExecutionUi] = useState<ExecutionUiState>(EMPTY_EXECUTION_STATE);
-  const [riseFallAnalysis, setRiseFallAnalysis] = useState<{ signal: "RISE" | "FALL" | null; signalEpoch: number; completedCandles: number; signalVersion: number }>({ signal: null, signalEpoch: 0, completedCandles: 0, signalVersion: 0 });
+  const [riseFallAnalysis, setRiseFallAnalysis] = useState<{ signal: "RISE" | "FALL" | null; signalEpoch: number; completedCandles: number; signalVersion: number; candleRemainingSeconds: number }>({ signal: null, signalEpoch: 0, completedCandles: 0, signalVersion: 0, candleRemainingSeconds: 0 });
   const [loginError, setLoginError] = useState("");
   const updateExecutionUi = useCallback((state: ExecutionUiState) => setExecutionUi(state), []);
   const updateRiseFallExecutionUi = useCallback((state: ExecutionUiState) => setRiseFallExecutionUi(state), []);
-  const updateRiseFallAnalysis = useCallback((signal: "RISE" | "FALL" | null, signalEpoch: number, completedCandles: number, signalVersion: number) => setRiseFallAnalysis({ signal, signalEpoch, completedCandles, signalVersion }), []);
+  const updateRiseFallAnalysis = useCallback((signal: "RISE" | "FALL" | null, signalEpoch: number, completedCandles: number, signalVersion: number, candleRemainingSeconds: number) => setRiseFallAnalysis({ signal, signalEpoch, completedCandles, signalVersion, candleRemainingSeconds }), []);
   const issueRunAction = useCallback((action: RunCommand["action"]) => setRunCommand((current) => ({ id: (current?.id ?? 0) + 1, action })), []);
   const issueRiseFallRunAction = useCallback((action: RunCommand["action"]) => setRiseFallRunCommand((current) => ({ id: (current?.id ?? 0) + 1, action })), []);
   const showAccountPicker = useCallback(() => setActiveTab("bot-builder"), []);
@@ -391,7 +391,8 @@ export default function Home() {
                 signal={riseFallAnalysis.signal ?? "WAIT"}
                 signalEpoch={riseFallAnalysis.signalEpoch}
                 signalVersion={riseFallAnalysis.signalVersion}
-                signalIntervalMinutes={Number(candleInterval) || 1}
+                candleRemainingSeconds={riseFallAnalysis.candleRemainingSeconds}
+                signalIntervalMinutes={Number(candleInterval) || 2}
                 enabled={contractFamily === "rise_fall"}
                 stake={stake}
                 stake2={stake2}
@@ -457,7 +458,7 @@ export default function Home() {
         marketChangeDisabled={botRunning || riseFallExecutionUi.contractOpen}
         connection={market.connection}
         enabled={contractFamily === "rise_fall"}
-        signalIntervalMinutes={Number(candleInterval) || 1}
+        signalIntervalMinutes={Number(candleInterval) || 2}
         onAnalysisUpdate={updateRiseFallAnalysis}
       />
     </div>
