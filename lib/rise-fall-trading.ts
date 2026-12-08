@@ -102,7 +102,7 @@ export function findMatchingRiseFallBuy(
   transactions: Array<Record<string, unknown>>,
   input: { contractType: RiseFallContractType; stake: number; sentAtEpoch: number; currency?: string; appId?: number | null },
 ): Record<string, unknown> | null {
-  return transactions.find((tx) => {
+  const matches = transactions.filter((tx) => {
     const time = Number(tx.transaction_time);
     const amount = Math.abs(Number(tx.amount));
     const shortcode = String(tx.shortcode ?? "").toUpperCase();
@@ -112,7 +112,8 @@ export function findMatchingRiseFallBuy(
       time >= input.sentAtEpoch - 10 && time <= input.sentAtEpoch + 60 &&
       Number.isFinite(amount) && Math.abs(amount - input.stake) < 0.000001 &&
       shortcode.includes(input.contractType) && tx.contract_id != null && currencyMatches && appMatches;
-  }) ?? null;
+  });
+  return matches.length === 1 ? matches[0] : null;
 }
 
 function apiFlag(value: unknown): boolean {
