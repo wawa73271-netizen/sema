@@ -51,6 +51,14 @@ function formatTime(epoch: number) {
   return new Date(epoch * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 }
 
+function toEpochSeconds(value: unknown): number {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  const numeric = Number(value);
+  if (Number.isFinite(numeric)) return numeric;
+  const parsed = Date.parse(String(value ?? ""));
+  return Number.isFinite(parsed) ? Math.floor(parsed / 1000) : Number.NaN;
+}
+
 export function RiseFallWorkspace({ symbol, markets, onMarketChange, marketChangeDisabled, connection, enabled, signalIntervalMinutes, onAnalysisUpdate }: Props) {
   const [chartCandles, setChartCandles] = useState<Candle[]>([]);
   const [signalCandles, setSignalCandles] = useState<Candle[]>([]);
@@ -117,7 +125,9 @@ export function RiseFallWorkspace({ symbol, markets, onMarketChange, marketChang
       const echoRequest = data.echo_req && typeof data.echo_req === "object" ? data.echo_req as Record<string, unknown> : {};
       const requestId = Number(data.req_id ?? echoRequest.req_id);
       const subscription = data.subscription && typeof data.subscription === "object" ? data.subscription as Record<string, unknown> : {};
-      const subscriptionId = String(subscription.id ?? "");
+      const ohlcPayload = data.ohlc && typeof data.ohlc === "object" ? data.ohlc as Record<string, unknown> : null;
+      // Deriv includes the active stream ID on the nested OHLC update too.
+      const subscriptionId = String(subscription.id ?? ohlcPayload?.id ?? "");
       if (data.msg_type === "candles" && Array.isArray(data.candles)) {
         const parsed = (data.candles as Array<Record<string, unknown>>).map((item) => ({
           time: Number(item.epoch), open: Number(item.open), high: Number(item.high),
@@ -136,10 +146,14 @@ export function RiseFallWorkspace({ symbol, markets, onMarketChange, marketChang
         }
       }
       if (data.msg_type === "ohlc" && data.ohlc && typeof data.ohlc === "object") {
-        const item = data.ohlc as Record<string, unknown>;
-        const candle = { time: Number(item.epoch), open: Number(item.open), high: Number(item.high), low: Number(item.low), close: Number(item.close) };
+        const item = ohlcPayload ?? data.ohlc as Record<string, unknown>;
+        // OHLC stream updates carry both epoch (update time) and open_time
+        // (the fixed start time of the candle). Key by open_time so every tick
+        // revises the same candle instead of creating a new candle per tick.
+        const candleTime = toEpochSeconds(item.open_time) || toEpochSeconds(item.epoch);
+        const candle = { time: candleTime, open: Number(item.open), high: Number(item.high), low: Number(item.low), close: Number(item.close) };
         if (![candle.time, candle.open, candle.high, candle.low, candle.close].every(Number.isFinite)) return;
-        const echoedGranularity = Number(echoRequest.granularity);
+        const echoedGranularity = Number(echoRequest.granularity ?? item.granularity);
         const isChartUpdate = requestId === activeChartRequestIdRef.current ||
           (subscriptionId && subscriptionId === chartSubscriptionIdRef.current) ||
           (!Number.isFinite(requestId) && echoedGranularity === chartGranularityRef.current);
