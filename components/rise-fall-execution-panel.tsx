@@ -441,7 +441,7 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, enabled }:
     } catch (error) { setMessage(error instanceof Error ? error.message : "Could not start Rise/Fall."); }
   }
 
-  useEffect(() => { void loadAccounts(); return () => { if (timerRef.current) clearTimeout(timerRef.current); }; }, []);
+  useEffect(() => { void loadAccounts(); return () => { if (timerRef.current) clearTimeout(timerRef.current); socketRef.current?.close(); }; }, []);
   useEffect(() => {
     if (!enabled || !running || paused || signal === "WAIT" || !signalEpoch || signalEpoch <= lastSignalRef.current || busy || openContract || pendingRef.current) return;
     lastDirectionRef.current = signal;
