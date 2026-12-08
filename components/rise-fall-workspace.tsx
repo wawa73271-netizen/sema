@@ -1,11 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { DERIV_PUBLIC_WS } from "@/lib/deriv";
+import { DERIV_PUBLIC_WS, type VolatilityMarket } from "@/lib/deriv";
 
 type Candle = { time: number; open: number; high: number; low: number; close: number };
 type IndicatorPoint = { candle: Candle; rsi: number | null; middle: number | null; upper: number | null; lower: number | null };
-type Props = { symbol: string; connection: string; enabled: boolean; signalIntervalMinutes: number; onAnalysisUpdate: (signal: "RISE" | "FALL" | null, signalEpoch: number, completedCandles: number, signalVersion: number) => void };
+type Props = { symbol: string; markets: VolatilityMarket[]; onMarketChange: (symbol: string) => void; marketChangeDisabled: boolean; connection: string; enabled: boolean; signalIntervalMinutes: number; onAnalysisUpdate: (signal: "RISE" | "FALL" | null, signalEpoch: number, completedCandles: number, signalVersion: number) => void };
 
 function calculateRsi(closes: number[], period = 14): Array<number | null> {
   const result: Array<number | null> = Array(closes.length).fill(null);
@@ -51,7 +51,7 @@ function formatTime(epoch: number) {
   return new Date(epoch * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 }
 
-export function RiseFallWorkspace({ symbol, connection, enabled, signalIntervalMinutes, onAnalysisUpdate }: Props) {
+export function RiseFallWorkspace({ symbol, markets, onMarketChange, marketChangeDisabled, connection, enabled, signalIntervalMinutes, onAnalysisUpdate }: Props) {
   const [chartCandles, setChartCandles] = useState<Candle[]>([]);
   const [signalCandles, setSignalCandles] = useState<Candle[]>([]);
   const [chartIntervalMinutes, setChartIntervalMinutes] = useState(2);
@@ -223,9 +223,17 @@ export function RiseFallWorkspace({ symbol, connection, enabled, signalIntervalM
   return <div className="grid min-w-0 gap-4 xl:grid-cols-[minmax(0,1fr)_310px]">
     <div className="min-w-0 space-y-4">
       <section className="rounded-xl border border-[var(--border)] bg-[var(--panel)] p-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div><p className="text-xs font-semibold uppercase tracking-wider text-[var(--muted)]">Rise/Fall · Live chart</p><h2 className="mt-1 text-xl font-bold">{symbol || "Select a Volatility market"}</h2></div>
-          <span className={`rounded-full px-3 py-1 text-xs font-semibold ${connection === "connected" ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"}`}>{connection}</span>
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div><p className="text-xs font-semibold uppercase tracking-wider text-[var(--muted)]">Rise/Fall · Live chart</p><h2 className="mt-1 text-xl font-bold">{markets.find((item) => item.symbol === symbol)?.name ?? symbol ?? "Select a Volatility market"}</h2></div>
+          <div className="flex flex-wrap items-end gap-3">
+            <label className="grid gap-1 text-xs font-semibold text-[var(--muted)]">
+              Volatility market
+              <select aria-label="Rise/Fall volatility market" value={symbol} onChange={(event) => onMarketChange(event.target.value)} disabled={marketChangeDisabled || !markets.length} className="min-w-56 rounded-md border border-[var(--border)] bg-white px-3 py-2 text-sm font-medium text-slate-900 disabled:opacity-50">
+                {markets.length ? markets.map((item) => <option key={item.symbol} value={item.symbol}>{item.name}</option>) : <option value="">Loading markets…</option>}
+              </select>
+            </label>
+            <span className={`rounded-full px-3 py-2 text-xs font-semibold ${connection === "connected" ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"}`}>{connection}</span>
+          </div>
         </div>
         <div className="mt-4 flex flex-wrap items-center gap-3 text-xs">
           <label htmlFor="rise-fall-chart-interval" className="font-semibold">Chart interval</label>
