@@ -129,7 +129,7 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, enabled }:
         } else {
           const details = (unresolved.details ?? {}) as Record<string, unknown>;
           const contractType = unresolved.contract_type === "PUT" ? "PUT" : "CALL";
-          const direction = contractType === "CALL" ? "RISE" : "FALL";
+          const direction = contractType === "PUT" ? "RISE" : "FALL";
           pendingRef.current = {
             rowId: unresolved.id, sessionId: unresolved.session_id, direction, contractType,
             stake: Number(unresolved.stake), duration: Number(details.duration_ticks ?? 1), proposalId: String(details.proposal_id ?? ""),
@@ -311,7 +311,7 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, enabled }:
     }
     try {
       const supabase = createClient();
-      const contractType = direction === "RISE" ? "CALL" : "PUT";
+      const contractType = direction === "RISE" ? "PUT" : "CALL";
       const { data: row, error } = await supabase.from("trading_contracts").insert({
         user_id: userRef.current, session_id: sessionRef.current, strategy_type: "rise_fall",
         contract_type: contractType, underlying_symbol: symbol, stake: configRef.current.stake,
@@ -444,7 +444,7 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, enabled }:
   }
 
   function contractTypeDirection(contract: Record<string, unknown>) {
-    return String(contract.contract_type ?? "") === "CALL" ? "RISE" : "FALL";
+    return String(contract.contract_type ?? "") === "PUT" ? "RISE" : "FALL";
   }
 
   async function closeSession(status: "stopped" | "completed" | "error", reason: string) {
