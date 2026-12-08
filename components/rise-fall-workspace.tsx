@@ -66,8 +66,8 @@ export function RiseFallWorkspace({ symbol, connection, enabled, signalIntervalM
   const signalGranularity = signalIntervalMinutes * 60;
   const chartGranularityRef = useRef(chartGranularity);
   const signalGranularityRef = useRef(signalGranularity);
-  chartGranularityRef.current = chartGranularity;
-  signalGranularityRef.current = signalGranularity;
+  useEffect(() => { chartGranularityRef.current = chartGranularity; }, [chartGranularity]);
+  useEffect(() => { signalGranularityRef.current = signalGranularity; }, [signalGranularity]);
 
   const subscribeCandleStream = useCallback((kind: "chart" | "signal") => {
     const socket = socketRef.current;
@@ -105,6 +105,8 @@ export function RiseFallWorkspace({ symbol, connection, enabled, signalIntervalM
     const socket = new WebSocket(DERIV_PUBLIC_WS);
     socketRef.current = socket;
     socket.onopen = () => {
+      chartSubscriptionIdRef.current = "";
+      signalSubscriptionIdRef.current = "";
       subscribeCandleStream("chart");
       subscribeCandleStream("signal");
     };
