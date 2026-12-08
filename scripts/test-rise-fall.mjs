@@ -44,14 +44,14 @@ const secondsOnly = parseAvailableRiseFallContracts({ contracts_for: { available
 ] } });
 assert.equal(supportsRiseFallDuration(secondsOnly, "RISE", 1), false);
 const statementRows = [
-  { action_type: "buy", transaction_time: 2000, amount: -0.35, shortcode: "PUT", contract_id: 11, currency: "USD" },
-  { action_type: "buy", transaction_time: 2200, amount: -0.35, shortcode: "PUT", contract_id: 12, currency: "USD" },
+  { action_type: "buy", transaction_time: 2000, amount: -0.35, shortcode: "PUT", contract_id: 11, currency: "USD", app_id: 77 },
+  { action_type: "buy", transaction_time: 2200, amount: -0.35, shortcode: "PUT", contract_id: 12, currency: "USD", app_id: 77 },
 ];
-assert.equal(findMatchingRiseFallBuy(statementRows, { contractType: "PUT", stake: 0.35, sentAtEpoch: 2000, currency: "USD" })?.contract_id, 11);
-assert.equal(findMatchingRiseFallBuy(statementRows, { contractType: "CALL", stake: 0.35, sentAtEpoch: 2000, currency: "USD" }), null);
+assert.equal(findMatchingRiseFallBuy(statementRows, { contractType: "PUT", stake: 0.35, sentAtEpoch: 2000, currency: "USD", appId: 77 })?.contract_id, 11);
+assert.equal(findMatchingRiseFallBuy(statementRows, { contractType: "CALL", stake: 0.35, sentAtEpoch: 2000, currency: "USD", appId: 77 }), null);
 assert.equal(findMatchingRiseFallBuy(statementRows, { contractType: "PUT", stake: 0.35, sentAtEpoch: 1900, currency: "USD" }), null);
-assert.equal(hasRecentBuyAfterAttempt(statementRows, 2000), true);
-assert.equal(hasRecentBuyAfterAttempt(statementRows, 2300), false);
+assert.equal(hasRecentBuyAfterAttempt(statementRows, 2000, 77), true);
+assert.equal(hasRecentBuyAfterAttempt(statementRows, 2300, 77), false);
 assert.throws(() => buildRiseFallBuy("bad", 0.35), /proposal ID/);
 assert.throws(() => buildRiseFallBuy("proposal_123456", 0), /maximum price/);
 assert.deepEqual(buildRiseFallBuy("proposal_123456", 0.35), { buy: "proposal_123456", price: 0.35 });
