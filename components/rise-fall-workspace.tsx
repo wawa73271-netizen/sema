@@ -65,6 +65,9 @@ export function RiseFallWorkspace({ symbol, markets, onMarketChange, marketChang
   const [chartIntervalMinutes, setChartIntervalMinutes] = useState(2);
   const signalVersionRef = useRef(0);
   const socketRef = useRef<WebSocket | null>(null);
+  const lastSocketMessageAtRef = useRef(0);
+  const streamReconnectAttemptsRef = useRef(0);
+  const [streamReconnectKey, setStreamReconnectKey] = useState(0);
   const nextRequestIdRef = useRef(7100);
   const activeChartRequestIdRef = useRef(0);
   const activeSignalRequestIdRef = useRef(0);
@@ -110,15 +113,32 @@ export function RiseFallWorkspace({ symbol, markets, onMarketChange, marketChang
       setSignalCandles([]);
       return;
     }
+    let disposed = false;
+    let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
     const socket = new WebSocket(DERIV_PUBLIC_WS);
     socketRef.current = socket;
     socket.onopen = () => {
+      if (disposed || socketRef.current !== socket) return;
+      streamReconnectAttemptsRef.current = 0;
+      lastSocketMessageAtRef.current = Date.now();
+      if (heartbeatTimer) clearInterval(heartbeatTimer);
+      heartbeatTimer = setInterval(() => {
+        if (disposed || socketRef.current !== socket || socket.readyState !== WebSocket.OPEN) return;
+        if (Date.now() - lastSocketMessageAtRef.current > 45000) {
+          socket.close();
+          return;
+        }
+        socket.send(JSON.stringify({ ping: 1 }));
+      }, 20000);
       chartSubscriptionIdRef.current = "";
       signalSubscriptionIdRef.current = "";
       subscribeCandleStream("chart");
       subscribeCandleStream("signal");
     };
     socket.onmessage = (event) => {
+      if (disposed || socketRef.current !== socket) return;
+      lastSocketMessageAtRef.current = Date.now();
       let data: Record<string, unknown>;
       try { data = JSON.parse(String(event.data)) as Record<string, unknown>; } catch { return; }
       if (data.error) return;
@@ -169,14 +189,30 @@ export function RiseFallWorkspace({ symbol, markets, onMarketChange, marketChang
         if (isSignalUpdate) setSignalCandles(merge);
       }
     };
+    socket.onerror = () => {
+      if (!disposed) socket.close();
+    };
     socket.onclose = () => {
       if (socketRef.current === socket) socketRef.current = null;
+      if (heartbeatTimer) clearInterval(heartbeatTimer);
+      heartbeatTimer = null;
+      if (disposed) return;
+      const attempt = streamReconnectAttemptsRef.current;
+      const baseDelay = Math.min(30000, 1000 * (2 ** Math.min(attempt, 5)));
+      const delay = Math.round(baseDelay * (0.8 + Math.random() * 0.4));
+      streamReconnectAttemptsRef.current += 1;
+      reconnectTimer = setTimeout(() => {
+        if (!disposed) setStreamReconnectKey((current) => current + 1);
+      }, delay);
     };
     return () => {
+      disposed = true;
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      if (heartbeatTimer) clearInterval(heartbeatTimer);
       if (socketRef.current === socket) socketRef.current = null;
       socket.close();
     };
-  }, [symbol, enabled, subscribeCandleStream]);
+  }, [symbol, enabled, subscribeCandleStream, streamReconnectKey]);
 
   useEffect(() => {
     if (enabled && symbol && socketRef.current?.readyState === WebSocket.OPEN) subscribeCandleStream("chart");
