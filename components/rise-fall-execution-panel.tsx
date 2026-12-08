@@ -135,7 +135,7 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, enabled }:
           const direction = contractType === "PUT" ? "RISE" : "FALL";
           pendingRef.current = {
             rowId: unresolved.id, sessionId: unresolved.session_id, direction, contractType,
-            stake: Number(unresolved.stake), duration: Number(details.duration_ticks ?? 1), appId: Number.isSafeInteger(Number(details.app_id)) ? Number(details.app_id) : null, proposalId: String(details.proposal_id ?? ""),
+            stake: Number(unresolved.stake), duration: Number(details.duration_ticks ?? 1), appId: details.app_id != null && Number.isSafeInteger(Number(details.app_id)) && Number(details.app_id) > 0 ? Number(details.app_id) : null, proposalId: String(details.proposal_id ?? ""),
             price: Number(details.quote_ask_price ?? 0), sentAt: new Date(unresolved.created_at).getTime(),
           };
           setRecoveryRequired(true);
