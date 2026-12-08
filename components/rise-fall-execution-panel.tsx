@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
-import { DERIV_PUBLIC_WS } from "@/lib/deriv";
 import {
   buildRiseFallBuy, buildRiseFallProposal, isRiseFallContractSettled,
   parseAvailableRiseFallContracts, riseFallResult, supportsRiseFallDuration,
@@ -11,6 +10,16 @@ import {
 
 type Account = { account_id: string; account_type: string; currency: string; balance?: number };
 type PendingTrade = { rowId: string; sessionId: string; direction: RiseFallDirection; contractType: "PUT" | "CALL"; stake: number; proposalId: string; price: number; sentAt: number };
+type DerivMessage = {
+  error?: { message?: string };
+  msg_type?: string;
+  req_id?: number;
+  balance?: { balance?: number; currency?: string };
+  proposal?: Record<string, unknown>;
+  buy?: Record<string, unknown>;
+  statement?: { transactions?: Array<Record<string, unknown>> };
+  proposal_open_contract?: Record<string, unknown>;
+};
 type Props = { symbol: string; signal: "RISE" | "FALL" | "WAIT"; signalEpoch: number; enabled: boolean };
 const CONTRACTS_ID = 8101, PROPOSAL_ID = 8102, BUY_ID = 8103, STATEMENT_ID = 8104, OPEN_ID = 8105;
 
@@ -111,7 +120,7 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, enabled }:
       };
       socket.onmessage = (event) => {
         if (socketRef.current !== socket) return;
-        let data: Record<string, any>;
+        let data: DerivMessage;
         try { data = JSON.parse(String(event.data)); } catch { return; }
         if (data.error) {
           const text = String(data.error.message ?? "Deriv API error.");
@@ -141,12 +150,12 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, enabled }:
           setMessage(parsed.rise && parsed.fall ? "Rise and Fall contracts are available. Configure risk limits before RUN." : "Rise/Fall contracts are not both available for this market.");
         }
         if (data.req_id === PROPOSAL_ID && data.msg_type === "proposal" && data.proposal) {
-          void buyFromProposal(data.proposal as Record<string, unknown>, socket);
+          void buyFromProposal(data.proposal, socket);
         }
-        if (data.req_id === BUY_ID && data.buy && pendingRef.current) void recordBuy(data.buy as Record<string, unknown>);
+        if (data.req_id === BUY_ID && data.buy && pendingRef.current) void recordBuy(data.buy);
         if (data.req_id === STATEMENT_ID && data.msg_type === "statement") void reconcileStatement(data);
         if (data.msg_type === "proposal_open_contract" && data.proposal_open_contract) {
-          const contract = data.proposal_open_contract as Record<string, unknown>;
+          const contract = data.proposal_open_contract;
           const id = String(contract.contract_id ?? "");
           if (id && id === contractRef.current && isRiseFallContractSettled(contract)) void settle(contract);
         }
@@ -221,8 +230,11 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, enabled }:
       }).select("id").single();
       if (error) throw error;
       const pending: PendingTrade = { rowId: row.id, sessionId: sessionRef.current, direction, contractType, stake: configRef.current.stake, proposalId: id, price, sentAt: Date.now() };
+      if (!runningRef.current || pausedRef.current || socketRef.current !== socket || socket.readyState !== WebSocket.OPEN) {
+        await supabase.from("trading_contracts").update({ status: "error", details: { purchase_cancelled: "Strategy stopped or connection changed before purchase." } }).eq("id", row.id);
+        setBusy(false); return;
+      }
       pendingRef.current = pending;
-      if (socketRef.current !== socket || socket.readyState !== WebSocket.OPEN) throw new Error("Deriv connection changed before purchase.");
       socket.send(JSON.stringify({ ...buildRiseFallBuy(id, price), req_id: BUY_ID }));
       if (timerRef.current) clearTimeout(timerRef.current);
       timerRef.current = setTimeout(() => {
@@ -274,10 +286,10 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, enabled }:
     }
   }
 
-  async function reconcileStatement(data: Record<string, any>) {
+  async function reconcileStatement(data: DerivMessage) {
     const pending = pendingRef.current;
     if (!pending) return;
-    const rows = (data.statement?.transactions ?? []) as Array<Record<string, unknown>>;
+    const rows = data.statement?.transactions ?? [];
     const match = rows.find((tx) => {
       const time = Number(tx.transaction_time), amount = Math.abs(Number(tx.amount));
       const desc = String(tx.shortcode ?? "").toUpperCase();
@@ -396,7 +408,7 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, enabled }:
     <label className="block text-sm font-medium">Stop loss (optional)<input className="mt-1 w-full rounded-lg border border-[var(--border)] bg-white px-3 py-2" type="number" min="0.01" step="0.01" value={stopLoss} onChange={(event) => setStopLoss(event.target.value)} disabled={running}/></label>
     <label className="block text-sm font-medium">Stop after consecutive losses<select className="mt-1 w-full rounded-lg border border-[var(--border)] bg-white px-3 py-2" value={maxLosses} onChange={(event) => setMaxLosses(event.target.value)} disabled={running}>{[1,2,3,4,5,10,15,20].map((n) => <option key={n} value={n}>{n}</option>)}</select></label>
     {!running ? <button type="button" onClick={() => void start()} disabled={!enabled || connection !== "connected" || !available?.rise || !available?.fall || Boolean(openContract) || Boolean(pendingRef.current)} className="w-full rounded-lg bg-emerald-600 px-4 py-3 font-bold text-white disabled:opacity-40">RUN</button> : <div className="flex gap-2">
-      <button type="button" onClick={() => setPause(!paused)} className="flex-1 rounded-lg border border-[var(--border)] px-3 py-3 font-semibold">{paused ? "RESUME" : "PAUSE"}</button>
+      <button type="button" onClick={() => { if (paused) { lastSignalRef.current = signalEpoch; setPause(false); setMessage("Resumed. Waiting for a fresh signal."); } else setPause(true); }} className="flex-1 rounded-lg border border-[var(--border)] px-3 py-3 font-semibold">{paused ? "RESUME" : "PAUSE"}</button>
       <button type="button" onClick={() => stop("Automation stopped by user.")} className="flex-1 rounded-lg bg-rose-600 px-3 py-3 font-semibold text-white">STOP</button>
     </div>}
     {openContract && <p className="rounded-lg bg-sky-50 p-2 text-xs text-sky-900">Open Deriv contract: {openContract}. Waiting for settlement.</p>}
