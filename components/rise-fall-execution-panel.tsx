@@ -11,6 +11,7 @@ import {
 type Account = { account_id: string; account_type: string; currency: string; balance?: number };
 type PendingTrade = { rowId: string; sessionId: string; direction: RiseFallDirection; contractType: "PUT" | "CALL"; stake: number; duration: number; appId: number | null; accountId: string; proposalId: string; price: number; sentAt: number };
 type ProposalAttempt = { reqId: number; direction: RiseFallDirection; epoch: number; socket: WebSocket; sessionId: string; appId: number | null; accountId: string };
+type OpenRiseFallTrade = { rowId: string; sessionId: string; direction: RiseFallDirection; subscriptionId: string };
 type DerivMessage = {
   error?: { message?: string };
   msg_type?: string;
@@ -78,10 +79,15 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, signalVers
   const rowRef = useRef("");
   const contractRef = useRef("");
   const openSubscriptionRef = useRef("");
+  const openTradesRef = useRef(new Map<string, OpenRiseFallTrade>());
+  const burstRemainingRef = useRef(0);
+  const burstEpochRef = useRef(0);
+  const burstDirectionRef = useRef<RiseFallDirection>("RISE");
   const lastSignalRef = useRef(0);
   const candleRemainingRef = useRef(candleRemainingSeconds);
   const signalEpochRef = useRef(signalEpoch);
-  useEffect(() => { candleRemainingRef.current = candleRemainingSeconds; signalEpochRef.current = signalEpoch; }, [candleRemainingSeconds, signalEpoch]);
+  const signalVersionRef = useRef(signalVersion);
+  useEffect(() => { candleRemainingRef.current = candleRemainingSeconds; signalEpochRef.current = signalEpoch; signalVersionRef.current = signalVersion; }, [candleRemainingSeconds, signalEpoch, signalVersion]);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const proposalTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const proposalAttemptRef = useRef<ProposalAttempt | null>(null);
@@ -215,6 +221,7 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, signalVers
         socket.send(JSON.stringify({ contracts_for: symbol, req_id: contractsReqId }));
         setMessage("Connected. Checking Rise/Fall availability…");
         if (contractRef.current) socket.send(JSON.stringify({ proposal_open_contract: 1, contract_id: Number(contractRef.current), subscribe: 1, req_id: OPEN_ID }));
+      for (const contractId of openTradesRef.current.keys()) socket.send(JSON.stringify({ proposal_open_contract: 1, contract_id: Number(contractId), subscribe: 1, req_id: OPEN_ID }));
         if (pendingRef.current) {
           setBusy(true);
           const pending = pendingRef.current;
@@ -270,8 +277,13 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, signalVers
         if (data.msg_type === "proposal_open_contract" && data.proposal_open_contract) {
           const contract = data.proposal_open_contract;
           const id = String(contract.contract_id ?? "");
-          if (id && id === contractRef.current && data.subscription?.id != null) openSubscriptionRef.current = String(data.subscription.id);
-          if (id && id === contractRef.current && isRiseFallContractSettled(contract)) void settle(contract);
+          const tracked = openTradesRef.current.get(id);
+          if (tracked && data.subscription?.id != null) {
+            tracked.subscriptionId = String(data.subscription.id);
+            openTradesRef.current.set(id, tracked);
+          }
+          if (tracked && isRiseFallContractSettled(contract)) void settle(contract);
+          if (id && id === contractRef.current && isRiseFallContractSettled(contract) && !tracked) void settle(contract);
         }
       };
       socket.onerror = () => {
@@ -346,7 +358,7 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, signalVers
 
   async function requestTrade(direction: RiseFallDirection, epoch: number, version: number) {
     const socket = socketRef.current, account = accountRef.current, config = configRef.current;
-    if (!runningRef.current || pausedRef.current || candleRemainingRef.current <= 5 || signalEpochRef.current !== epoch || busy || pendingRef.current || contractRef.current || !socket || socket.readyState !== WebSocket.OPEN) return;
+    if (!runningRef.current || pausedRef.current || candleRemainingRef.current <= 5 || signalEpochRef.current !== epoch || busy || pendingRef.current || !socket || socket.readyState !== WebSocket.OPEN) return;
     const availableNow = availableRef.current;
     if (!availableNow || !(direction === "RISE" ? availableNow.rise : availableNow.fall)) {
       stop("The selected Rise/Fall contract is unavailable on this market."); return;
@@ -365,7 +377,7 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, signalVers
         user_id: userRef.current, session_id: sessionId, strategy_type: "rise_fall",
         event_type: "entry_signal_confirmed", signal_side: direction.toLowerCase(),
         message: "RSI and Bollinger trend confirmed; a per-candle pullback or continuous-momentum pattern triggered entry. Repeated sequential entries are allowed while the signal remains valid.",
-        event_data: { signal_epoch: epoch, signal_interval_minutes: signalIntervalMinutes, signal_version: version, duration_ticks: config.duration, pullback_ticks: 3, confirmation_ticks: 1, candle_entry_cutoff_seconds: 5, rsi_period: 14, bollinger_period: 20, bollinger_deviation: 2 },
+        event_data: { signal_epoch: epoch, signal_interval_minutes: signalIntervalMinutes, signal_version: version, duration_ticks: config.duration, burst_size: 3, pullback_ticks: 3, confirmation_ticks: 1, candle_entry_cutoff_seconds: 5, rsi_period: 14, bollinger_period: 20, bollinger_deviation: 2 },
       });
       if (eventError) throw eventError;
       const reqId = ++nextRequestIdRef.current;
@@ -450,10 +462,17 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, signalVers
         if (txError) throw txError;
       }
       if (timerRef.current) clearTimeout(timerRef.current);
-      pendingRef.current = null; setRecoveryRequired(false); requiredAccountIdRef.current = pending.accountId; rowRef.current = pending.rowId; contractRef.current = contractId;
-      setOpenContract(contractId); setBusy(false);
+      pendingRef.current = null; setRecoveryRequired(false); requiredAccountIdRef.current = pending.accountId;
+      openTradesRef.current.set(contractId, { rowId: pending.rowId, sessionId: pending.sessionId, direction: pending.direction, subscriptionId: "" });
+      setOpenContract(Array.from(openTradesRef.current.keys()).join(", ")); setBusy(false);
       socketRef.current?.send(JSON.stringify({ proposal_open_contract: 1, contract_id: Number(contractId), subscribe: 1, req_id: OPEN_ID }));
-      setMessage("Trade open. Monitoring settlement.");
+      setMessage("Burst purchase confirmed (" + openTradesRef.current.size + " open). Monitoring each contract independently.");
+      if (burstRemainingRef.current > 0 && runningRef.current && !pausedRef.current &&
+          signalEpochRef.current === burstEpochRef.current && candleRemainingRef.current > 5 &&
+          socketRef.current?.readyState === WebSocket.OPEN) {
+        burstRemainingRef.current -= 1;
+        void requestTrade(burstDirectionRef.current, burstEpochRef.current, lastSignalRef.current);
+      }
     } catch (error) {
       setMessage("Trade was bought, but persistence needs attention: " + (error instanceof Error ? error.message : "database error"));
       stop("Trade persistence failed; automation stopped for safety.");
@@ -486,14 +505,16 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, signalVers
 
   async function settle(contract: Record<string, unknown>) {
     const id = String(contract.contract_id ?? "");
-    if (!id || settledRef.current.has(id) || !rowRef.current) return;
+    const tracked = openTradesRef.current.get(id);
+    const rowIdForSettlement = tracked?.rowId ?? (id === contractRef.current ? rowRef.current : "");
+    if (!id || settledRef.current.has(id) || !rowIdForSettlement) return;
     const result = riseFallResult(contract);
     const profit = Number(contract.profit), payout = Number(contract.payout);
     if (!Number.isFinite(profit)) { setMessage("Settlement profit is missing. Automation paused for reconciliation."); setRun(false); return; }
     settledRef.current.add(id);
     try {
       const supabase = createClient();
-      const rowId = rowRef.current;
+      const rowId = rowIdForSettlement;
       const { data: existingRow, error: detailsError } = await supabase.from("trading_contracts").select("details").eq("id", rowId).single();
       if (detailsError) throw detailsError;
       const existingDetails = (existingRow?.details ?? {}) as Record<string, unknown>;
@@ -515,9 +536,12 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, signalVers
         });
         if (txError) throw txError;
       }
-      if (openSubscriptionRef.current) socketRef.current?.send(JSON.stringify({ forget: openSubscriptionRef.current }));
-      openSubscriptionRef.current = "";
-      setLastResult(result); setOpenContract(""); contractRef.current = ""; rowRef.current = ""; requiredAccountIdRef.current = "";
+      if (tracked?.subscriptionId) socketRef.current?.send(JSON.stringify({ forget: tracked.subscriptionId }));
+      openTradesRef.current.delete(id);
+      if (id === contractRef.current) { contractRef.current = ""; rowRef.current = ""; }
+      setLastResult(result);
+      setOpenContract(Array.from(openTradesRef.current.keys()).join(", "));
+      if (openTradesRef.current.size === 0 && burstRemainingRef.current === 0) requiredAccountIdRef.current = "";
       profitRef.current += profit;
       if (result === "lost") {
         lossesRef.current += 1;
@@ -529,8 +553,15 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, signalVers
       if (configRef.current.target !== null && profitRef.current >= configRef.current.target) stop("Target profit reached.");
       else if (configRef.current.stop !== null && profitRef.current <= -configRef.current.stop) stop("Stop loss reached.");
       else if (lossesRef.current >= configRef.current.maxLosses) stop("Maximum consecutive losses reached.");
-      else if (runningRef.current) { lastSignalRef.current = -1; setMessage("Trade " + result + ". Re-entering while the current candle signal remains valid."); }
-      else await closeSession("stopped", "Automation stopped by user.");
+      else if (runningRef.current && openTradesRef.current.size === 0 && burstRemainingRef.current === 0) {
+        if (signalEpochRef.current === burstEpochRef.current && candleRemainingRef.current > 5) {
+          lastSignalRef.current = -1;
+          setMessage("Burst settled. A fresh burst may start while the current candle signal remains valid.");
+        } else {
+          lastSignalRef.current = Math.max(lastSignalRef.current, signalVersionRef.current);
+          setMessage("Burst settled. Waiting for a fresh signal in the next eligible candle.");
+        }
+      } else if (!runningRef.current && openTradesRef.current.size === 0) await closeSession("stopped", "Automation stopped by user.");
     } catch (error) {
       settledRef.current.delete(id); setRun(false);
       setMessage("Settlement could not be saved. Automation stopped: " + (error instanceof Error ? error.message : "database error"));
@@ -584,12 +615,12 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, signalVers
     if (balance === null || amount > balance) { setMessage("Stake is greater than the live account balance."); return; }
     const real = account.account_type.toLowerCase().includes("real");
     if (!window.confirm("Start Rise/Fall RSI + Bollinger strategy on " + (real ? "REAL" : "demo") + " account " + account.account_id + "?\n\n" +
-      (real ? "REAL MONEY WILL BE TRADED. " : "") + "Stake 1: " + amount + " " + currency + "\nStake 2 after a loss: " + nextAmount + " " + currency + "\nDuration: " + ticks + " tick(s)\nStop after " + max + " consecutive losses.\nSignals are evaluated inside each forming " + signalIntervalMinutes + "-minute candle. Entry can trigger after 3 consecutive adverse price moves followed by a move with the trend, or 5 consecutive trend-direction moves with strengthening RSI and Bollinger confirmation. Both patterns reset each candle; no new purchase in the final 5 seconds.")) return;
+      (real ? "REAL MONEY WILL BE TRADED. " : "") + "Stake per contract: " + amount + " " + currency + "\nBurst: 3 contracts (up to " + (amount * 3).toFixed(2) + " " + currency + " per signal)\nStake 2 after a loss: " + nextAmount + " " + currency + "\nDuration: " + ticks + " tick(s)\nStop after " + max + " consecutive losses.\nAll 3 purchases must be sent within the same forming candle; no new purchase in the final 5 seconds. SEMA waits for all burst contracts to settle before another burst.")) return;
     configRef.current = { stake: amount, baseStake: amount, secondStake: nextAmount, duration: ticks, target, stop: stopAmount, maxLosses: max };
-    lastSignalRef.current = signalVersion; profitRef.current = 0; lossesRef.current = 0; setLastResult(null);
+    lastSignalRef.current = signalVersion; profitRef.current = 0; lossesRef.current = 0; burstRemainingRef.current = 0; openTradesRef.current.clear(); setLastResult(null);
     try {
       await ensureSession(); setRun(true); setPause(false);
-      setMessage("RUN started. Watching " + signalIntervalMinutes + "-minute forming candles for RSI + Bollinger confirmation, pullback or continuous momentum entries. SEMA will keep buying sequential 1-tick contracts while the active candle signal remains valid, with no new purchases in the final 5 seconds.");
+      setMessage("RUN started. On a confirmed candle signal, SEMA sends a burst of 3 one-tick contracts within that same candle, then waits for all three settlements. No new burst starts in the final 5 seconds.");
     } catch (error) { setMessage(error instanceof Error ? error.message : "Could not start Rise/Fall."); }
   }
 
@@ -643,7 +674,11 @@ export function RiseFallExecutionPanel({ symbol, signal, signalEpoch, signalVers
     socketRef.current?.close();
   }, []);
   useEffect(() => {
-    if (!enabled || !running || paused || signal === "WAIT" || !signalEpoch || candleRemainingSeconds <= 5 || signalVersion <= lastSignalRef.current || busy || openContract || pendingRef.current) return;
+    if (!enabled || !running || paused || signal === "WAIT" || !signalEpoch || candleRemainingSeconds <= 5 ||
+        signalVersion <= lastSignalRef.current || busy || openTradesRef.current.size > 0 || pendingRef.current || burstRemainingRef.current > 0) return;
+    burstEpochRef.current = signalEpoch;
+    burstDirectionRef.current = signal;
+    burstRemainingRef.current = 2;
     void requestTrade(signal, signalEpoch, signalVersion);
   }, [enabled, running, paused, signal, signalEpoch, signalVersion, candleRemainingSeconds, busy, openContract, symbol]);
 
