@@ -1,5 +1,28 @@
 export type Parity = "EVEN" | "ODD" | "NEUTRAL";
 
+export type ParityEntrySignal = { side: "DIGITEVEN" | "DIGITODD"; oppositeRunLength: 3 | 4 };
+
+/** The strategy's immutable trigger: 3 or 4 consecutive opposite bits,
+ * immediately followed by a bit in the locked direction. Five or more rejects.
+ */
+export function detectExactParityEntry(
+  ticks: ReadonlyArray<{ digit: number }>,
+): ParityEntrySignal | null {
+  if (ticks.length < 4) return null;
+  const currentDigit = ticks[ticks.length - 1]?.digit;
+  if (!Number.isInteger(currentDigit) || currentDigit < 0 || currentDigit > 9) return null;
+  const currentParity = currentDigit % 2;
+  const oppositeParity = 1 - currentParity;
+  let oppositeRunLength = 0;
+  for (let index = ticks.length - 2; index >= 0; index -= 1) {
+    const digit = ticks[index]?.digit;
+    if (!Number.isInteger(digit) || digit < 0 || digit > 9 || digit % 2 !== oppositeParity) break;
+    oppositeRunLength += 1;
+  }
+  if (oppositeRunLength !== 3 && oppositeRunLength !== 4) return null;
+  return { side: currentParity === 0 ? "DIGITEVEN" : "DIGITODD", oppositeRunLength };
+}
+
 export type ParityWindowSummary = {
   sampleSize: number;
   evenCount: number;
@@ -81,5 +104,6 @@ export function summarizeHistoricalPerformance(outcomes: ReadonlyArray<Historica
     winRate: outcomes.length ? wins.length / outcomes.length : null,
     netProfit: outcomes.reduce((sum, item) => sum + item.profit, 0),
     profitFactor: grossLoss > 0 ? grossProfit / grossLoss : grossProfit > 0 ? Number.POSITIVE_INFINITY : null,
+    averageProfit: outcomes.length ? outcomes.reduce((sum, item) => sum + item.profit, 0) / outcomes.length : null,
   };
 }
