@@ -68,7 +68,7 @@ export function EvenOddHistoricalPerformance() {
 
   return <section className="rounded-xl border border-[var(--border)] bg-[var(--panel)] p-4">
     <div className="flex flex-wrap items-center justify-between gap-2">
-      <div><h3 className="font-semibold">Historical entry performance</h3><p className="mt-1 text-xs text-[var(--muted)]">Settled trades linked to an initial 3-bit or 4-bit strategy entry.</p></div>
+      <div><h3 className="font-semibold">Historical entry performance</h3><p className="mt-1 text-xs text-[var(--muted)]">Only the first confirmed trade from each 3-bit or 4-bit strategy entry is counted; continuous follow-on trades are excluded.</p></div>
       <button type="button" onClick={() => void load()} disabled={loading} className="rounded-lg border border-[var(--border)] px-3 py-2 text-xs font-semibold disabled:opacity-50">{loading ? "Refreshing…" : "Refresh results"}</button>
     </div>
     {error && <p role="alert" className="mt-3 text-sm text-rose-700">{error}</p>}
