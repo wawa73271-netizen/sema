@@ -692,7 +692,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     config.strategyEntryTriggered = true;
     setExecutionMessage(`Entry confirmed. Starting continuous ${config.strategySide === "DIGITEVEN" ? "EVEN" : "ODD"} trading.`);
     requestAutomaticProposalRef.current(config.strategySide, config.currentStake);
-  }, [strategyDirection, strategyEntrySignal, strategyTickEpoch, autoRunning, autoPaused]);
+  }, [strategyDirection, strategyEntrySignal, strategyTickEpoch, strategyEntryContext, autoRunning, autoPaused]);
   async function settleContract(contract: Record<string, unknown>) {
     const contractId = String(contract.contract_id ?? "");
     if (!contractId || settledContractsRef.current.has(contractId)) return;
