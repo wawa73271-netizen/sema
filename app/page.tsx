@@ -9,6 +9,7 @@ import { BotBuilderWorkspace, BotWidget } from "@/components/bot-builder-workspa
 import { RiseFallWorkspace } from "@/components/rise-fall-workspace";
 import { RiseFallExecutionPanel } from "@/components/rise-fall-execution-panel";
 import { summarizeParityWindow } from "@/lib/even-odd-intelligence";
+import { EvenOddHistoricalPerformance } from "@/components/even-odd-historical-performance";
 
 type Tab = "analyzer" | "bot-builder" | "rise-fall";
 type Mode = "run" | "strategy";
@@ -396,6 +397,10 @@ export default function Home() {
             </div>
             <p className="bot-note">These windows monitor market deterioration; they do not add a confirmation delay or change the 3–4 opposite-bit trigger. Historical win-rate and expected-value gating remain disabled until enough labelled trade outcomes are collected and validated.</p>
           </div>
+        </BotWidget>
+
+        <BotWidget id="historical-performance" title="Historical entry performance">
+          <EvenOddHistoricalPerformance />
         </BotWidget>
 
         <BotWidget id="run-once" title="Run once at start">
