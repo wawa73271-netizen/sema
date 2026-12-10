@@ -296,6 +296,11 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     else if (buyGuardRef.current.currentState === "pending") buyGuardRef.current.confirm();
     if (buyGuardRef.current.currentState === "confirmed") buyGuardRef.current.resetAfterSettlement();
     pendingBuyRef.current = null;
+    if (pending.automated && autoConfigRef.current?.mode === "strategy") {
+      // Attribute only the first confirmed contract to the 3/4-bit trigger.
+      // Continuous follow-on trades do not represent new pattern entries.
+      autoConfigRef.current.entryContext = null;
+    }
     if (statementTimerRef.current) clearTimeout(statementTimerRef.current);
     const trackedTrade = { automated: pending.automated, stake: pending.stake, side: pending.side };
     activeTradeRef.current = trackedTrade;
