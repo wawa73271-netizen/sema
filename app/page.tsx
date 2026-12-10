@@ -2,12 +2,14 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useDerivMarket } from "@/hooks/use-deriv-market";
-import { DerivAccountPanel } from "@/components/deriv-account-panel";
+import { DerivAccountPanel, type EntryContext } from "@/components/deriv-account-panel";
 import { BotPersistencePanel } from "@/components/bot-persistence-panel";
 import { BotPerformanceSidebar } from "@/components/bot-performance-sidebar";
 import { BotBuilderWorkspace, BotWidget } from "@/components/bot-builder-workspace";
 import { RiseFallWorkspace } from "@/components/rise-fall-workspace";
 import { RiseFallExecutionPanel } from "@/components/rise-fall-execution-panel";
+import { detectExactParityEntry, summarizeParityWindow } from "@/lib/even-odd-intelligence";
+import { EvenOddHistoricalPerformance } from "@/components/even-odd-historical-performance";
 
 type Tab = "analyzer" | "bot-builder" | "rise-fall";
 type Mode = "run" | "strategy";
@@ -58,6 +60,8 @@ export default function Home() {
   const showLoginError = useCallback((message: string) => setLoginError(message), []);
   const market = useDerivMarket();
   const total = market.ticks.length;
+  const recent50 = useMemo(() => summarizeParityWindow(market.ticks, 50), [market.ticks]);
+  const recent10 = useMemo(() => summarizeParityWindow(market.ticks, 10), [market.ticks]);
   const evenPercent = total ? (market.evenCount / total * 100).toFixed(1) : "—";
   const oddPercent = total ? (market.oddCount / total * 100).toFixed(1) : "—";
   type ParityTrend = "DIGITEVEN" | "DIGITODD" | "NEUTRAL";
@@ -114,19 +118,28 @@ export default function Home() {
   }, [ranked, strongEven, strongOdd, strongDigitMinimum, total, parityTrend]);
   // First-entry trigger: exactly 3 or 4 opposite-parity digits, followed by
   // the locked direction. Five or more opposite digits are rejected.
-  const strategyEntrySignal = useMemo(() => {
-    const ticks = market.ticks;
-    if (ticks.length < 4) return null;
-    const currentParity = ticks[ticks.length - 1].digit % 2;
-    const precedingParity = 1 - currentParity;
-    let precedingRun = 0;
-    for (let index = ticks.length - 2; index >= 0; index -= 1) {
-      if (ticks[index].digit % 2 !== precedingParity) break;
-      precedingRun += 1;
-    }
-    if (precedingRun !== 3 && precedingRun !== 4) return null;
-    return currentParity === 0 ? "DIGITEVEN" as const : "DIGITODD" as const;
-  }, [market.ticks]);
+  const strategyEntry = useMemo(() => detectExactParityEntry(market.ticks), [market.ticks]);
+  const strategyEntrySignal = strategyEntry?.side ?? null;
+  const strategyEntryContext = useMemo<EntryContext | null>(() => {
+    if (!strategyEntry) return null;
+    return {
+      triggerRunLength: strategyEntry.oppositeRunLength,
+      lockedSide: strategyEntry.side === "DIGITEVEN" ? "EVEN" : "ODD",
+      overallEvenPercent: total ? market.evenCount / total * 100 : null,
+      overallOddPercent: total ? market.oddCount / total * 100 : null,
+      strongEven,
+      strongOdd,
+      greenDigit: greenDigit ?? null,
+      blueDigit: blueDigit ?? null,
+      momentum50: recent50.momentum,
+      evenPercent50: recent50.evenPercent,
+      oddPercent50: recent50.oddPercent,
+      momentum10: recent10.momentum,
+      evenPercent10: recent10.evenPercent,
+      oddPercent10: recent10.oddPercent,
+      parityTrend,
+    };
+  }, [strategyEntry, total, market.evenCount, market.oddCount, strongEven, strongOdd, greenDigit, blueDigit, recent50, recent10, parityTrend]);
   const strategyTickEpoch = Number(market.latestTick?.epoch ?? 0);
   const riseFallSelected = contractFamily === "rise_fall";
   const activeExecutionUi = riseFallSelected ? riseFallExecutionUi : executionUi;
@@ -261,6 +274,22 @@ export default function Home() {
             </div>
             <p className="mt-2 text-[11px] text-[var(--muted)]">Trend compares the current balance with its reading five incoming ticks earlier. Changes below 0.2 percentage points are neutral.</p>
           </div>
+          <div className="mt-4 rounded-lg border border-[var(--border)] p-3">
+            <p className="text-xs font-semibold text-[var(--muted)]">SHORT-TERM MARKET MONITOR</p>
+            <div className="mt-3 grid grid-cols-2 gap-3">
+              <div>
+                <p className="text-xs text-[var(--muted)]">Last 50 ticks</p>
+                <p className="mt-1 text-sm font-semibold tabular-nums">{recent50.sampleSize ? `E ${recent50.evenPercent?.toFixed(1)}% · O ${recent50.oddPercent?.toFixed(1)}%` : "Collecting…"}</p>
+                <p className="mt-1 text-xs text-[var(--muted)]">{recent50.momentum === "NEUTRAL" ? "No half-window shift" : `${recent50.momentum} gaining in second half`}</p>
+              </div>
+              <div>
+                <p className="text-xs text-[var(--muted)]">Last 10 ticks</p>
+                <p className="mt-1 text-sm font-semibold tabular-nums">{recent10.sampleSize ? `E ${recent10.evenPercent?.toFixed(1)}% · O ${recent10.oddPercent?.toFixed(1)}%` : "Collecting…"}</p>
+                <p className="mt-1 text-xs text-[var(--muted)]">{recent10.momentum === "NEUTRAL" ? "No half-window shift" : `${recent10.momentum} gaining in second half`}</p>
+              </div>
+            </div>
+            <p className="mt-3 text-[11px] text-[var(--muted)]">Context only: these readings monitor changing conditions. They do not replace, add delay to, or alter the exact 3–4 opposite-bit entry trigger.</p>
+          </div>
           <p className="mt-4 text-xs text-[var(--muted)]">Strong digit threshold: 10% of the current observation window.</p>
         </section>
       </div>
@@ -335,6 +364,23 @@ export default function Home() {
               <p className="bot-note">The live analyzer currently evaluates tick data; this interval is saved as a bot setting and does not convert the analyzer to candle data.</p>
             </>}
           </div>
+        </BotWidget>
+
+        <BotWidget id="entry-intelligence" title="Smart entry intelligence">
+          <div className="bot-block-body">
+            <div className="bot-row"><span>Locked direction source:</span><strong>Initial 1,000-tick analysis</strong></div>
+            <div className="bot-row"><span>Entry trigger:</span><strong>Exactly 3 or 4 opposite bits</strong></div>
+            <div className="bot-row"><span>Rejected sequence:</span><strong>5 or more opposite bits</strong></div>
+            <div className="grid grid-cols-2 gap-3 rounded-lg border border-[var(--border)] p-3">
+              <div><p className="text-xs text-[var(--muted)]">Last 50 ticks</p><p className="mt-1 text-sm font-semibold tabular-nums">{recent50.sampleSize ? `E ${recent50.evenPercent?.toFixed(1)}% · O ${recent50.oddPercent?.toFixed(1)}%` : "Collecting…"}</p><p className="mt-1 text-xs text-[var(--muted)]">{recent50.momentum === "NEUTRAL" ? "Momentum neutral" : `${recent50.momentum} gaining`}</p></div>
+              <div><p className="text-xs text-[var(--muted)]">Last 10 ticks</p><p className="mt-1 text-sm font-semibold tabular-nums">{recent10.sampleSize ? `E ${recent10.evenPercent?.toFixed(1)}% · O ${recent10.oddPercent?.toFixed(1)}%` : "Collecting…"}</p><p className="mt-1 text-xs text-[var(--muted)]">{recent10.momentum === "NEUTRAL" ? "Momentum neutral" : `${recent10.momentum} gaining`}</p></div>
+            </div>
+            <p className="bot-note">These windows monitor market deterioration; they do not add a confirmation delay or change the 3–4 opposite-bit trigger. Historical win-rate and expected-value gating remain disabled until enough labelled trade outcomes are collected and validated.</p>
+          </div>
+        </BotWidget>
+
+        <BotWidget id="historical-performance" title="Historical entry performance">
+          <EvenOddHistoricalPerformance />
         </BotWidget>
 
         <BotWidget id="run-once" title="Run once at start">
@@ -436,6 +482,7 @@ export default function Home() {
               strategyDirection={strategyDirection}
               strategyEntrySignal={strategyEntrySignal}
               strategyTickEpoch={strategyTickEpoch}
+              strategyEntryContext={strategyEntryContext}
               runCommand={runCommand}
               onRunStateChange={setBotRunning}
               onExecutionUiStateChange={updateExecutionUi}
