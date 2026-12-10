@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useDerivMarket } from "@/hooks/use-deriv-market";
-import { DerivAccountPanel } from "@/components/deriv-account-panel";
+import { DerivAccountPanel, type EntryContext } from "@/components/deriv-account-panel";
 import { BotPersistencePanel } from "@/components/bot-persistence-panel";
 import { BotPerformanceSidebar } from "@/components/bot-performance-sidebar";
 import { BotBuilderWorkspace, BotWidget } from "@/components/bot-builder-workspace";
@@ -130,6 +130,35 @@ export default function Home() {
     if (precedingRun !== 3 && precedingRun !== 4) return null;
     return currentParity === 0 ? "DIGITEVEN" as const : "DIGITODD" as const;
   }, [market.ticks]);
+  const strategyEntryContext = useMemo<EntryContext | null>(() => {
+    if (!strategyEntrySignal) return null;
+    const ticks = market.ticks;
+    const currentParity = ticks[ticks.length - 1]?.digit % 2;
+    const oppositeParity = 1 - currentParity;
+    let triggerRunLength = 0;
+    for (let index = ticks.length - 2; index >= 0; index -= 1) {
+      if (ticks[index].digit % 2 !== oppositeParity) break;
+      triggerRunLength += 1;
+    }
+    if (triggerRunLength !== 3 && triggerRunLength !== 4) return null;
+    return {
+      triggerRunLength,
+      lockedSide: strategyEntrySignal === "DIGITEVEN" ? "EVEN" : "ODD",
+      overallEvenPercent: total ? market.evenCount / total * 100 : null,
+      overallOddPercent: total ? market.oddCount / total * 100 : null,
+      strongEven,
+      strongOdd,
+      greenDigit: greenDigit ?? null,
+      blueDigit: blueDigit ?? null,
+      momentum50: recent50.momentum,
+      evenPercent50: recent50.evenPercent,
+      oddPercent50: recent50.oddPercent,
+      momentum10: recent10.momentum,
+      evenPercent10: recent10.evenPercent,
+      oddPercent10: recent10.oddPercent,
+      parityTrend,
+    };
+  }, [strategyEntrySignal, market.ticks, total, market.evenCount, market.oddCount, strongEven, strongOdd, greenDigit, blueDigit, recent50, recent10, parityTrend]);
   const strategyTickEpoch = Number(market.latestTick?.epoch ?? 0);
   const riseFallSelected = contractFamily === "rise_fall";
   const activeExecutionUi = riseFallSelected ? riseFallExecutionUi : executionUi;
@@ -468,6 +497,7 @@ export default function Home() {
               strategyDirection={strategyDirection}
               strategyEntrySignal={strategyEntrySignal}
               strategyTickEpoch={strategyTickEpoch}
+              strategyEntryContext={strategyEntryContext}
               runCommand={runCommand}
               onRunStateChange={setBotRunning}
               onExecutionUiStateChange={updateExecutionUi}
