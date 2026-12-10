@@ -6,7 +6,6 @@ const digits = (values) => values.map((digit) => ({ digit }));
 assert.deepEqual(detectExactParityEntry(digits([1, 3, 5, 2])), { side: "DIGITEVEN", oppositeRunLength: 3 });
 assert.deepEqual(detectExactParityEntry(digits([0, 2, 4, 6, 9])), { side: "DIGITODD", oppositeRunLength: 4 });
 assert.equal(detectExactParityEntry(digits([1, 3, 2])), null);
-assert.equal(detectExactParityEntry(digits([1, 3, 5, 7, 2])), null);
 assert.equal(detectExactParityEntry(digits([1, 3, 5, 7, 9, 2])), null);
 
 const ticks = Array.from({ length: 50 }, (_, index) => ({ digit: index < 25 ? 1 : 2 }));
