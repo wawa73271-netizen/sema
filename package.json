@@ -11,7 +11,8 @@
     "cf:deploy": "wrangler deploy",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
-    "test:trading": "node --experimental-strip-types scripts/test-rise-fall.mjs"
+    "test:trading": "node --experimental-strip-types scripts/test-rise-fall.mjs",
+    "test:even-odd": "node --experimental-strip-types scripts/test-even-odd-intelligence.mjs"
   },
   "dependencies": {
     "@supabase/ssr": "^0.12.7",
