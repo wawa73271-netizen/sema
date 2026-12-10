@@ -33,77 +33,64 @@ export type ParityWindowSummary = {
   momentum: Parity;
 };
 
-/** Summarize a recent tick window and compare its first and second halves.
- * Momentum is descriptive only; it must not delay or replace the 3/4-bit entry trigger.
- */
+/** Momentum is descriptive only; it must not delay or replace the 3/4-bit trigger. */
 export function summarizeParityWindow(
   ticks: ReadonlyArray<{ digit: number }>,
   windowSize: number,
 ): ParityWindowSummary {
-  if (!Number.isSafeInteger(windowSize) || windowSize < 2) {
-    throw new Error("Window size must be an integer of at least 2 ticks.");
-  }
-  const sample = ticks.slice(-windowSize).filter(
-    (tick) => Number.isInteger(tick.digit) && tick.digit >= 0 && tick.digit <= 9,
-  );
-  if (!sample.length) {
-    return { sampleSize: 0, evenCount: 0, oddCount: 0, evenPercent: null, oddPercent: null, evenMomentumPoints: null, momentum: "NEUTRAL" };
-  }
+  if (!Number.isSafeInteger(windowSize) || windowSize < 2) throw new Error("Window size must be an integer of at least 2 ticks.");
+  const sample = ticks.slice(-windowSize).filter((tick) => Number.isInteger(tick.digit) && tick.digit >= 0 && tick.digit <= 9);
+  if (!sample.length) return { sampleSize: 0, evenCount: 0, oddCount: 0, evenPercent: null, oddPercent: null, evenMomentumPoints: null, momentum: "NEUTRAL" };
   const evenCount = sample.filter((tick) => tick.digit % 2 === 0).length;
   const oddCount = sample.length - evenCount;
   const midpoint = Math.floor(sample.length / 2);
   const first = sample.slice(0, midpoint);
   const second = sample.slice(midpoint);
-  const evenRate = (items: ReadonlyArray<{ digit: number }>) =>
-    items.length ? items.filter((tick) => tick.digit % 2 === 0).length / items.length * 100 : 0;
+  const evenRate = (items: ReadonlyArray<{ digit: number }>) => items.length ? items.filter((tick) => tick.digit % 2 === 0).length / items.length * 100 : 0;
   const delta = first.length && second.length ? evenRate(second) - evenRate(first) : null;
-  return {
-    sampleSize: sample.length,
-    evenCount,
-    oddCount,
-    evenPercent: evenCount / sample.length * 100,
-    oddPercent: oddCount / sample.length * 100,
-    evenMomentumPoints: delta,
-    momentum: delta === null || Math.abs(delta) < 0.000001 ? "NEUTRAL" : delta > 0 ? "EVEN" : "ODD",
-  };
+  return { sampleSize: sample.length, evenCount, oddCount, evenPercent: evenCount / sample.length * 100, oddPercent: oddCount / sample.length * 100,
+    evenMomentumPoints: delta, momentum: delta === null || Math.abs(delta) < 0.000001 ? "NEUTRAL" : delta > 0 ? "EVEN" : "ODD" };
 }
 
-export type ExpectedValue = {
-  expectedProfit: number;
-  breakEvenWinProbability: number;
-};
+export type ExpectedValue = { expectedProfit: number; breakEvenWinProbability: number };
 
-/** payout is the total return on a win, including the returned stake. */
-export function calculateExpectedValue(
-  stake: number,
-  totalPayout: number,
-  winProbability: number,
-): ExpectedValue {
+/** totalPayout is the full return on a win, including returned stake. */
+export function calculateExpectedValue(stake: number, totalPayout: number, winProbability: number): ExpectedValue {
   if (!Number.isFinite(stake) || stake <= 0) throw new Error("Stake must be positive.");
   if (!Number.isFinite(totalPayout) || totalPayout <= 0) throw new Error("Total payout must be positive.");
-  if (!Number.isFinite(winProbability) || winProbability < 0 || winProbability > 1) {
-    throw new Error("Win probability must be between 0 and 1.");
-  }
-  return {
-    expectedProfit: winProbability * totalPayout - stake,
-    breakEvenWinProbability: stake / totalPayout,
-  };
+  if (!Number.isFinite(winProbability) || winProbability < 0 || winProbability > 1) throw new Error("Win probability must be between 0 and 1.");
+  return { expectedProfit: winProbability * totalPayout - stake, breakEvenWinProbability: stake / totalPayout };
 }
 
-export type HistoricalOutcome = { profit: number; won: boolean };
+export type HistoricalOutcome = { profit: number; won: boolean; buyPrice?: number | null; payout?: number | null };
 
+/** Outcomes must be supplied oldest-first so drawdown and losing streak are chronological. */
 export function summarizeHistoricalPerformance(outcomes: ReadonlyArray<HistoricalOutcome>) {
   const wins = outcomes.filter((item) => item.won);
   const losses = outcomes.filter((item) => !item.won);
   const grossProfit = wins.reduce((sum, item) => sum + Math.max(0, item.profit), 0);
   const grossLoss = losses.reduce((sum, item) => sum + Math.abs(Math.min(0, item.profit)), 0);
+  const totalProfit = outcomes.reduce((sum, item) => sum + item.profit, 0);
+  let equity = 0, peak = 0, maxDrawdown = 0, losingStreak = 0, maxLosingStreak = 0;
+  for (const item of outcomes) {
+    equity += item.profit;
+    peak = Math.max(peak, equity);
+    maxDrawdown = Math.max(maxDrawdown, peak - equity);
+    losingStreak = item.won ? 0 : losingStreak + 1;
+    maxLosingStreak = Math.max(maxLosingStreak, losingStreak);
+  }
+  const breakEvenValues = outcomes.flatMap((item) => {
+    const cost = Number(item.buyPrice);
+    const payout = Number(item.payout);
+    return Number.isFinite(cost) && cost > 0 && Number.isFinite(payout) && payout > 0 ? [cost / payout] : [];
+  });
+  const breakEvenWinRate = breakEvenValues.length ? breakEvenValues.reduce((sum, value) => sum + value, 0) / breakEvenValues.length : null;
+  const winRate = outcomes.length ? wins.length / outcomes.length : null;
   return {
-    sampleSize: outcomes.length,
-    wins: wins.length,
-    losses: losses.length,
-    winRate: outcomes.length ? wins.length / outcomes.length : null,
-    netProfit: outcomes.reduce((sum, item) => sum + item.profit, 0),
-    profitFactor: grossLoss > 0 ? grossProfit / grossLoss : grossProfit > 0 ? Number.POSITIVE_INFINITY : null,
-    averageProfit: outcomes.length ? outcomes.reduce((sum, item) => sum + item.profit, 0) / outcomes.length : null,
+    sampleSize: outcomes.length, wins: wins.length, losses: losses.length, winRate, netProfit: totalProfit,
+    grossProfit, grossLoss, profitFactor: grossLoss > 0 ? grossProfit / grossLoss : grossProfit > 0 ? Number.POSITIVE_INFINITY : null,
+    averageProfit: outcomes.length ? totalProfit / outcomes.length : null, breakEvenWinRate,
+    winRateEdge: winRate !== null && breakEvenWinRate !== null ? winRate - breakEvenWinRate : null,
+    maxDrawdown, maxLosingStreak,
   };
 }
