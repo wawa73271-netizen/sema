@@ -8,7 +8,7 @@ import { BotPerformanceSidebar } from "@/components/bot-performance-sidebar";
 import { BotBuilderWorkspace, BotWidget } from "@/components/bot-builder-workspace";
 import { RiseFallWorkspace } from "@/components/rise-fall-workspace";
 import { RiseFallExecutionPanel } from "@/components/rise-fall-execution-panel";
-import { summarizeParityWindow } from "@/lib/even-odd-intelligence";
+import { detectExactParityEntry, summarizeParityWindow } from "@/lib/even-odd-intelligence";
 import { EvenOddHistoricalPerformance } from "@/components/even-odd-historical-performance";
 
 type Tab = "analyzer" | "bot-builder" | "rise-fall";
@@ -118,33 +118,13 @@ export default function Home() {
   }, [ranked, strongEven, strongOdd, strongDigitMinimum, total, parityTrend]);
   // First-entry trigger: exactly 3 or 4 opposite-parity digits, followed by
   // the locked direction. Five or more opposite digits are rejected.
-  const strategyEntrySignal = useMemo(() => {
-    const ticks = market.ticks;
-    if (ticks.length < 4) return null;
-    const currentParity = ticks[ticks.length - 1].digit % 2;
-    const precedingParity = 1 - currentParity;
-    let precedingRun = 0;
-    for (let index = ticks.length - 2; index >= 0; index -= 1) {
-      if (ticks[index].digit % 2 !== precedingParity) break;
-      precedingRun += 1;
-    }
-    if (precedingRun !== 3 && precedingRun !== 4) return null;
-    return currentParity === 0 ? "DIGITEVEN" as const : "DIGITODD" as const;
-  }, [market.ticks]);
+  const strategyEntry = useMemo(() => detectExactParityEntry(market.ticks), [market.ticks]);
+  const strategyEntrySignal = strategyEntry?.side ?? null;
   const strategyEntryContext = useMemo<EntryContext | null>(() => {
-    if (!strategyEntrySignal) return null;
-    const ticks = market.ticks;
-    const currentParity = ticks[ticks.length - 1]?.digit % 2;
-    const oppositeParity = 1 - currentParity;
-    let triggerRunLength = 0;
-    for (let index = ticks.length - 2; index >= 0; index -= 1) {
-      if (ticks[index].digit % 2 !== oppositeParity) break;
-      triggerRunLength += 1;
-    }
-    if (triggerRunLength !== 3 && triggerRunLength !== 4) return null;
+    if (!strategyEntry) return null;
     return {
-      triggerRunLength,
-      lockedSide: strategyEntrySignal === "DIGITEVEN" ? "EVEN" : "ODD",
+      triggerRunLength: strategyEntry.oppositeRunLength,
+      lockedSide: strategyEntry.side === "DIGITEVEN" ? "EVEN" : "ODD",
       overallEvenPercent: total ? market.evenCount / total * 100 : null,
       overallOddPercent: total ? market.oddCount / total * 100 : null,
       strongEven,
@@ -159,7 +139,7 @@ export default function Home() {
       oddPercent10: recent10.oddPercent,
       parityTrend,
     };
-  }, [strategyEntrySignal, market.ticks, total, market.evenCount, market.oddCount, strongEven, strongOdd, greenDigit, blueDigit, recent50, recent10, parityTrend]);
+  }, [strategyEntry, total, market.evenCount, market.oddCount, strongEven, strongOdd, greenDigit, blueDigit, recent50, recent10, parityTrend]);
   const strategyTickEpoch = Number(market.latestTick?.epoch ?? 0);
   const riseFallSelected = contractFamily === "rise_fall";
   const activeExecutionUi = riseFallSelected ? riseFallExecutionUi : executionUi;
