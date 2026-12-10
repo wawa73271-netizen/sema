@@ -183,7 +183,7 @@ export function EvenOddHistoricalPerformance() {
       {currencies.length > 1 && <p className="mt-3 text-xs text-amber-700">Multiple currencies found. Profit and loss are separated by currency in the tables; no cross-currency total is calculated.</p>}
       <div className="mt-4 rounded-lg border border-[var(--border)] bg-[var(--panel)] p-3">
         <h4 className="text-sm font-semibold">How to read the evidence</h4>
-        <p className="mt-1 text-xs text-[var(--muted)]">Break-even is estimated from each contract's buy price ÷ quoted total payout. Win-rate edge is actual win rate minus that break-even rate. Positive edge and positive net P/L are useful clues, not proof of a durable advantage. Groups under 30 trades are preliminary. All groups remain descriptive and do not change live trading.</p>
+        <p className="mt-1 text-xs text-[var(--muted)]">Break-even is estimated from each contract&apos;s buy price ÷ quoted total payout. Win-rate edge is actual win rate minus that break-even rate. Positive edge and positive net P/L are useful clues, not proof of a durable advantage. Groups under 30 trades are preliminary. All groups remain descriptive and do not change live trading.</p>
       </div>
       <PerformanceTable title="1. Entry pattern comparison" note="Compares the 3-opposite-bit and 4-opposite-bit entry patterns." groups={patternGroups}/>
       <PerformanceTable title="2. 50-tick momentum" note="Tests whether short-term 50-tick momentum agreed with, opposed, or was neutral to the entry side." groups={momentum50Groups}/>
