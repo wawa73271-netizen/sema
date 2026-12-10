@@ -31,6 +31,16 @@ function relation(value: string | undefined, locked: "EVEN" | "ODD" | "NEUTRAL" 
   if (normalized === "UNKNOWN" || locked === "UNKNOWN") return "UNKNOWN";
   return normalized === "NEUTRAL" ? "NEUTRAL" : normalized === locked ? "AGREES" : "OPPOSES";
 }
+function percentageBand(evenPercent: number | null | undefined, oddPercent: number | null | undefined, lockedSide: "EVEN" | "ODD" | undefined) {
+  if (evenPercent == null || oddPercent == null || (lockedSide !== "EVEN" && lockedSide !== "ODD")) return "Percentage snapshot missing";
+  const entryShare = lockedSide === "EVEN" ? Number(evenPercent) : Number(oddPercent);
+  if (!Number.isFinite(entryShare)) return "Percentage snapshot missing";
+  if (entryShare < 45) return "Entry side below 45%";
+  if (entryShare < 50) return "Entry side 45–50%";
+  if (entryShare < 55) return "Entry side 50–55%";
+  return "Entry side 55% or higher";
+}
+
 function groupRows(items: Enriched[], getLabel: (item: Enriched) => string) {
   const map = new Map<string, Enriched[]>();
   for (const item of items) {
@@ -139,6 +149,9 @@ export function EvenOddHistoricalPerformance() {
     if (!Number.isFinite(own) || !Number.isFinite(other)) return "Strong-digit counts missing";
     return own > other ? "More strong digits on entry side" : own < other ? "Fewer strong digits on entry side" : "Equal strong-digit counts";
   }), [enriched]);
+  const overallParityGroups = useMemo(() => groupRows(enriched, (item) => percentageBand(item.context.overallEvenPercent, item.context.overallOddPercent, item.context.lockedSide)), [enriched]);
+  const momentum50ShareGroups = useMemo(() => groupRows(enriched, (item) => percentageBand(item.context.evenPercent50, item.context.oddPercent50, item.context.lockedSide)), [enriched]);
+  const momentum10ShareGroups = useMemo(() => groupRows(enriched, (item) => percentageBand(item.context.evenPercent10, item.context.oddPercent10, item.context.lockedSide)), [enriched]);
   const trendGroups = useMemo(() => groupRows(enriched, (item) => `Parity trend ${relation(item.context.parityTrend, side(item.context.lockedSide))}`), [enriched]);
   const combinedGroups = useMemo(() => groupRows(enriched, (item) => {
     const ownStrong = item.context.lockedSide === "EVEN" ? Number(item.context.strongEven) : Number(item.context.strongOdd);
@@ -193,8 +206,11 @@ export function EvenOddHistoricalPerformance() {
       <PerformanceTable title="6. Green + Blue support" note="Separates both digits supporting, only one supporting, neither supporting, and missing snapshots." groups={greenBlueGroups}/>
       <PerformanceTable title="7. Strong-digit balance" note="Compares the number of strong digits (10% threshold in the captured observation window) on the entry side versus the opposite side." groups={strongGroups}/>
       <PerformanceTable title="8. Overall parity trend" note="Checks whether the rolling parity percentage trend agreed with the entry side." groups={trendGroups}/>
-      <PerformanceTable title="9. Combined indicator conditions" note="Groups entries by how many of five recorded signals aligned: 50-tick momentum, 10-tick momentum, parity trend, Green digit, and strong-digit advantage." groups={combinedGroups}/>
-      <PerformanceTable title="10. Market comparison" note="Keeps different Volatility markets separate so one market does not hide another market's results." groups={marketGroups}/>
+      <PerformanceTable title="9. Initial 1,000-tick parity percentages" note="Buckets the entry-side share of the captured overall Even/Odd distribution to test whether the size of the parity imbalance matters." groups={overallParityGroups}/>
+      <PerformanceTable title="10. 50-tick parity percentages" note="Compares the actual 50-tick Even/Odd percentage split, not just its momentum direction." groups={momentum50ShareGroups}/>
+      <PerformanceTable title="11. 10-tick parity percentages" note="Compares the actual fast 10-tick Even/Odd percentage split." groups={momentum10ShareGroups}/>
+      <PerformanceTable title="12. Combined indicator conditions" note="Groups entries by how many of five recorded signals aligned: 50-tick momentum, 10-tick momentum, parity trend, Green digit, and strong-digit advantage." groups={combinedGroups}/>
+      <PerformanceTable title="13. Market comparison" note="Keeps different Volatility markets separate so one market does not hide another market's results." groups={marketGroups}/>
       <div className="mt-4 rounded-lg border border-[var(--border)] p-3">
         <h4 className="text-sm font-semibold">Risk and loss diagnostics</h4>
         <div className="mt-2 grid gap-2 text-xs sm:grid-cols-3">
