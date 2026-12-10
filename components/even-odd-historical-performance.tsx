@@ -81,6 +81,7 @@ export function EvenOddHistoricalPerformance() {
           <p className="text-xs text-[var(--muted)]">Win rate · {stats.sampleSize} trades</p>
           <div className="mt-2 flex justify-between gap-2 text-xs"><span className="text-[var(--muted)]">Net P/L</span><strong className="tabular-nums">{stats.netProfit.toFixed(2)}</strong></div>
           <div className="mt-1 flex justify-between gap-2 text-xs"><span className="text-[var(--muted)]">Profit factor</span><strong className="tabular-nums">{formatFactor(stats.profitFactor)}</strong></div>
+          <div className="mt-1 flex justify-between gap-2 text-xs"><span className="text-[var(--muted)]">Average P/L per trade</span><strong className="tabular-nums">{stats.averageProfit === null ? "—" : stats.averageProfit.toFixed(3)}</strong></div>
         </div>)}
       </div>
       <div className="mt-4 overflow-x-auto">
