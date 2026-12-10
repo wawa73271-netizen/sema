@@ -8,6 +8,7 @@ import { BotPerformanceSidebar } from "@/components/bot-performance-sidebar";
 import { BotBuilderWorkspace, BotWidget } from "@/components/bot-builder-workspace";
 import { RiseFallWorkspace } from "@/components/rise-fall-workspace";
 import { RiseFallExecutionPanel } from "@/components/rise-fall-execution-panel";
+import { summarizeParityWindow } from "@/lib/even-odd-intelligence";
 
 type Tab = "analyzer" | "bot-builder" | "rise-fall";
 type Mode = "run" | "strategy";
@@ -58,6 +59,8 @@ export default function Home() {
   const showLoginError = useCallback((message: string) => setLoginError(message), []);
   const market = useDerivMarket();
   const total = market.ticks.length;
+  const recent50 = useMemo(() => summarizeParityWindow(market.ticks, 50), [market.ticks]);
+  const recent10 = useMemo(() => summarizeParityWindow(market.ticks, 10), [market.ticks]);
   const evenPercent = total ? (market.evenCount / total * 100).toFixed(1) : "—";
   const oddPercent = total ? (market.oddCount / total * 100).toFixed(1) : "—";
   type ParityTrend = "DIGITEVEN" | "DIGITODD" | "NEUTRAL";
@@ -260,6 +263,22 @@ export default function Home() {
               <span className={parityTrend === "DIGITODD" ? "font-semibold text-sky-700" : parityTrend === "DIGITEVEN" ? "text-slate-500" : "text-slate-500"}>Odd {parityTrend === "DIGITODD" ? "↑ Increasing" : parityTrend === "DIGITEVEN" ? "↓ Decreasing" : "— Neutral / collecting"}</span>
             </div>
             <p className="mt-2 text-[11px] text-[var(--muted)]">Trend compares the current balance with its reading five incoming ticks earlier. Changes below 0.2 percentage points are neutral.</p>
+          </div>
+          <div className="mt-4 rounded-lg border border-[var(--border)] p-3">
+            <p className="text-xs font-semibold text-[var(--muted)]">SHORT-TERM MARKET MONITOR</p>
+            <div className="mt-3 grid grid-cols-2 gap-3">
+              <div>
+                <p className="text-xs text-[var(--muted)]">Last 50 ticks</p>
+                <p className="mt-1 text-sm font-semibold tabular-nums">{recent50.sampleSize ? `E ${recent50.evenPercent?.toFixed(1)}% · O ${recent50.oddPercent?.toFixed(1)}%` : "Collecting…"}</p>
+                <p className="mt-1 text-xs text-[var(--muted)]">{recent50.momentum === "NEUTRAL" ? "No half-window shift" : `${recent50.momentum} gaining in second half`}</p>
+              </div>
+              <div>
+                <p className="text-xs text-[var(--muted)]">Last 10 ticks</p>
+                <p className="mt-1 text-sm font-semibold tabular-nums">{recent10.sampleSize ? `E ${recent10.evenPercent?.toFixed(1)}% · O ${recent10.oddPercent?.toFixed(1)}%` : "Collecting…"}</p>
+                <p className="mt-1 text-xs text-[var(--muted)]">{recent10.momentum === "NEUTRAL" ? "No half-window shift" : `${recent10.momentum} gaining in second half`}</p>
+              </div>
+            </div>
+            <p className="mt-3 text-[11px] text-[var(--muted)]">Context only: these readings monitor changing conditions. They do not replace, add delay to, or alter the exact 3–4 opposite-bit entry trigger.</p>
           </div>
           <p className="mt-4 text-xs text-[var(--muted)]">Strong digit threshold: 10% of the current observation window.</p>
         </section>
