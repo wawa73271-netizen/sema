@@ -141,13 +141,15 @@ export function EvenOddHistoricalPerformance() {
   }), [enriched]);
   const trendGroups = useMemo(() => groupRows(enriched, (item) => `Parity trend ${relation(item.context.parityTrend, side(item.context.lockedSide))}`), [enriched]);
   const combinedGroups = useMemo(() => groupRows(enriched, (item) => {
+    const ownStrong = item.context.lockedSide === "EVEN" ? Number(item.context.strongEven) : Number(item.context.strongOdd);
+    const oppositeStrong = item.context.lockedSide === "EVEN" ? Number(item.context.strongOdd) : Number(item.context.strongEven);
+    const strongRelation = !Number.isFinite(ownStrong) || !Number.isFinite(oppositeStrong) ? "UNKNOWN" : ownStrong === oppositeStrong ? "NEUTRAL" : ownStrong > oppositeStrong ? "AGREES" : "OPPOSES";
     const checks = [
       relation(item.context.momentum50, side(item.context.lockedSide)),
       relation(item.context.momentum10, side(item.context.lockedSide)),
       relation(item.context.parityTrend, side(item.context.lockedSide)),
       item.context.greenDigit == null ? "UNKNOWN" : Number(item.context.greenDigit) % 2 === (item.context.lockedSide === "EVEN" ? 0 : 1) ? "AGREES" : "OPPOSES",
-      Number(item.context.strongEven) === Number(item.context.strongOdd) ? "NEUTRAL" :
-        (item.context.lockedSide === "EVEN" ? Number(item.context.strongEven) > Number(item.context.strongOdd) : Number(item.context.strongOdd) > Number(item.context.strongEven)) ? "AGREES" : "OPPOSES",
+      strongRelation,
     ];
     const agree = checks.filter((x) => x === "AGREES").length;
     const oppose = checks.filter((x) => x === "OPPOSES").length;
