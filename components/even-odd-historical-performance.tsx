@@ -20,13 +20,13 @@ type Enriched = { outcome: HistoricalOutcome; context: EntryContext; runLength: 
 
 const PAGE_SIZE = 500;
 const MIN_RELIABLE_SAMPLE = 30;
-const side = (value: string | undefined | null) => value === "DIGITEVEN" ? "EVEN" : value === "DIGITODD" ? "ODD" : value === "EVEN" || value === "ODD" ? value : "UNKNOWN";
+const side = (value: string | undefined | null): "EVEN" | "ODD" | "NEUTRAL" | "UNKNOWN" => value === "DIGITEVEN" ? "EVEN" : value === "DIGITODD" ? "ODD" : value === "EVEN" || value === "ODD" || value === "NEUTRAL" ? value : "UNKNOWN";
 const formatRate = (value: number | null) => value === null ? "—" : `${(value * 100).toFixed(1)}%`;
 const formatMoney = (value: number | null, currency: string) => value === null ? "—" : `${value.toFixed(2)} ${currency}`;
 const formatFactor = (value: number | null) => value === null ? "—" : Number.isFinite(value) ? value.toFixed(2) : "∞";
 const sampleLabel = (n: number) => n < MIN_RELIABLE_SAMPLE ? "Preliminary · small sample" : "Larger sample · still requires validation";
 
-function relation(value: string | undefined, locked: "EVEN" | "ODD" | "UNKNOWN") {
+function relation(value: string | undefined, locked: "EVEN" | "ODD" | "NEUTRAL" | "UNKNOWN") {
   const normalized = side(value);
   if (normalized === "UNKNOWN" || locked === "UNKNOWN") return "UNKNOWN";
   return normalized === "NEUTRAL" ? "NEUTRAL" : normalized === locked ? "AGREES" : "OPPOSES";
