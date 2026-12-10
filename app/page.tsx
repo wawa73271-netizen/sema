@@ -356,6 +356,19 @@ export default function Home() {
           </div>
         </BotWidget>
 
+        <BotWidget id="entry-intelligence" title="Smart entry intelligence">
+          <div className="bot-block-body">
+            <div className="bot-row"><span>Locked direction source:</span><strong>Initial 1,000-tick analysis</strong></div>
+            <div className="bot-row"><span>Entry trigger:</span><strong>Exactly 3 or 4 opposite bits</strong></div>
+            <div className="bot-row"><span>Rejected sequence:</span><strong>5 or more opposite bits</strong></div>
+            <div className="grid grid-cols-2 gap-3 rounded-lg border border-[var(--border)] p-3">
+              <div><p className="text-xs text-[var(--muted)]">Last 50 ticks</p><p className="mt-1 text-sm font-semibold tabular-nums">{recent50.sampleSize ? `E ${recent50.evenPercent?.toFixed(1)}% · O ${recent50.oddPercent?.toFixed(1)}%` : "Collecting…"}</p><p className="mt-1 text-xs text-[var(--muted)]">{recent50.momentum === "NEUTRAL" ? "Momentum neutral" : `${recent50.momentum} gaining`}</p></div>
+              <div><p className="text-xs text-[var(--muted)]">Last 10 ticks</p><p className="mt-1 text-sm font-semibold tabular-nums">{recent10.sampleSize ? `E ${recent10.evenPercent?.toFixed(1)}% · O ${recent10.oddPercent?.toFixed(1)}%` : "Collecting…"}</p><p className="mt-1 text-xs text-[var(--muted)]">{recent10.momentum === "NEUTRAL" ? "Momentum neutral" : `${recent10.momentum} gaining`}</p></div>
+            </div>
+            <p className="bot-note">These windows monitor market deterioration; they do not add a confirmation delay or change the 3–4 opposite-bit trigger. Historical win-rate and expected-value gating remain disabled until enough labelled trade outcomes are collected and validated.</p>
+          </div>
+        </BotWidget>
+
         <BotWidget id="run-once" title="Run once at start">
           <div className="bot-block-body">
             <label className="bot-row"><span>Target profit</span>
