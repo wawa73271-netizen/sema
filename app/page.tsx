@@ -141,6 +141,7 @@ export default function Home() {
     };
   }, [strategyEntry, total, market.evenCount, market.oddCount, strongEven, strongOdd, greenDigit, blueDigit, recent50, recent10, parityTrend]);
   const strategyTickEpoch = Number(market.latestTick?.epoch ?? 0);
+  const strategyTickSequence = market.tickSequence;
   const riseFallSelected = contractFamily === "rise_fall";
   const activeExecutionUi = riseFallSelected ? riseFallExecutionUi : executionUi;
   const activeMarketSignal = riseFallSelected ? riseFallAnalysis.signal : strategyDirection;
@@ -482,6 +483,8 @@ export default function Home() {
               strategyDirection={strategyDirection}
               strategyEntrySignal={strategyEntrySignal}
               strategyTickEpoch={strategyTickEpoch}
+              strategyTickSequence={strategyTickSequence}
+              strategyLatestDigit={market.latestTick?.digit ?? null}
               strategyEntryContext={strategyEntryContext}
               runCommand={runCommand}
               onRunStateChange={setBotRunning}
