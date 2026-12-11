@@ -14,7 +14,7 @@ const STATEMENT_REQ_ID = 9202;
 const OPEN_CONTRACT_REQ_ID = 9203;
 const AUTO_PROPOSAL_REQ_ID = 9301;
 export type EntryContext = { triggerRunLength: 3 | 4; lockedSide: "EVEN" | "ODD"; overallEvenPercent: number | null; overallOddPercent: number | null; strongEven: number; strongOdd: number; greenDigit: number | null; blueDigit: number | null; momentum50: string; evenPercent50: number | null; oddPercent50: number | null; momentum10: string; evenPercent10: number | null; oddPercent10: number | null; parityTrend: string };
-type TickDiagnosticSnapshot = { sequence: number; epoch: number; digit: number | null; observedAt: string };
+type TickDiagnosticSnapshot = { sequence: number; epoch: number; digit: number | null; sampledAt: string };
 type ExecutionDiagnostics = { entrySignal: TickDiagnosticSnapshot | null; proposalRequestedAt: string; proposalRequestTick: TickDiagnosticSnapshot; previousSettlement: TickDiagnosticSnapshot | null; ticksFromSettlementToProposal: number | null; proposalReceivedAt?: string; proposalResponseTick?: TickDiagnosticSnapshot; buyRequestedAt?: string; buyRequestTick?: TickDiagnosticSnapshot; buyConfirmedAt?: string; buyConfirmationTick?: TickDiagnosticSnapshot; ticksFromSettlementToBuyConfirmation?: number | null; settlementAt?: string; settlementTick?: TickDiagnosticSnapshot };
 type PendingBuy = { side: DigitContractType; proposalId: string; price: number; stake: number; currency: string; symbol: string; sentAt: number; rowId: string; sessionId: string; automated: boolean; entryContext: EntryContext | null; executionDiagnostics: ExecutionDiagnostics | null };
 type RunCommand = { id: number; action: "start" | "stop" | "pause" | "resume" };
@@ -116,7 +116,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
   const startAutomaticRunRef = useRef<() => Promise<void>>(async () => {});
   const stopAutomaticRunRef = useRef<() => Promise<void>>(async () => {});
   const requestAutomaticProposalRef = useRef<(side: DigitContractType, amount: number) => void>(() => {});
-  const currentTickSnapshotRef = useRef<TickDiagnosticSnapshot>({ sequence: strategyTickSequence, epoch: strategyTickEpoch, digit: strategyLatestDigit, observedAt: new Date().toISOString() });
+  const currentTickSnapshotRef = useRef<TickDiagnosticSnapshot>({ sequence: strategyTickSequence, epoch: strategyTickEpoch, digit: strategyLatestDigit, sampledAt: new Date().toISOString() });
   currentTickSnapshotRef.current = { sequence: strategyTickSequence, epoch: strategyTickEpoch, digit: strategyLatestDigit, observedAt: new Date().toISOString() };
   const entrySignalSnapshotRef = useRef<TickDiagnosticSnapshot | null>(null);
   const lastSettlementSnapshotRef = useRef<TickDiagnosticSnapshot | null>(null);
@@ -716,7 +716,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     }
 
     if (strategyTickSequence <= config.strategyLastTickSequence) return;
-    config.strategyLastTickSequence = strategyTickEpoch;
+    config.strategyLastTickSequence = strategyTickSequence;
     if (strategyEntrySignal !== config.strategySide) return;
     config.entryContext = strategyEntryContext;
     entrySignalSnapshotRef.current = currentTickSnapshotRef.current;
