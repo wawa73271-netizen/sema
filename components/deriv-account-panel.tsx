@@ -15,7 +15,7 @@ const OPEN_CONTRACT_REQ_ID = 9203;
 const AUTO_PROPOSAL_REQ_ID = 9301;
 export type EntryContext = { triggerRunLength: 3 | 4; lockedSide: "EVEN" | "ODD"; overallEvenPercent: number | null; overallOddPercent: number | null; strongEven: number; strongOdd: number; greenDigit: number | null; blueDigit: number | null; momentum50: string; evenPercent50: number | null; oddPercent50: number | null; momentum10: string; evenPercent10: number | null; oddPercent10: number | null; parityTrend: string };
 type TickDiagnosticSnapshot = { sequence: number; epoch: number; digit: number | null; sampledAt: string };
-type ExecutionDiagnostics = { entrySignal: TickDiagnosticSnapshot | null; proposalRequestedAt: string; proposalRequestTick: TickDiagnosticSnapshot; previousSettlement: TickDiagnosticSnapshot | null; ticksFromSettlementToProposal: number | null; proposalReceivedAt?: string; proposalResponseTick?: TickDiagnosticSnapshot; buyRequestedAt?: string; buyRequestTick?: TickDiagnosticSnapshot; buyConfirmedAt?: string; buyConfirmationTick?: TickDiagnosticSnapshot; ticksFromSettlementToBuyConfirmation?: number | null; settlementAt?: string; settlementTick?: TickDiagnosticSnapshot };
+type ExecutionDiagnostics = { entrySignal: TickDiagnosticSnapshot | null; proposalRequestedAt: string; proposalRequestTick: TickDiagnosticSnapshot; previousSettlement: TickDiagnosticSnapshot | null; ticksFromSettlementToProposal: number | null; ticksFromEntrySignalToProposal: number | null; ticksFromEntrySignalToBuyConfirmation?: number | null; proposalReceivedAt?: string; proposalResponseTick?: TickDiagnosticSnapshot; buyRequestedAt?: string; buyRequestTick?: TickDiagnosticSnapshot; buyConfirmedAt?: string; buyConfirmationTick?: TickDiagnosticSnapshot; ticksFromSettlementToBuyConfirmation?: number | null; settlementAt?: string; settlementTick?: TickDiagnosticSnapshot };
 type PendingBuy = { side: DigitContractType; proposalId: string; price: number; stake: number; currency: string; symbol: string; sentAt: number; rowId: string; sessionId: string; automated: boolean; entryContext: EntryContext | null; executionDiagnostics: ExecutionDiagnostics | null };
 type RunCommand = { id: number; action: "start" | "stop" | "pause" | "resume" };
 type ExecutionUiState = { started: boolean; running: boolean; paused: boolean; contractOpen: boolean; ticks: number | null; duration: number; result: "won" | "lost" | null };
@@ -275,6 +275,8 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       buyConfirmationTick: confirmationTick,
       ticksFromSettlementToBuyConfirmation: pending.executionDiagnostics.previousSettlement
         ? Math.max(0, confirmationTick.sequence - pending.executionDiagnostics.previousSettlement.sequence) : null,
+      ticksFromEntrySignalToBuyConfirmation: pending.executionDiagnostics.entrySignal
+        ? Math.max(0, confirmationTick.sequence - pending.executionDiagnostics.entrySignal.sequence) : null,
     } : null;
     const { error: contractError } = await supabase.from("trading_contracts").update({
       deriv_contract_id: contractId, deriv_transaction_id: transactionId,
@@ -499,6 +501,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
         proposalRequestTick,
         previousSettlement,
         ticksFromSettlementToProposal: previousSettlement ? Math.max(0, proposalRequestTick.sequence - previousSettlement.sequence) : null,
+        ticksFromEntrySignalToProposal: entrySignalSnapshotRef.current ? Math.max(0, proposalRequestTick.sequence - entrySignalSnapshotRef.current.sequence) : null,
       };
       // Prepare the durable pending-trade row while Deriv calculates the proposal.
       // This overlaps database latency with quote latency instead of waiting for
