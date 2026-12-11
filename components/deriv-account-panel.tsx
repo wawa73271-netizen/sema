@@ -14,12 +14,14 @@ const STATEMENT_REQ_ID = 9202;
 const OPEN_CONTRACT_REQ_ID = 9203;
 const AUTO_PROPOSAL_REQ_ID = 9301;
 export type EntryContext = { triggerRunLength: 3 | 4; lockedSide: "EVEN" | "ODD"; overallEvenPercent: number | null; overallOddPercent: number | null; strongEven: number; strongOdd: number; greenDigit: number | null; blueDigit: number | null; momentum50: string; evenPercent50: number | null; oddPercent50: number | null; momentum10: string; evenPercent10: number | null; oddPercent10: number | null; parityTrend: string };
-type PendingBuy = { side: DigitContractType; proposalId: string; price: number; stake: number; currency: string; symbol: string; sentAt: number; rowId: string; sessionId: string; automated: boolean; entryContext: EntryContext | null };
+type TickDiagnosticSnapshot = { sequence: number; epoch: number; digit: number | null; sampledAt: string };
+type ExecutionDiagnostics = { entrySignal: TickDiagnosticSnapshot | null; proposalRequestedAt: string; proposalRequestTick: TickDiagnosticSnapshot; previousSettlement: TickDiagnosticSnapshot | null; ticksFromSettlementToProposal: number | null; ticksFromEntrySignalToProposal: number | null; ticksFromEntrySignalToBuyConfirmation?: number | null; proposalReceivedAt?: string; proposalResponseTick?: TickDiagnosticSnapshot; buyRequestedAt?: string; buyRequestTick?: TickDiagnosticSnapshot; buyConfirmedAt?: string; buyConfirmationTick?: TickDiagnosticSnapshot; ticksFromSettlementToBuyConfirmation?: number | null; settlementAt?: string; settlementTick?: TickDiagnosticSnapshot };
+type PendingBuy = { side: DigitContractType; proposalId: string; price: number; stake: number; currency: string; symbol: string; sentAt: number; rowId: string; sessionId: string; automated: boolean; entryContext: EntryContext | null; executionDiagnostics: ExecutionDiagnostics | null };
 type RunCommand = { id: number; action: "start" | "stop" | "pause" | "resume" };
 type ExecutionUiState = { started: boolean; running: boolean; paused: boolean; contractOpen: boolean; ticks: number | null; duration: number; result: "won" | "lost" | null };
-type RunConfig = { baseStake: number; secondStake: number; currentStake: number; maxConsecutiveLosses: number; duration: number; mode: "run" | "strategy"; side: DigitContractType; strategySide: DigitContractType | null; strategyEntryTriggered: boolean; strategyLastTickEpoch: number; entryContext: EntryContext | null; targetProfit: number | null; stopLoss: number | null; symbol: string; burstEnabled: boolean };
-type AutoProposal = { side: DigitContractType; stake: number };
-type TrackedDigitTrade = { rowId: string; sessionId: string; trade: { automated: boolean; stake: number; side: DigitContractType }; subscriptionId: string | null; entryContext: EntryContext | null };
+type RunConfig = { baseStake: number; secondStake: number; currentStake: number; maxConsecutiveLosses: number; duration: number; mode: "run" | "strategy"; side: DigitContractType; strategySide: DigitContractType | null; strategyEntryTriggered: boolean; strategyLastTickSequence: number; entryContext: EntryContext | null; targetProfit: number | null; stopLoss: number | null; symbol: string; burstEnabled: boolean };
+type AutoProposal = { side: DigitContractType; stake: number; executionDiagnostics: ExecutionDiagnostics };
+type TrackedDigitTrade = { rowId: string; sessionId: string; trade: { automated: boolean; stake: number; side: DigitContractType }; subscriptionId: string | null; entryContext: EntryContext | null; executionDiagnostics: ExecutionDiagnostics | null };
 type ConnectionStatus = "connected" | "connecting" | "error" | "disconnected";
 type Props = {
   symbol: string;
@@ -35,6 +37,8 @@ type Props = {
   strategyDirection: DigitContractType | null;
   strategyEntrySignal: DigitContractType | null;
   strategyTickEpoch: number;
+  strategyTickSequence: number;
+  strategyLatestDigit: number | null;
   strategyEntryContext: EntryContext | null;
   runCommand: RunCommand | null;
   onRunStateChange: (running: boolean) => void;
@@ -50,7 +54,7 @@ function accountTypeLabel(accountType: string): "Demo" | "Real" {
   return accountType.toLowerCase().includes("real") ? "Real" : "Demo";
 }
 
-export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses, targetProfit, stopLoss, durationTicks, mode, burstEnabled, tradeSide, strategyDirection, strategyEntrySignal, strategyTickEpoch, strategyEntryContext, runCommand, onRunStateChange, onExecutionUiStateChange, onConnectionStatusChange, onLoginStateChange, onChooseAccountRequired, onLoginError, onBalanceChange }: Props) {
+export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses, targetProfit, stopLoss, durationTicks, mode, burstEnabled, tradeSide, strategyDirection, strategyEntrySignal, strategyTickEpoch, strategyTickSequence, strategyLatestDigit, strategyEntryContext, runCommand, onRunStateChange, onExecutionUiStateChange, onConnectionStatusChange, onLoginStateChange, onChooseAccountRequired, onLoginError, onBalanceChange }: Props) {
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [accountId, setAccountId] = useState("");
   const derivAppIdRef = useRef("");
@@ -112,6 +116,10 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
   const startAutomaticRunRef = useRef<() => Promise<void>>(async () => {});
   const stopAutomaticRunRef = useRef<() => Promise<void>>(async () => {});
   const requestAutomaticProposalRef = useRef<(side: DigitContractType, amount: number) => void>(() => {});
+  const currentTickSnapshotRef = useRef<TickDiagnosticSnapshot>({ sequence: strategyTickSequence, epoch: strategyTickEpoch, digit: strategyLatestDigit, sampledAt: new Date().toISOString() });
+  currentTickSnapshotRef.current = { sequence: strategyTickSequence, epoch: strategyTickEpoch, digit: strategyLatestDigit, sampledAt: new Date().toISOString() };
+  const entrySignalSnapshotRef = useRef<TickDiagnosticSnapshot | null>(null);
+  const lastSettlementSnapshotRef = useRef<TickDiagnosticSnapshot | null>(null);
 
   useEffect(() => {
     onExecutionUiStateChange({ started: hasStartedRun, running: autoRunning, paused: autoPaused, contractOpen: Boolean(activeContractId), ticks: executionProgress.ticks, duration: executionProgress.duration, result: executionProgress.result });
@@ -260,11 +268,21 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     const buyPrice = Number(buy.buy_price ?? pending.price);
     const payout = Number(buy.payout);
     const transactionId = buy.transaction_id == null ? null : String(buy.transaction_id);
+    const confirmationTick = currentTickSnapshotRef.current;
+    const confirmedDiagnostics = pending.executionDiagnostics ? {
+      ...pending.executionDiagnostics,
+      buyConfirmedAt: new Date().toISOString(),
+      buyConfirmationTick: confirmationTick,
+      ticksFromSettlementToBuyConfirmation: pending.executionDiagnostics.previousSettlement
+        ? Math.max(0, confirmationTick.sequence - pending.executionDiagnostics.previousSettlement.sequence) : null,
+      ticksFromEntrySignalToBuyConfirmation: pending.executionDiagnostics.entrySignal
+        ? Math.max(0, confirmationTick.sequence - pending.executionDiagnostics.entrySignal.sequence) : null,
+    } : null;
     const { error: contractError } = await supabase.from("trading_contracts").update({
       deriv_contract_id: contractId, deriv_transaction_id: transactionId,
       buy_price: Number.isFinite(buyPrice) ? buyPrice : pending.price,
       payout: Number.isFinite(payout) ? payout : null, status: "open", purchased_at: new Date().toISOString(),
-      details: { proposal_id: pending.proposalId, recovered_from_statement: recovered, buy_response: buy, entry_context: pending.entryContext },
+      details: { proposal_id: pending.proposalId, recovered_from_statement: recovered, buy_response: buy, entry_context: pending.entryContext, execution_diagnostics: confirmedDiagnostics },
     }).eq("id", pending.rowId);
     if (contractError) throw contractError;
     const { data: { user } } = await supabase.auth.getUser();
@@ -306,7 +324,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     activeTradeRef.current = trackedTrade;
     activeContractRef.current = contractId;
     contractRowRef.current = pending.rowId;
-    openTradesRef.current.set(contractId, { rowId: pending.rowId, sessionId: pending.sessionId, trade: trackedTrade, subscriptionId: null, entryContext: pending.entryContext });
+    openTradesRef.current.set(contractId, { rowId: pending.rowId, sessionId: pending.sessionId, trade: trackedTrade, subscriptionId: null, entryContext: pending.entryContext, executionDiagnostics: confirmedDiagnostics });
     setExecutionProgress({ ticks: 0, duration: autoConfigRef.current?.duration ?? Number(durationTicks), result: null });
     setExecutionBusy(false); setActiveContractId(Array.from(openTradesRef.current.keys()).join(", "));
     setExecutionMessage(pending.automated && autoConfigRef.current?.burstEnabled ? `Burst purchase confirmed (${openTradesRef.current.size} open).` : "Trade placed. Waiting for the result.");
@@ -335,7 +353,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     socket.send(JSON.stringify({ statement: 1, action_type: "buy", date_from: Math.max(0, Math.floor(pending.sentAt / 1000) - 10), description: 1, limit: 50, req_id: STATEMENT_REQ_ID }));
   }
 
-  async function submitPurchase(type: DigitContractType, quote: ProposalQuote, amount: number, automated: boolean) {
+  async function submitPurchase(type: DigitContractType, quote: ProposalQuote, amount: number, automated: boolean, executionDiagnostics: ExecutionDiagnostics | null = null) {
     const socket = socketRef.current;
     const currentAccount = selectedAccountRef.current;
     if (automated && (!autoRunningRef.current || autoPausedRef.current)) { autoTradeInFlightRef.current = false; return; }
@@ -422,7 +440,8 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       buyGuardRef.current.begin();
       pendingBuyRef.current = { side: type, proposalId: quote.id, price: quote.askPrice, stake: amount, currency: currentAccount.currency,
         symbol: automated ? autoConfigRef.current?.symbol ?? symbol : symbol, sentAt: Date.now(), rowId,
-        sessionId: currentSessionId, automated, entryContext: automated ? autoConfigRef.current?.entryContext ?? null : null };
+        sessionId: currentSessionId, automated, entryContext: automated ? autoConfigRef.current?.entryContext ?? null : null,
+        executionDiagnostics: executionDiagnostics ? { ...executionDiagnostics, buyRequestedAt: new Date().toISOString(), buyRequestTick: currentTickSnapshotRef.current } : null };
       activeTradeRef.current = { automated, stake: amount, side: type };
       socket.send(JSON.stringify({ ...buildProposalBuy(quote.id, quote.askPrice), req_id: BUY_REQ_ID }));
       // This timer is only a fallback for a buy request that has not been confirmed.
@@ -474,6 +493,16 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       const request = buildDigitProposal({
         amount, currency: currentAccount.currency, contractType: side, underlyingSymbol: config.symbol, duration: config.duration,
       });
+      const proposalRequestTick = currentTickSnapshotRef.current;
+      const previousSettlement = lastSettlementSnapshotRef.current;
+      const executionDiagnostics: ExecutionDiagnostics = {
+        entrySignal: entrySignalSnapshotRef.current,
+        proposalRequestedAt: new Date().toISOString(),
+        proposalRequestTick,
+        previousSettlement,
+        ticksFromSettlementToProposal: previousSettlement ? Math.max(0, proposalRequestTick.sequence - previousSettlement.sequence) : null,
+        ticksFromEntrySignalToProposal: entrySignalSnapshotRef.current ? Math.max(0, proposalRequestTick.sequence - entrySignalSnapshotRef.current.sequence) : null,
+      };
       // Prepare the durable pending-trade row while Deriv calculates the proposal.
       // This overlaps database latency with quote latency instead of waiting for
       // Supabase after the quote has already arrived.
@@ -486,12 +515,12 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
         const { data: row, error } = await supabase.from("trading_contracts").insert({
           user_id: userId, session_id: currentSessionId, contract_type: side, underlying_symbol: config.symbol,
           stake: amount, currency: currentAccount.currency, status: "pending",
-          details: { automated: true, preparation: "created alongside Deriv proposal request", entry_context: config.entryContext },
+          details: { automated: true, preparation: "created alongside Deriv proposal request", entry_context: config.entryContext, execution_diagnostics: executionDiagnostics },
         }).select("id").single();
         if (error) throw error;
         return { rowId: row.id, sessionId: currentSessionId };
       })();
-      autoProposalRef.current = { side, stake: amount };
+      autoProposalRef.current = { side, stake: amount, executionDiagnostics };
       autoTradeInFlightRef.current = true;
       socket.send(JSON.stringify({ ...request, req_id: AUTO_PROPOSAL_REQ_ID }));
       setExecutionMessage(`Getting a price for ${side === "DIGITEVEN" ? "Even" : "Odd"} · ${amount.toFixed(2)} ${currentAccount.currency}.`);
@@ -611,13 +640,15 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     sessionUserIdRef.current = "";
     sessionCreationPromiseRef.current = null;
     lastPersistedBalanceRef.current = null;
+    entrySignalSnapshotRef.current = null;
+    lastSettlementSnapshotRef.current = null;
     autoConfigRef.current = {
       baseStake: amount, secondStake: secondAmount, currentStake: amount, maxConsecutiveLosses: lossLimit, duration, mode, side: tradeSide,
       // Strategy RUN may begin before the initial 1,000-tick analysis is ready.
       // Lock the first valid direction later, before allowing any purchase.
       strategySide: mode === "strategy" ? strategyDirection : null,
       strategyEntryTriggered: false,
-      strategyLastTickEpoch: strategyTickEpoch,
+      strategyLastTickSequence: strategyTickSequence,
       entryContext: null,
       targetProfit: parsedTarget, stopLoss: parsedStop, symbol, burstEnabled,
     };
@@ -682,22 +713,23 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     if (!config.strategySide) {
       if (!strategyDirection) return;
       config.strategySide = strategyDirection;
-      config.strategyLastTickEpoch = strategyTickEpoch;
+      config.strategyLastTickSequence = strategyTickSequence;
       setExecutionMessage(`Strategy direction locked: ${strategyDirection === "DIGITEVEN" ? "EVEN" : "ODD"}. Waiting for the entry pattern.`);
       return;
     }
 
-    if (strategyTickEpoch <= config.strategyLastTickEpoch) return;
-    config.strategyLastTickEpoch = strategyTickEpoch;
+    if (strategyTickSequence <= config.strategyLastTickSequence) return;
+    config.strategyLastTickSequence = strategyTickSequence;
     if (strategyEntrySignal !== config.strategySide) return;
     config.entryContext = strategyEntryContext;
+    entrySignalSnapshotRef.current = currentTickSnapshotRef.current;
 
     // The first qualifying pattern starts the sequence. Later trades are
     // submitted directly after settlement and do not need another pattern.
     config.strategyEntryTriggered = true;
     setExecutionMessage(`Entry confirmed. Starting continuous ${config.strategySide === "DIGITEVEN" ? "EVEN" : "ODD"} trading.`);
     requestAutomaticProposalRef.current(config.strategySide, config.currentStake);
-  }, [strategyDirection, strategyEntrySignal, strategyTickEpoch, strategyEntryContext, autoRunning, autoPaused]);
+  }, [strategyDirection, strategyEntrySignal, strategyTickEpoch, strategyTickSequence, strategyEntryContext, autoRunning, autoPaused]);
   async function settleContract(contract: Record<string, unknown>) {
     const contractId = String(contract.contract_id ?? "");
     if (!contractId || settledContractsRef.current.has(contractId)) return;
@@ -712,6 +744,13 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       : contract.status === "lost" || Number(contract.is_lost) === 1 ? "lost"
       : contract.status === "sold" ? "sold" : "expired";
     const settledAt = new Date().toISOString();
+    const settlementTick = currentTickSnapshotRef.current;
+    const executionDiagnostics: ExecutionDiagnostics | null = tracked?.executionDiagnostics ? {
+      ...tracked.executionDiagnostics,
+      settlementAt: settledAt,
+      settlementTick,
+    } : null;
+    lastSettlementSnapshotRef.current = settlementTick;
     const settlementSessionId = tracked?.sessionId ?? sessionIdRef.current;
     const settlementUserId = sessionUserIdRef.current;
     const settlementPromise = (async () => {
@@ -720,7 +759,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
         status, payout: Number.isFinite(payout) ? payout : null, profit: Number.isFinite(profit) ? profit : null,
         entry_tick: contract.entry_spot == null ? null : String(contract.entry_spot),
         exit_tick: contract.exit_spot == null ? null : String(contract.exit_spot),
-        settled_at: settledAt, details: { settlement: contract, entry_context: tracked?.entryContext ?? null },
+        settled_at: settledAt, details: { settlement: contract, entry_context: tracked?.entryContext ?? null, execution_diagnostics: executionDiagnostics },
       }).eq("id", rowId);
       if (error) throw error;
       const userId = settlementUserId || (await supabase.auth.getUser()).data.user?.id;
@@ -825,7 +864,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
           side: pending.contract_type as DigitContractType, proposalId, price, stake: Number(pending.stake),
           currency: String(pending.currency), symbol: String(pending.underlying_symbol), sentAt,
           rowId: pending.id, sessionId: pending.session_id, automated: false,
-          entryContext: (details.entry_context as EntryContext | null) ?? null,
+          entryContext: (details.entry_context as EntryContext | null) ?? null, executionDiagnostics: (details.execution_diagnostics as ExecutionDiagnostics | null) ?? null,
         };
         contractRowRef.current = pending.id;
         sessionIdRef.current = pending.session_id;
@@ -857,7 +896,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       }
       const side: DigitContractType = open.contract_type === "DIGITODD" ? "DIGITODD" : "DIGITEVEN";
       const trackedTrade = { automated: false, stake: Number(open.stake), side };
-      openTradesRef.current.set(String(contractId), { rowId: open.id, sessionId: open.session_id, trade: trackedTrade, subscriptionId: null, entryContext: ((open.details ?? {}) as Record<string, unknown>).entry_context as EntryContext | null ?? null });
+      openTradesRef.current.set(String(contractId), { rowId: open.id, sessionId: open.session_id, trade: trackedTrade, subscriptionId: null, entryContext: ((open.details ?? {}) as Record<string, unknown>).entry_context as EntryContext | null ?? null, executionDiagnostics: ((open.details ?? {}) as Record<string, unknown>).execution_diagnostics as ExecutionDiagnostics | null ?? null });
       sessionIdRef.current = open.session_id;
       socketRef.current?.send(JSON.stringify({ ...buildOpenContractSubscription(contractId), req_id: OPEN_CONTRACT_REQ_ID }));
     }
@@ -1112,6 +1151,11 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
             } else {
               autoProposalRef.current = null;
               const quote = { id: String(proposal.id), askPrice, payout, receivedAt: Date.now() };
+              const proposalDiagnostics: ExecutionDiagnostics = {
+                ...expected.executionDiagnostics,
+                proposalReceivedAt: new Date().toISOString(),
+                proposalResponseTick: currentTickSnapshotRef.current,
+              };
               void (async () => {
                 // Settlement persistence runs independently. Do not hold up the next
                 // valid purchase while the previous result is being written to the database.
@@ -1119,7 +1163,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
                   autoTradeInFlightRef.current = false;
                   return;
                 }
-                await submitPurchase(expected.side, quote, expected.stake, true);
+                await submitPurchase(expected.side, quote, expected.stake, true, proposalDiagnostics);
               })().catch((error) => {
                 autoTradeInFlightRef.current = false;
                 void finishAutomaticRun(error instanceof Error ? error.message : "Could not prepare the next trade.", "error");
