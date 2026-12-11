@@ -174,6 +174,12 @@ export function EvenOddHistoricalPerformance() {
   }), [enriched]);
   const marketGroups = useMemo(() => groupRows(enriched, (item) => item.market), [enriched]);
   const overall = useMemo(() => summarizeHistoricalPerformance(enriched.map((item) => item.outcome)), [enriched]);
+  // All settled contracts are shown separately from first-entry attribution so the headline win/loss rate cannot hide follow-on trade outcomes.
+  const allSettled = useMemo(() => summarizeHistoricalPerformance(rows.flatMap((row) => {
+    const profit = Number(row.profit);
+    return Number.isFinite(profit) ? [{ profit, won: row.status === "won", buyPrice: Number(row.buy_price ?? row.stake), payout: Number(row.payout) }] : [];
+  })), [rows]);
+  const allSettledLossRate = allSettled.sampleSize ? allSettled.losses / allSettled.sampleSize : null;
   const currencies = useMemo(() => [...new Set(enriched.map((item) => item.currency))], [enriched]);
   const patternCounts = useMemo(() => ({ three: enriched.filter((item) => item.runLength === 3).length, four: enriched.filter((item) => item.runLength === 4).length }), [enriched]);
 
@@ -186,7 +192,19 @@ export function EvenOddHistoricalPerformance() {
     {error && <p role="alert" className="mt-3 text-sm text-rose-700">{error}</p>}
     {loading && <p className="mt-3 text-sm text-[var(--muted)]">Loading all settled Even/Odd history in pages…</p>}
     {!loading && !error && <>
-      <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+      <div className="mt-4 rounded-lg border border-[var(--border)] p-3">
+        <h4 className="text-sm font-semibold">All settled Even/Odd trades</h4>
+        <p className="mt-1 text-xs text-[var(--muted)]">This is the complete win/loss result, including follow-on and burst contracts. It is separate from the first-entry research sample below.</p>
+        <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <div><p className="text-2xl font-bold tabular-nums">{allSettled.sampleSize}</p><p className="text-xs text-[var(--muted)]">Settled trades</p></div>
+          <div><p className="text-2xl font-bold tabular-nums">{formatRate(allSettled.winRate)}</p><p className="text-xs text-[var(--muted)]">Win rate · {allSettled.wins} wins</p></div>
+          <div><p className="text-2xl font-bold tabular-nums">{formatRate(allSettledLossRate)}</p><p className="text-xs text-[var(--muted)]">Loss rate · {allSettled.losses} losses</p></div>
+          <div><p className="text-2xl font-bold tabular-nums">{formatRate(allSettled.winRate !== null && allSettledLossRate !== null ? allSettled.winRate - allSettledLossRate : null)}</p><p className="text-xs text-[var(--muted)]">Win/loss rate gap</p></div>
+        </div>
+      </div>
+      <h4 className="mt-5 text-sm font-semibold">First-entry research sample</h4>
+      <p className="mt-1 text-xs text-[var(--muted)]">Only the first confirmed contract after a qualifying 3/4-bit pattern is included in this section; follow-on and burst trades are excluded.</p>
+      <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
         <div className="rounded-lg border border-[var(--border)] p-3"><p className="text-2xl font-bold tabular-nums">{overall.sampleSize}</p><p className="text-xs text-[var(--muted)]">Qualifying entries</p></div>
         <div className="rounded-lg border border-[var(--border)] p-3"><p className="text-2xl font-bold tabular-nums">{formatRate(overall.winRate)}</p><p className="text-xs text-[var(--muted)]">Win rate · {overall.wins}W / {overall.losses}L</p></div>
         <div className="rounded-lg border border-[var(--border)] p-3"><p className="text-2xl font-bold tabular-nums">{patternCounts.three} / {patternCounts.four}</p><p className="text-xs text-[var(--muted)]">3-bit / 4-bit entries</p></div>
