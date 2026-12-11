@@ -117,7 +117,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
   const stopAutomaticRunRef = useRef<() => Promise<void>>(async () => {});
   const requestAutomaticProposalRef = useRef<(side: DigitContractType, amount: number) => void>(() => {});
   const currentTickSnapshotRef = useRef<TickDiagnosticSnapshot>({ sequence: strategyTickSequence, epoch: strategyTickEpoch, digit: strategyLatestDigit, sampledAt: new Date().toISOString() });
-  currentTickSnapshotRef.current = { sequence: strategyTickSequence, epoch: strategyTickEpoch, digit: strategyLatestDigit, observedAt: new Date().toISOString() };
+  currentTickSnapshotRef.current = { sequence: strategyTickSequence, epoch: strategyTickEpoch, digit: strategyLatestDigit, sampledAt: new Date().toISOString() };
   const entrySignalSnapshotRef = useRef<TickDiagnosticSnapshot | null>(null);
   const lastSettlementSnapshotRef = useRef<TickDiagnosticSnapshot | null>(null);
 
