@@ -1017,7 +1017,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
         }
         if (autoPausedRef.current) setExecutionMessage("Trade " + status + ". Automation is paused.");
         else if (autoRunningRef.current && config.everyTickEnabled) {
-          if (config.everyTickCycleTicks >= 15 && openTradesRef.current.size === 0 && !pendingBuyRef.current && !autoTradeInFlightRef.current) {
+          if (config.everyTickCycleTicks >= 15 && openTradesRef.current.size === 0 && !pendingBuyRef.current && !autoTradeInFlightRef.current && everyTickProposalsRef.current.size === 0 && everyTickRowsRef.current.size === 0 && everyTickBuysRef.current.size === 0) {
             setExecutionMessage("All contracts in this 15-tick cycle have settled. Waiting for a fresh 3/4 entry.");
           }
         } else if (autoRunningRef.current && openTradesRef.current.size === 0 && burstRemainingRef.current === 0 && !pendingBuyRef.current && !autoTradeInFlightRef.current) {
