@@ -945,7 +945,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     const oppositePercentageLeading = lockedPercent50 !== null && oppositePercent50 !== null && oppositePercent50 > lockedPercent50;
     const momentumReversalCandidate = shortMomentumOpposite && longMomentumOpposite && parityTrendOpposite && oppositePercentageLeading;
     const extremeImbalanceCandidate = touchCount >= 7 && momentumReversalCandidate;
-    const warningNow = (touchCount >= 4 && touchCount <= 6) || extremeImbalanceCandidate ||
+    const warningNow = touchCount >= 4 || extremeImbalanceCandidate ||
       (shortMomentumOpposite && (longMomentumOpposite || parityTrendOpposite));
 
     if (warningNow) {
