@@ -30,7 +30,7 @@ type ExecutionDiagnostics = { entrySignal: TickDiagnosticSnapshot | null; propos
 type PendingBuy = { side: DigitContractType; proposalId: string; price: number; stake: number; currency: string; symbol: string; sentAt: number; rowId: string; sessionId: string; automated: boolean; everyTick?: boolean; entryContext: EntryContext | null; executionDiagnostics: ExecutionDiagnostics | null };
 type RunCommand = { id: number; action: "start" | "stop" | "pause" | "resume" };
 type ExecutionUiState = { started: boolean; running: boolean; paused: boolean; contractOpen: boolean; ticks: number | null; duration: number; result: "won" | "lost" | null };
-type RunConfig = { baseStake: number; secondStake: number; currentStake: number; maxConsecutiveLosses: number; duration: number; mode: "run" | "strategy"; side: DigitContractType; strategySide: DigitContractType | null; strategyEntryTriggered: boolean; strategyLastTickSequence: number; entryContext: EntryContext | null; targetProfit: number | null; stopLoss: number | null; symbol: string; burstEnabled: boolean; everyTickEnabled: boolean; everyTickCycleTicks: number; directionWarningActive: boolean; directionConfirmTicks: number };
+type RunConfig = { baseStake: number; secondStake: number; currentStake: number; maxConsecutiveLosses: number; duration: number; mode: "run" | "strategy"; side: DigitContractType; strategySide: DigitContractType | null; strategyEntryTriggered: boolean; strategyLastTickSequence: number; entryContext: EntryContext | null; targetProfit: number | null; stopLoss: number | null; symbol: string; burstEnabled: boolean; everyTickEnabled: boolean; everyTickCycleTicks: number; directionWarningActive: boolean; directionConfirmTicks: number; lockedSideTouchCount: number };
 type AutoProposal = { side: DigitContractType; stake: number; executionDiagnostics: ExecutionDiagnostics };
 type TrackedDigitTrade = { rowId: string; sessionId: string; trade: { automated: boolean; stake: number; side: DigitContractType }; subscriptionId: string | null; entryContext: EntryContext | null; executionDiagnostics: ExecutionDiagnostics | null };
 type ConnectionStatus = "connected" | "connecting" | "error" | "disconnected";
@@ -843,6 +843,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       strategyLastTickSequence: strategyTickSequence,
       directionWarningActive: false,
       directionConfirmTicks: 0,
+      lockedSideTouchCount: 0,
       entryContext: null,
       targetProfit: parsedTarget, stopLoss: parsedStop, symbol, burstEnabled, everyTickEnabled, everyTickCycleTicks: 0,
     };
@@ -921,77 +922,70 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     if (strategyTickSequence <= config.strategyLastTickSequence) return;
     config.strategyLastTickSequence = strategyTickSequence;
 
-    // Early direction protection: warn on a short-window shift while the
-    // longer window is no longer supporting the locked side. Confirm a flip
-    // only after both momentum windows and the parity trend agree for two ticks.
+    // Centralized direction guard:
+    // - 0-3 consecutive ticks on the locked side: normal operation.
+    // - 4-6: caution; pause new purchases.
+    // - 7+: extreme-imbalance candidate; never flip sides from momentum alone.
+    // A true reversal also needs candle confirmation. The current E/O feed
+    // contains ticks only, so automatic side changes are deliberately blocked
+    // until a real candle feed is wired into this manager.
     const marketContext = strategyMarketContextRef.current;
     const lockedMomentum = config.strategySide === "DIGITEVEN" ? "EVEN" : "ODD";
     const oppositeSide: DigitContractType = config.strategySide === "DIGITEVEN" ? "DIGITODD" : "DIGITEVEN";
     const oppositeMomentum = oppositeSide === "DIGITEVEN" ? "EVEN" : "ODD";
+    const latestMatchesLocked = strategyLatestDigit !== null &&
+      (strategyLatestDigit % 2 === 0) === (config.strategySide === "DIGITEVEN");
+    config.lockedSideTouchCount = latestMatchesLocked ? config.lockedSideTouchCount + 1 : 0;
+    const touchCount = config.lockedSideTouchCount;
     const shortMomentumOpposite = marketContext.momentum10 === oppositeMomentum;
     const longMomentumOpposite = marketContext.momentum50 === oppositeMomentum;
-    const longWindowNoLongerSupportsLock = marketContext.momentum50 !== lockedMomentum;
     const parityTrendOpposite = marketContext.parityTrend === oppositeSide;
-    const warningNow = shortMomentumOpposite && (longWindowNoLongerSupportsLock || parityTrendOpposite);
     const lockedPercent50 = config.strategySide === "DIGITEVEN" ? marketContext.evenPercent50 : marketContext.oddPercent50;
     const oppositePercent50 = config.strategySide === "DIGITEVEN" ? marketContext.oddPercent50 : marketContext.evenPercent50;
     const oppositePercentageLeading = lockedPercent50 !== null && oppositePercent50 !== null && oppositePercent50 > lockedPercent50;
-    const confirmedShiftNow = shortMomentumOpposite && longMomentumOpposite && parityTrendOpposite && oppositePercentageLeading;
+    const momentumReversalCandidate = shortMomentumOpposite && longMomentumOpposite && parityTrendOpposite && oppositePercentageLeading;
+    const extremeImbalanceCandidate = touchCount >= 7 && momentumReversalCandidate;
+    const warningNow = touchCount >= 4 || extremeImbalanceCandidate ||
+      (shortMomentumOpposite && (longMomentumOpposite || parityTrendOpposite));
 
     if (warningNow) {
       if (!config.directionWarningActive) {
         config.directionWarningActive = true;
         void recordStrategyEvent(
           "direction_warning_started",
-          `Early direction warning: ${oppositeMomentum} emerging against locked ${lockedMomentum}; new purchases paused.`,
+          `Direction guard paused new purchases: ${touchCount} consecutive locked-side touches; locked ${lockedMomentum}, opposite ${oppositeMomentum}.`,
           oppositeSide,
-          { locked_side: config.strategySide, opposite_side: oppositeSide, warning_conditions: { shortMomentumOpposite, longWindowNoLongerSupportsLock, parityTrendOpposite, warningNow }, direction_confirm_ticks: config.directionConfirmTicks },
+          { locked_side: config.strategySide, opposite_side: oppositeSide, touch_count: touchCount, warning_conditions: { shortMomentumOpposite, longMomentumOpposite, parityTrendOpposite, oppositePercentageLeading, extremeImbalanceCandidate } },
         );
-        setExecutionMessage(`EARLY DIRECTION WARNING: ${oppositeMomentum} momentum is emerging against the locked ${lockedMomentum} side. New purchases are paused; open contracts will settle.`);
+      }
+      if (touchCount >= 7) {
+        if (touchCount === 7 && momentumReversalCandidate) {
+          void recordStrategyEvent(
+            "direction_shift_candidate",
+            `Extreme imbalance candidate for ${oppositeMomentum}; waiting for candle confirmation before any side change.`,
+            oppositeSide,
+            { locked_side: config.strategySide, opposite_side: oppositeSide, touch_count: touchCount, momentum_10: marketContext.momentum10, momentum_50: marketContext.momentum50, parity_trend: marketContext.parityTrend, locked_percent_50: lockedPercent50, opposite_percent_50: oppositePercent50, candle_confirmation: "unavailable_tick_feed_only" },
+          );
+        }
+        setExecutionMessage(`EXTREME IMBALANCE: ${touchCount} consecutive ${lockedMomentum} touches. New purchases paused. A side change is blocked until opposite momentum and candle behaviour are both confirmed.`);
+      } else {
+        setExecutionMessage(`DIRECTION CAUTION: ${touchCount} consecutive ${lockedMomentum} touches or opposing momentum. New purchases paused; monitoring for a valid recovery or reversal.`);
       }
     } else if (config.directionWarningActive) {
       config.directionWarningActive = false;
       config.directionConfirmTicks = 0;
       void recordStrategyEvent(
         "direction_warning_cleared",
-        `Direction warning cleared; continuing locked ${lockedMomentum} side.`,
+        `Direction caution cleared; continuing locked ${lockedMomentum} side.`,
         config.strategySide,
-        { locked_side: config.strategySide, warning_conditions: { shortMomentumOpposite, longWindowNoLongerSupportsLock, parityTrendOpposite, warningNow } },
+        { locked_side: config.strategySide, touch_count: touchCount, momentum_10: marketContext.momentum10, momentum_50: marketContext.momentum50, parity_trend: marketContext.parityTrend },
       );
-      setExecutionMessage(`Direction warning cleared. Continuing the locked ${lockedMomentum} strategy.`);
+      setExecutionMessage(`Direction caution cleared. Continuing the locked ${lockedMomentum} strategy.`);
     }
 
-    config.directionConfirmTicks = confirmedShiftNow ? config.directionConfirmTicks + 1 : 0;
-    if (config.directionConfirmTicks >= 2) {
-      const previousSide = config.strategySide;
-      config.strategySide = oppositeSide;
-      void recordStrategyEvent(
-        "direction_shift_confirmed",
-        `Direction shifted from ${previousSide} to ${oppositeSide} after two consecutive confirmation ticks.`,
-        oppositeSide,
-        {
-          previous_side: previousSide,
-          new_side: oppositeSide,
-          confirmation_ticks: config.directionConfirmTicks,
-          confirmation_conditions: { shortMomentumOpposite, longMomentumOpposite, parityTrendOpposite, oppositePercentageLeading },
-          locked_percent_50: lockedPercent50,
-          opposite_percent_50: oppositePercent50,
-          momentum_10: marketContext.momentum10,
-          momentum_50: marketContext.momentum50,
-          parity_trend: marketContext.parityTrend,
-          note: "This current early-direction rule does not evaluate a 7+ consecutive-touch threshold or candle behaviour.",
-        },
-      );
-      config.strategyEntryTriggered = false;
-      config.everyTickCycleTicks = 0;
-      config.entryContext = null;
-      config.directionWarningActive = false;
-      config.directionConfirmTicks = 0;
-      setEveryTickProgress(0);
-      setExecutionMessage(`DIRECTION SHIFT CONFIRMED: ${oppositeMomentum} now leads both momentum windows and parity trend. Direction changed; waiting for a fresh 3/4 opposite-parity entry. Existing contracts remain open until settlement.`);
-      return;
-    }
-
+    // Deliberately no automatic side flip here: this market hook currently
+    // supplies ticks, not candle OHLC. Momentum-only flips caused conflicting
+    // directions in the previous implementation.
     // Do not send any more purchases while the early warning is active.
     if (config.directionWarningActive) return;
 
