@@ -312,7 +312,9 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
         session_id: sessionIdRef.current || null,
         event_type: eventType,
         message,
-        signal_side: signalSide ?? null,
+        // strategy_events.signal_side is constrained to lowercase "even" | "odd".
+        // Contract types use DIGITEVEN / DIGITODD, so normalize before insert.
+        signal_side: signalSide === "DIGITEVEN" ? "even" : signalSide === "DIGITODD" ? "odd" : null,
         tick_window: 1000,
         strategy_type: "even_odd",
         event_data: {
@@ -322,9 +324,14 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
           ...eventData,
         },
       });
-      if (error) console.error("Could not persist strategy event:", error.message);
+      if (error) {
+        console.error("Could not persist strategy event:", error.message);
+        setExecutionMessage(`Strategy audit logging failed: ${error.message}`);
+      }
     } catch (error) {
+      const message = error instanceof Error ? error.message : "Unknown database error";
       console.error("Could not persist strategy event:", error);
+      setExecutionMessage(`Strategy audit logging failed: ${message}`);
     }
   }
 
