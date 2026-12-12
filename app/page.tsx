@@ -63,12 +63,37 @@ export default function Home() {
   const showLoginError = useCallback((message: string) => setLoginError(message), []);
   const market = useDerivMarket();
   const volatilityScanner = useVolatilityScanner(autoVolatilityScanEnabled);
+  const marketChallengeRef = useRef<{ symbol: string; evaluations: number } | null>(null);
   useEffect(() => {
-    if (!autoVolatilityScanEnabled || botRunning || executionUi.contractOpen || !volatilityScanner.bestMarket) return;
+    if (!autoVolatilityScanEnabled) {
+      marketChallengeRef.current = null;
+      return;
+    }
+    // Never carry a challenger streak across an active bot/contract boundary.
+    if (botRunning || executionUi.contractOpen) {
+      marketChallengeRef.current = null;
+      return;
+    }
     const best = volatilityScanner.bestMarket;
+    if (!best || best.market.symbol === market.selectedSymbol) {
+      marketChallengeRef.current = null;
+      return;
+    }
     const current = volatilityScanner.results.find((item) => item.market.symbol === market.selectedSymbol);
-    if (best.market.symbol === market.selectedSymbol) return;
-    if (!current || !current.eligible || best.score >= current.score + 8) market.setSelectedSymbol(best.market.symbol);
+    const hasAdvantage = !current || !current.eligible || best.score >= current.score + 8;
+    if (!hasAdvantage) {
+      marketChallengeRef.current = null;
+      return;
+    }
+    // Require the same eligible challenger to retain its 8-point advantage
+    // for three consecutive scanner updates before changing the selected market.
+    const previous = marketChallengeRef.current;
+    const evaluations = previous?.symbol === best.market.symbol ? previous.evaluations + 1 : 1;
+    marketChallengeRef.current = { symbol: best.market.symbol, evaluations };
+    if (evaluations >= 3) {
+      market.setSelectedSymbol(best.market.symbol);
+      marketChallengeRef.current = null;
+    }
   }, [autoVolatilityScanEnabled, botRunning, executionUi.contractOpen, volatilityScanner.bestMarket, volatilityScanner.results, market.selectedSymbol, market.setSelectedSymbol]);
   const total = market.ticks.length;
   const recent50 = useMemo(() => summarizeParityWindow(market.ticks, 50), [market.ticks]);
