@@ -63,7 +63,6 @@ export default function Home() {
   const showLoginError = useCallback((message: string) => setLoginError(message), []);
   const market = useDerivMarket();
   const volatilityScanner = useVolatilityScanner(autoVolatilityScanEnabled);
-  const currentScan = volatilityScanner.results.find((item) => item.market.symbol === market.selectedSymbol);
   useEffect(() => {
     if (!autoVolatilityScanEnabled || botRunning || !volatilityScanner.bestMarket) return;
     const best = volatilityScanner.bestMarket;
