@@ -119,7 +119,7 @@ export function useVolatilityScanner(enabled: boolean) {
           return;
         }
         if (msgType === "tick" && message.tick) {
-          const tick = message.tick as { quote?: unknown; epoch?: unknown; pip_size?: number };
+          const tick = message.tick as { quote?: unknown; epoch?: unknown; pip_size?: number; symbol?: string };
           const echoed = message.echo_req as { ticks?: string; ticks_history?: string } | undefined;
           // A live tick following a ticks_history subscription may be echoed as ticks_history.
           const symbol = String(tick.symbol ?? echoed?.ticks ?? echoed?.ticks_history ?? "");
