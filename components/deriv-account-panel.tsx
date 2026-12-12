@@ -28,7 +28,7 @@ type ExecutionDiagnostics = { entrySignal: TickDiagnosticSnapshot | null; propos
 type PendingBuy = { side: DigitContractType; proposalId: string; price: number; stake: number; currency: string; symbol: string; sentAt: number; rowId: string; sessionId: string; automated: boolean; entryContext: EntryContext | null; executionDiagnostics: ExecutionDiagnostics | null };
 type RunCommand = { id: number; action: "start" | "stop" | "pause" | "resume" };
 type ExecutionUiState = { started: boolean; running: boolean; paused: boolean; contractOpen: boolean; ticks: number | null; duration: number; result: "won" | "lost" | null };
-type RunConfig = { baseStake: number; secondStake: number; currentStake: number; maxConsecutiveLosses: number; duration: number; mode: "run" | "strategy"; side: DigitContractType; strategySide: DigitContractType | null; strategyEntryTriggered: boolean; strategyLastTickSequence: number; entryContext: EntryContext | null; targetProfit: number | null; stopLoss: number | null; symbol: string; burstEnabled: boolean };
+type RunConfig = { baseStake: number; secondStake: number; currentStake: number; maxConsecutiveLosses: number; duration: number; mode: "run" | "strategy"; side: DigitContractType; strategySide: DigitContractType | null; strategyEntryTriggered: boolean; strategyLastTickSequence: number; entryContext: EntryContext | null; targetProfit: number | null; stopLoss: number | null; symbol: string; burstEnabled: boolean; everyTickEnabled: boolean; everyTickCycleTicks: number };
 type AutoProposal = { side: DigitContractType; stake: number; executionDiagnostics: ExecutionDiagnostics };
 type TrackedDigitTrade = { rowId: string; sessionId: string; trade: { automated: boolean; stake: number; side: DigitContractType }; subscriptionId: string | null; entryContext: EntryContext | null; executionDiagnostics: ExecutionDiagnostics | null };
 type ConnectionStatus = "connected" | "connecting" | "error" | "disconnected";
@@ -42,6 +42,7 @@ type Props = {
   durationTicks: string;
   mode: "run" | "strategy";
   burstEnabled: boolean;
+  everyTickEnabled: boolean;
   tradeSide: DigitContractType;
   strategyDirection: DigitContractType | null;
   strategyEntrySignal: DigitContractType | null;
@@ -65,7 +66,7 @@ function accountTypeLabel(accountType: string): "Demo" | "Real" {
   return accountType.toLowerCase().includes("real") ? "Real" : "Demo";
 }
 
-export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses, targetProfit, stopLoss, durationTicks, mode, burstEnabled, tradeSide, strategyDirection, strategyEntrySignal, strategyTickEpoch, strategyTickSequence, strategyLatestDigit, strategyEntryContext, strategyTickSnapshotRef, strategyMarketContextRef, runCommand, onRunStateChange, onExecutionUiStateChange, onConnectionStatusChange, onLoginStateChange, onChooseAccountRequired, onLoginError, onBalanceChange }: Props) {
+export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses, targetProfit, stopLoss, durationTicks, mode, burstEnabled, everyTickEnabled, tradeSide, strategyEntrySignal, strategyTickEpoch, strategyTickSequence, strategyLatestDigit, strategyEntryContext, strategyTickSnapshotRef, strategyMarketContextRef, runCommand, onRunStateChange, onExecutionUiStateChange, onConnectionStatusChange, onLoginStateChange, onChooseAccountRequired, onLoginError, onBalanceChange }: Props) {
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [accountId, setAccountId] = useState("");
   const derivAppIdRef = useRef("");
@@ -109,6 +110,8 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
   const openTradesRef = useRef(new Map<string, TrackedDigitTrade>());
   const burstRemainingRef = useRef(0);
   const burstStakeRef = useRef(0.35);
+  const sharedRequestTimesRef = useRef<number[]>([]);
+  const [everyTickProgress, setEveryTickProgress] = useState(0);
   const statementTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const balanceRef = useRef<number | null>(null);
   const lastPersistedBalanceRef = useRef<number | null>(null);
@@ -135,6 +138,15 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
   useEffect(() => {
     onExecutionUiStateChange({ started: hasStartedRun, running: autoRunning, paused: autoPaused, contractOpen: Boolean(activeContractId), ticks: executionProgress.ticks, duration: executionProgress.duration, result: executionProgress.result });
   }, [hasStartedRun, autoRunning, autoPaused, activeContractId, executionProgress, onExecutionUiStateChange]);
+
+  function reserveSharedRequestBudget(count = 1): boolean {
+    const now = Date.now();
+    sharedRequestTimesRef.current = sharedRequestTimesRef.current.filter((sentAt) => now - sentAt < 60_000);
+    // Keep a 20-request reserve below the documented shared Deriv bucket.
+    if (sharedRequestTimesRef.current.length + count > 60) return false;
+    for (let index = 0; index < count; index += 1) sharedRequestTimesRef.current.push(now);
+    return true;
+  }
 
   function setAutomaticRunning(running: boolean) {
     autoRunningRef.current = running;
@@ -240,6 +252,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       const common = { amount, currency: selected.currency, underlyingSymbol: symbol, duration };
       const even = buildDigitProposal({ ...common, contractType: "DIGITEVEN" });
       const odd = buildDigitProposal({ ...common, contractType: "DIGITODD" });
+      if (!reserveSharedRequestBudget(2)) { setProposalError("Deriv request safety limit reached. Wait for capacity to recover."); return; }
       setQuotes({}); setProposalError(""); setRequestingQuotes(true);
       socket.send(JSON.stringify({ ...even, req_id: EVEN_PROPOSAL_REQ_ID }));
       socket.send(JSON.stringify({ ...odd, req_id: ODD_PROPOSAL_REQ_ID }));
@@ -340,7 +353,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     openTradesRef.current.set(contractId, { rowId: pending.rowId, sessionId: pending.sessionId, trade: trackedTrade, subscriptionId: null, entryContext: pending.entryContext, executionDiagnostics: confirmedDiagnostics });
     setExecutionProgress({ ticks: 0, duration: autoConfigRef.current?.duration ?? Number(durationTicks), result: null });
     setExecutionBusy(false); setActiveContractId(Array.from(openTradesRef.current.keys()).join(", "));
-    setExecutionMessage(pending.automated && autoConfigRef.current?.burstEnabled ? `Burst purchase confirmed (${openTradesRef.current.size} open).` : "Trade placed. Waiting for the result.");
+    setExecutionMessage(pending.automated && autoConfigRef.current?.everyTickEnabled ? `Every Tick purchase confirmed (${openTradesRef.current.size} open).` : pending.automated && autoConfigRef.current?.burstEnabled ? `Burst purchase confirmed (${openTradesRef.current.size} open).` : "Trade placed. Waiting for the result.");
     const socket = socketRef.current;
     if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ ...buildOpenContractSubscription(Number(contractId)), req_id: OPEN_CONTRACT_REQ_ID }));
     if (pending.automated) {
@@ -374,7 +387,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       setExecutionMessage("Stop the bot before placing a manual trade.");
       return;
     }
-    if (executionBusy || pendingBuyRef.current || (activeContractRef.current && !(automated && autoConfigRef.current?.burstEnabled))) {
+    if (executionBusy || pendingBuyRef.current || (activeContractRef.current && !(automated && (autoConfigRef.current?.burstEnabled || autoConfigRef.current?.everyTickEnabled)))) {
       if (!automated) setExecutionMessage("Wait for this trade to finish before placing another.");
       return;
     }
@@ -450,6 +463,13 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
         if (automated && autoRunningRef.current) void finishAutomaticRun("Connection lost before purchase.", "error");
         return;
       }
+      if (!reserveSharedRequestBudget(2)) {
+        await createSupabaseClient().from("trading_contracts").update({ status: "error", details: { purchase_skipped: "Deriv rolling request safety budget exhausted before buy." } }).eq("id", rowId).eq("status", "pending");
+        setExecutionBusy(false);
+        autoTradeInFlightRef.current = false;
+        setExecutionMessage("Deriv request safety limit reached (60 per rolling minute). This tick was skipped; waiting for the next tick.");
+        return;
+      }
       buyGuardRef.current.begin();
       const buyRequestTick = currentTickSnapshotRef.current;
       const marketContextAtPurchase = automated ? strategyMarketContextRef.current : null;
@@ -490,12 +510,15 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     // One proposal, purchase, or open contract at a time. Strategy supplies its
     // once-locked side again immediately after each confirmed settlement.
     if (!autoRunningRef.current || autoPausedRef.current || !config || autoTradeInFlightRef.current ||
-      pendingBuyRef.current || (activeContractRef.current && !config.burstEnabled)) return;
+      pendingBuyRef.current || (activeContractRef.current && !config.burstEnabled && !config.everyTickEnabled)) return;
     if (!socket || socket.readyState !== WebSocket.OPEN || socketAccountIdRef.current !== accountIdRef.current) {
       void finishAutomaticRun("Connection lost.", "error");
       return;
     }
-    const plannedExposure = amount * (config.burstEnabled ? Math.max(1, burstRemainingRef.current) : 1);
+    const openExposure = Array.from(openTradesRef.current.values()).reduce((sum, trade) => sum + trade.trade.stake, 0);
+    const pendingExposure = pendingBuyRef.current?.stake ?? 0;
+    const plannedExposure = config.everyTickEnabled ? openExposure + pendingExposure + amount
+      : amount * (config.burstEnabled ? Math.max(1, burstRemainingRef.current) : 1);
     if (balanceRef.current === null || plannedExposure > balanceRef.current) {
       setExecutionMessage("The next stake exceeds the selected account's live balance. Automation stopped.");
       void finishAutomaticRun("Next stake exceeds live account balance.");
@@ -595,6 +618,11 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     setAutoPaused(false);
     setExecutionMessage("Automation resumed.");
     const config = autoConfigRef.current;
+    if (config?.everyTickEnabled) {
+      config.strategyLastTickSequence = currentTickSnapshotRef.current.sequence;
+      setExecutionMessage("Every Tick resumed. Waiting for the next tick opportunity in the current cycle.");
+      return;
+    }
     if (config && !pendingBuyRef.current && !autoTradeInFlightRef.current && openTradesRef.current.size === 0) {
       const nextSide = config.mode === "strategy" ? (config.strategyEntryTriggered ? config.strategySide : null) : config.side;
       if (nextSide) {
@@ -645,13 +673,17 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       setExecutionMessage(`Even and Odd trades aren't available for ${duration} ticks on this market.`);
       return;
     }
-    const requiredStartBalance = amount * (burstEnabled ? 3 : 1);
+    if (everyTickEnabled && mode !== "strategy") {
+      setExecutionMessage("EVERY TICK is available only in Strategy mode because each cycle must begin with a fresh 3/4 entry.");
+      return;
+    }
+    const requiredStartBalance = everyTickEnabled ? Math.max(amount, secondAmount) * 15 : amount * (burstEnabled ? 3 : 1);
     if (balanceRef.current === null || requiredStartBalance > balanceRef.current) {
-      setExecutionMessage(burstEnabled ? "Your balance must cover all 3 contracts in the burst." : "Your stake is higher than your current balance.");
+      setExecutionMessage(everyTickEnabled ? "Your balance must cover up to 15 open contracts at the larger configured stake." : burstEnabled ? "Your balance must cover all 3 contracts in the burst." : "Your stake is higher than your current balance.");
       return;
     }
     const realAccount = currentAccount.account_type.toLowerCase().includes("real");
-    const confirmation = `Start automatic ${mode === "run" ? "RUN" : "Strategy"} trading on ${realAccount ? "REAL" : "demo"} account ${currentAccount.account_id}?\n\n${realAccount ? "REAL MONEY WILL BE TRADED. " : ""}Stake 1: ${amount} ${currentAccount.currency}\nStake 2 after one loss: ${secondAmount} ${currentAccount.currency}\nStop after: ${lossLimit} consecutive loss(es)\nDuration: ${duration} tick(s)\nMarket: ${symbol}\nBurst buying: ${burstEnabled ? "ON · 3 contracts per signal (up to " + requiredStartBalance.toFixed(2) + " " + currentAccount.currency + ")" : "OFF · one contract at a time"}\n\nNo confirmation will be requested for each trade.`;
+    const confirmation = `Start automatic ${mode === "run" ? "RUN" : "Strategy"} trading on ${realAccount ? "REAL" : "demo"} account ${currentAccount.account_id}?\n\n${realAccount ? "REAL MONEY WILL BE TRADED. " : ""}Stake 1: ${amount} ${currentAccount.currency}\nStake 2 after one loss: ${secondAmount} ${currentAccount.currency}\nStop after: ${lossLimit} consecutive loss(es)\nDuration: ${duration} tick(s)\nMarket: ${symbol}\nBurst buying: ${burstEnabled ? "ON · 3 contracts per signal" : "OFF"}\nEvery Tick: ${everyTickEnabled ? "ON · up to 15 tick opportunities per entry cycle; skipped ticks are not queued" : "OFF"}\nMaximum reserved exposure: ${requiredStartBalance.toFixed(2)} ${currentAccount.currency}\n\nNo confirmation will be requested for each trade.`;
     if (!window.confirm(confirmation)) return;
 
     sessionIdRef.current = "";
@@ -668,10 +700,11 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       strategyEntryTriggered: false,
       strategyLastTickSequence: strategyTickSequence,
       entryContext: null,
-      targetProfit: parsedTarget, stopLoss: parsedStop, symbol, burstEnabled,
+      targetProfit: parsedTarget, stopLoss: parsedStop, symbol, burstEnabled, everyTickEnabled, everyTickCycleTicks: 0,
     };
     burstRemainingRef.current = burstEnabled ? 3 : 0;
     burstStakeRef.current = amount;
+    setEveryTickProgress(0);
     openTradesRef.current.clear();
     autoProposalRef.current = null;
     autoTradeInFlightRef.current = false;
@@ -724,10 +757,9 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
 
   useEffect(() => {
     const config = autoConfigRef.current;
-    if (!autoRunningRef.current || autoPausedRef.current || config?.mode !== "strategy" || config.strategyEntryTriggered) return;
+    if (!autoRunningRef.current || autoPausedRef.current || config?.mode !== "strategy") return;
 
-    // Lock the initial direction once. Start checking entry patterns only from
-    // ticks arriving after that direction is locked.
+    // Lock the initial direction once. Entry checks begin only on later ticks.
     if (!config.strategySide) {
       if (!strategyDirection) return;
       config.strategySide = strategyDirection;
@@ -738,14 +770,43 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
 
     if (strategyTickSequence <= config.strategyLastTickSequence) return;
     config.strategyLastTickSequence = strategyTickSequence;
+
+    if (config.everyTickEnabled && config.strategyEntryTriggered) {
+      // Each incoming tick consumes one opportunity. Busy requests are not queued.
+      if (config.everyTickCycleTicks >= 15) {
+        if (openTradesRef.current.size === 0 && !pendingBuyRef.current && !autoTradeInFlightRef.current) {
+          config.strategyEntryTriggered = false;
+          config.everyTickCycleTicks = 0;
+          config.entryContext = null;
+          setEveryTickProgress(0);
+          setExecutionMessage("15-tick cycle complete and all contracts settled. Waiting for a fresh 3/4 opposite-parity entry.");
+        }
+        return;
+      }
+      config.everyTickCycleTicks += 1;
+      setEveryTickProgress(config.everyTickCycleTicks);
+      if (config.everyTickCycleTicks === 15) {
+        setExecutionMessage("15/15 tick opportunities used. No more purchases this cycle; waiting for all contracts to settle.");
+      } else if (!autoTradeInFlightRef.current && !pendingBuyRef.current) {
+        requestAutomaticProposalRef.current(config.strategySide, config.currentStake);
+      } else {
+        setExecutionMessage(`Every Tick ${config.everyTickCycleTicks}/15 · previous request unresolved; this tick is skipped, not queued.`);
+      }
+      return;
+    }
+
+    if (config.strategyEntryTriggered) return;
     if (strategyEntrySignal !== config.strategySide) return;
     config.entryContext = strategyEntryContext;
     entrySignalSnapshotRef.current = currentTickSnapshotRef.current;
-
-    // The first qualifying pattern starts the sequence. Later trades are
-    // submitted directly after settlement and do not need another pattern.
     config.strategyEntryTriggered = true;
-    setExecutionMessage(`Entry confirmed. Starting continuous ${config.strategySide === "DIGITEVEN" ? "EVEN" : "ODD"} trading.`);
+    if (config.everyTickEnabled) {
+      config.everyTickCycleTicks = 1;
+      setEveryTickProgress(1);
+      setExecutionMessage(`Entry confirmed. EVERY TICK cycle started · 1/15 · ${config.strategySide === "DIGITEVEN" ? "EVEN" : "ODD"}.`);
+    } else {
+      setExecutionMessage(`Entry confirmed. Starting continuous ${config.strategySide === "DIGITEVEN" ? "EVEN" : "ODD"} trading.`);
+    }
     requestAutomaticProposalRef.current(config.strategySide, config.currentStake);
   }, [strategyDirection, strategyEntrySignal, strategyTickEpoch, strategyTickSequence, strategyEntryContext, autoRunning, autoPaused]);
   async function settleContract(contract: Record<string, unknown>) {
@@ -842,7 +903,11 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
           await finishAutomaticRun("Automation stopped after an unexpected " + status + " settlement.", "error");
         }
         if (autoPausedRef.current) setExecutionMessage("Trade " + status + ". Automation is paused.");
-        else if (autoRunningRef.current && openTradesRef.current.size === 0 && burstRemainingRef.current === 0 && !pendingBuyRef.current && !autoTradeInFlightRef.current) {
+        else if (autoRunningRef.current && config.everyTickEnabled) {
+          if (config.everyTickCycleTicks >= 15 && openTradesRef.current.size === 0 && !pendingBuyRef.current && !autoTradeInFlightRef.current) {
+            setExecutionMessage("All contracts in this 15-tick cycle have settled. Waiting for a fresh 3/4 entry.");
+          }
+        } else if (autoRunningRef.current && openTradesRef.current.size === 0 && burstRemainingRef.current === 0 && !pendingBuyRef.current && !autoTradeInFlightRef.current) {
           const nextSide = config.mode === "strategy" ? config.strategySide : config.side;
           if (!nextSide) await finishAutomaticRun("Strategy direction was not locked.", "error");
           else if (config.burstEnabled) {
@@ -1392,7 +1457,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     <div className="mt-4 rounded-lg border border-amber-400/25 bg-[var(--panel-soft)] p-4">
       <div>
         <h4 className="text-sm font-semibold">Trade</h4>
-        <p className="mt-1 text-xs text-[var(--muted)]">{autoRunning ? (autoPaused ? "Bot paused · open contracts will still be monitored." : autoConfigRef.current?.burstEnabled ? "Bot is running · up to 3 contracts per burst." : "Bot is running · one trade at a time.") : activeContractId ? "Automation stopped · monitoring open contracts." : "Ready for the next trade."}</p>
+        <p className="mt-1 text-xs text-[var(--muted)]">{autoRunning ? (autoPaused ? "Bot paused · open contracts will still be monitored." : autoConfigRef.current?.everyTickEnabled ? `EVERY TICK · ${everyTickProgress}/15 opportunities this cycle.` : autoConfigRef.current?.burstEnabled ? "Bot is running · up to 3 contracts per burst." : "Bot is running · one trade at a time.") : activeContractId ? "Automation stopped · monitoring open contracts." : "Ready for the next trade."}</p>
       </div>
       <div className="mt-3 flex items-center gap-3">
         {!autoRunning ? (
@@ -1433,6 +1498,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
         </button>
       </div>
       {activeContractId && <p className="mt-3 text-xs text-emerald-200">Trade in progress. Waiting for the result.</p>}
+      {autoRunning && autoConfigRef.current?.everyTickEnabled && <p className="mt-2 text-xs font-semibold text-sky-300">EVERY TICK cycle: {everyTickProgress}/15 · rolling Deriv request budget: 60/80 per minute</p>}
       {executionMessage && <p role="status" className="mt-3 text-xs text-[var(--muted)]">{executionMessage}</p>}
       {executionBusy && (executionMessage.toLowerCase().includes("unclear") || executionMessage.toLowerCase().includes("uncertain") || executionMessage.toLowerCase().includes("blocked")) &&
         <button onClick={() => void reconcileUncertainBuy()} className="mt-2 text-xs text-amber-200 underline">Check trade status</button>}
