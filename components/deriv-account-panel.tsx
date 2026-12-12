@@ -999,6 +999,12 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       // Each incoming tick consumes one opportunity. Busy requests are not queued.
       if (config.everyTickCycleTicks >= EVERY_TICK_MAX_OPPORTUNITIES) {
         if (openTradesRef.current.size === 0 && !pendingBuyRef.current && !autoTradeInFlightRef.current && everyTickProposalsRef.current.size === 0 && everyTickRowsRef.current.size === 0 && everyTickBuysRef.current.size === 0) {
+          void recordStrategyEvent(
+            "every_tick_cycle_completed",
+            "Seven tick opportunities completed and all pending/open contracts settled.",
+            config.strategySide,
+            { opportunities: config.everyTickCycleTicks, settled_contracts_in_cycle: "see linked trading_contracts for this session" },
+          );
           config.strategyEntryTriggered = false;
           config.everyTickCycleTicks = 0;
           config.entryContext = null;
