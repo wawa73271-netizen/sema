@@ -91,7 +91,7 @@ export function EvenOddHistoricalPerformance() {
       const all: ContractRow[] = [];
       for (let offset = 0; ; offset += PAGE_SIZE) {
         const { data, error: queryError } = await supabase.from("trading_contracts")
-          .select("profit,status,details,underlying_symbol,currency,stake,buy_price,payout,settled_at")
+          .select("profit,status,contract_type,details,underlying_symbol,currency,stake,buy_price,payout,settled_at")
           .eq("user_id", user.id).eq("strategy_type", "even_odd").in("status", ["won", "lost"])
           .order("settled_at", { ascending: true }).range(offset, offset + PAGE_SIZE - 1);
         if (queryError) throw queryError;
