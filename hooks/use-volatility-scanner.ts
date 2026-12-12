@@ -73,6 +73,7 @@ export function useVolatilityScanner(enabled: boolean) {
     let closed = false;
     let reqId = 50000;
     const requestMarkets = new Map<number, VolatilityMarket>();
+    const marketLookup = new Map<string, VolatilityMarket>();
     const connect = () => {
       if (closed) return;
       setConnection("connecting");
@@ -96,7 +97,9 @@ export function useVolatilityScanner(enabled: boolean) {
         if (msgType === "active_symbols" || message.active_symbols || (message.data as Record<string, unknown> | undefined)?.active_symbols) {
           const found = normalizeMarkets(message).filter((item) => /1s\)/i.test(item.name) || /^1HZ/i.test(item.symbol)).slice(0, 8);
           setMarkets(found);
+          marketLookup.clear();
           for (const market of found) {
+            marketLookup.set(market.symbol, market);
             const id = reqId++;
             requestMarkets.set(id, market);
             current.send(JSON.stringify({ ticks_history: market.symbol, count: 1000, end: "latest", style: "ticks", subscribe: 1, req_id: id }));
@@ -120,7 +123,7 @@ export function useVolatilityScanner(enabled: boolean) {
           const echoed = message.echo_req as { ticks?: string } | undefined;
           const symbol = echoed?.ticks;
           if (!symbol) return;
-          const target = markets.find((item) => item.symbol === symbol) ?? requestMarkets.get(id);
+          const target = marketLookup.get(symbol) ?? requestMarkets.get(id);
           if (!target) return;
           const normalized = normalizeTick(tick.quote, tick.epoch, Number(tick.pip_size ?? target.pipSize));
           if (normalized) setTicksBySymbol((currentTicks) => ({ ...currentTicks, [symbol]: [...(currentTicks[symbol] ?? []), normalized].slice(-1000) }));
