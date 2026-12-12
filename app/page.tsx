@@ -486,6 +486,7 @@ export default function Home() {
               strategyTickSequence={strategyTickSequence}
               strategyLatestDigit={market.latestTick?.digit ?? null}
               strategyEntryContext={strategyEntryContext}
+              strategyTickSnapshotRef={market.tickSnapshotRef}
               runCommand={runCommand}
               onRunStateChange={setBotRunning}
               onExecutionUiStateChange={updateExecutionUi}
