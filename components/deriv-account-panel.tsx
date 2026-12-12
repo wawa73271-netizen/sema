@@ -352,7 +352,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       pendingBuyRef.current = null;
     } else if (requestId !== undefined) {
       everyTickBuysRef.current.delete(requestId);
-      everyTickReservedStakeRef.current.delete(requestId - EVERY_TICK_BUY_REQ_ID_BASE);
+      everyTickReservedStakeRef.current.delete(requestId - 1);
       const timer = everyTickBuyTimersRef.current.get(requestId);
       if (timer) clearTimeout(timer);
       everyTickBuyTimersRef.current.delete(requestId);
@@ -568,7 +568,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
         buyElapsedSinceProposalMs: executionDiagnostics.proposalReceivedAt ? Math.max(0, Date.now() - Date.parse(executionDiagnostics.proposalReceivedAt)) : null,
       },
     };
-    const buyRequestId = EVERY_TICK_BUY_REQ_ID_BASE + requestId;
+    const buyRequestId = requestId + 1;
     everyTickBuysRef.current.set(buyRequestId, pending);
     try { socket.send(JSON.stringify({ ...buildProposalBuy(quote.id, quote.askPrice), req_id: buyRequestId })); }
     catch (error) {
@@ -656,7 +656,8 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
         return { rowId: row.id, sessionId: currentSessionId };
       })();
       if (concurrentEveryTick) {
-        const requestId = nextEveryTickRequestIdRef.current++;
+        const requestId = nextEveryTickRequestIdRef.current;
+        nextEveryTickRequestIdRef.current += 2;
         everyTickRowsRef.current.set(requestId, rowPromise);
         everyTickProposalsRef.current.set(requestId, { side, stake: amount, executionDiagnostics });
         everyTickReservedStakeRef.current.set(requestId, amount);
@@ -1251,7 +1252,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
               const timer = everyTickBuyTimersRef.current.get(data.req_id);
               if (timer) clearTimeout(timer);
               everyTickBuyTimersRef.current.delete(data.req_id);
-              everyTickReservedStakeRef.current.delete(data.req_id - EVERY_TICK_BUY_REQ_ID_BASE);
+              everyTickReservedStakeRef.current.delete(data.req_id - 1);
               void createSupabaseClient().from("trading_contracts").update({ status: "error", details: { buy_error: errorMessage } }).eq("id", pending.rowId);
               setExecutionMessage(`Every Tick purchase rejected; that opportunity was skipped: ${errorMessage}`);
             }
