@@ -451,6 +451,16 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
         autoTradeInFlightRef.current = false;
         return;
       }
+      if (automated && autoConfigRef.current?.everyTickEnabled && executionDiagnostics &&
+        currentTickSnapshotRef.current.sequence > executionDiagnostics.proposalRequestTick.sequence) {
+        await createSupabaseClient().from("trading_contracts").update({
+          status: "error", details: { purchase_skipped: "Tick advanced while the trade record was prepared; stale proposal was not purchased." },
+        }).eq("id", rowId).eq("status", "pending");
+        setExecutionBusy(false);
+        autoTradeInFlightRef.current = false;
+        setExecutionMessage("Tick advanced while preparing the trade record. Stale quote discarded; waiting for the next tick.");
+        return;
+      }
       // The database preparation above may have outlived the WebSocket that
       // was captured at function entry. Never send a buy through a stale socket.
       if (socketRef.current !== socket || socket.readyState !== WebSocket.OPEN ||
