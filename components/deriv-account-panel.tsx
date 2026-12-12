@@ -14,7 +14,6 @@ const STATEMENT_REQ_ID = 9202;
 const OPEN_CONTRACT_REQ_ID = 9203;
 const AUTO_PROPOSAL_REQ_ID = 9301;
 const EVERY_TICK_PROPOSAL_REQ_ID_BASE = 10000;
-const EVERY_TICK_BUY_REQ_ID_BASE = 20000;
 export type EntryContext = { triggerRunLength: 3 | 4; lockedSide: "EVEN" | "ODD"; overallEvenPercent: number | null; overallOddPercent: number | null; strongEven: number; strongOdd: number; greenDigit: number | null; blueDigit: number | null; momentum50: string; evenPercent50: number | null; oddPercent50: number | null; momentum10: string; evenPercent10: number | null; oddPercent10: number | null; parityTrend: string };
 export type LiveTickSnapshot = { sequence: number; epoch: number; digit: number | null; sampledAt: string };
 export type MarketContextSnapshot = {
