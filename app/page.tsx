@@ -454,7 +454,7 @@ export default function Home() {
               <label htmlFor="even-odd-every-tick">EVERY TICK:</label>
               <div className="flex items-center gap-3">
                 <button id="even-odd-every-tick" type="button" role="switch" aria-checked={evenOddEveryTickEnabled}
-                  onClick={() => setEvenOddEveryTickEnabled((enabled) => { const next = !enabled; if (next) setEvenOddBurstEnabled(false); return next; })} disabled={botRunning || mode !== "strategy"}
+                  onClick={() => { const next = !evenOddEveryTickEnabled; setEvenOddEveryTickEnabled(next); if (next) setEvenOddBurstEnabled(false); }} disabled={botRunning || mode !== "strategy"}
                   className={`rounded-full px-3 py-2 text-xs font-semibold ${evenOddEveryTickEnabled ? "bg-sky-600 text-white" : "bg-slate-200 text-slate-700"} disabled:opacity-50`}>
                   {evenOddEveryTickEnabled ? "ON · 15 ticks" : "OFF"}
                 </button>
@@ -465,7 +465,7 @@ export default function Home() {
               <label htmlFor="even-odd-burst">Burst buying:</label>
               <div className="flex items-center gap-3">
                 <button id="even-odd-burst" type="button" role="switch" aria-checked={evenOddBurstEnabled}
-                  onClick={() => setEvenOddBurstEnabled((enabled) => { const next = !enabled; if (next) setEvenOddEveryTickEnabled(false); return next; })} disabled={botRunning}
+                  onClick={() => { const next = !evenOddBurstEnabled; setEvenOddBurstEnabled(next); if (next) setEvenOddEveryTickEnabled(false); }} disabled={botRunning}
                   className={`rounded-full px-3 py-2 text-xs font-semibold ${evenOddBurstEnabled ? "bg-emerald-600 text-white" : "bg-slate-200 text-slate-700"} disabled:opacity-50`}>
                   {evenOddBurstEnabled ? "ON · 3 trades" : "OFF · 1 trade"}
                 </button>
