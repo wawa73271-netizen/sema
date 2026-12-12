@@ -12,7 +12,7 @@ type EntryContext = {
   momentum10?: string; evenPercent10?: number | null; oddPercent10?: number | null; parityTrend?: string;
 };
 type ContractRow = {
-  profit: number | string | null; status: string; details: Record<string, unknown> | null;
+  profit: number | string | null; status: string; contract_type?: string | null; details: Record<string, unknown> | null;
   underlying_symbol: string | null; currency: string | null; stake: number | string | null;
   buy_price: number | string | null; payout: number | string | null; settled_at?: string | null;
 };
@@ -180,6 +180,27 @@ export function EvenOddHistoricalPerformance() {
     return Number.isFinite(profit) ? [{ profit, won: row.status === "won", buyPrice: Number(row.buy_price ?? row.stake), payout: Number(row.payout) }] : [];
   })), [rows]);
   const allSettledLossRate = allSettled.sampleSize ? allSettled.losses / allSettled.sampleSize : null;
+  const everyTickGroups = useMemo(() => {
+    const grouped = new Map<string, { opportunity: number; side: string; currency: string; trades: number; wins: number; losses: number; net: number; grossWins: number; grossLosses: number }>();
+    for (const row of rows) {
+      const diagnostics = row.details?.execution_diagnostics as Record<string, unknown> | undefined;
+      const opportunity = Number(diagnostics?.everyTickOpportunity);
+      const profit = Number(row.profit);
+      if (!Number.isInteger(opportunity) || opportunity < 1 || opportunity > 7 || !Number.isFinite(profit)) continue;
+      const contractType = String(row.contract_type ?? "");
+      const tradeSide = contractType === "DIGITEVEN" ? "EVEN" : contractType === "DIGITODD" ? "ODD" : "UNKNOWN";
+      const currency = row.currency || "Unknown currency";
+      const key = `${opportunity}|${tradeSide}|${currency}`;
+      const current = grouped.get(key) ?? { opportunity, side: tradeSide, currency, trades: 0, wins: 0, losses: 0, net: 0, grossWins: 0, grossLosses: 0 };
+      current.trades += 1;
+      current.net += profit;
+      if (profit > 0) { current.wins += 1; current.grossWins += profit; }
+      else if (profit < 0) { current.losses += 1; current.grossLosses += Math.abs(profit); }
+      grouped.set(key, current);
+    }
+    return [...grouped.values()].sort((a, b) => a.opportunity - b.opportunity || a.side.localeCompare(b.side) || a.currency.localeCompare(b.currency));
+  }, [rows]);
+  const everyTickAttributedCount = everyTickGroups.reduce((sum, group) => sum + group.trades, 0);
   const currencies = useMemo(() => [...new Set(enriched.map((item) => item.currency))], [enriched]);
   const patternCounts = useMemo(() => ({ three: enriched.filter((item) => item.runLength === 3).length, four: enriched.filter((item) => item.runLength === 4).length }), [enriched]);
 
@@ -202,6 +223,20 @@ export function EvenOddHistoricalPerformance() {
           <div><p className="text-2xl font-bold tabular-nums">{formatRate(allSettled.winRate !== null && allSettledLossRate !== null ? allSettled.winRate - allSettledLossRate : null)}</p><p className="text-xs text-[var(--muted)]">Win/loss rate gap</p></div>
         </div>
       </div>
+      <section className="mt-5 rounded-lg border border-[var(--border)] p-3">
+        <h4 className="text-sm font-semibold">Every Tick profitability · Buy 1–7</h4>
+        <p className="mt-1 text-xs text-[var(--muted)]">Groups settled Every Tick contracts by their actual opportunity number in the 7-tick cycle. Profit is summed from contract settlement, not inferred from win rate. Each side and currency is kept separate. Historical rows without an opportunity marker are not assigned a guessed position.</p>
+        <div className="mt-3 overflow-x-auto">
+          <table className="w-full min-w-[680px] text-left text-xs">
+            <thead><tr className="border-b border-[var(--border)] text-[var(--muted)]"><th className="py-2 pr-3">Buy position</th><th className="py-2 pr-3">Side · currency</th><th className="py-2 pr-3">Trades</th><th className="py-2 pr-3">Wins / losses</th><th className="py-2 pr-3">Win rate</th><th className="py-2 pr-3">Net P/L</th><th className="py-2">Average P/L</th></tr></thead>
+            <tbody>{everyTickGroups.map((group) => <tr key={`${group.opportunity}-${group.side}-${group.currency}`} className="border-b border-[var(--border)] last:border-0">
+              <td className="py-2 pr-3 font-semibold">BUY {group.opportunity}</td><td className="py-2 pr-3">{group.side} · {group.currency}</td><td className="py-2 pr-3 tabular-nums">{group.trades}</td><td className="py-2 pr-3 tabular-nums">{group.wins} / {group.losses}</td><td className="py-2 pr-3 tabular-nums">{formatRate(group.trades ? group.wins / group.trades : null)}</td><td className={`py-2 pr-3 tabular-nums ${group.net > 0 ? "text-emerald-700" : group.net < 0 ? "text-rose-700" : ""}`}>{formatMoney(group.net, group.currency)}</td><td className="py-2 tabular-nums">{formatMoney(group.net / group.trades, group.currency)}</td>
+            </tr>)}
+            {!everyTickGroups.length && <tr><td colSpan={7} className="py-4 text-center text-[var(--muted)]">No settled Every Tick opportunities recorded yet. New runs will populate this report.</td></tr>}</tbody>
+          </table>
+        </div>
+        <p className="mt-2 text-[11px] text-[var(--muted)]">Attributed {everyTickAttributedCount} settled trades. Positions with fewer than 30 trades are preliminary. This report is observational only; it does not change which buys the bot sends.</p>
+      </section>
       <h4 className="mt-5 text-sm font-semibold">First-entry research sample</h4>
       <p className="mt-1 text-xs text-[var(--muted)]">Only the first confirmed contract after a qualifying 3/4-bit pattern is included in this section; follow-on and burst trades are excluded.</p>
       <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
