@@ -37,6 +37,7 @@ export default function Home() {
   const [stopLoss, setStopLoss] = useState("");
   const [durationTicks, setDurationTicks] = useState("1");
   const [evenOddBurstEnabled, setEvenOddBurstEnabled] = useState(false);
+  const [evenOddEveryTickEnabled, setEvenOddEveryTickEnabled] = useState(false);
   const [tradeSide, setTradeSide] = useState<"DIGITEVEN" | "DIGITODD">("DIGITEVEN");
   const [contractFamily, setContractFamily] = useState<"even_odd" | "over_under" | "rise_fall">("even_odd");
   const [predictionDigit, setPredictionDigit] = useState("");
@@ -433,7 +434,7 @@ export default function Home() {
             </div>
             {contractFamily !== "rise_fall" && <div className="bot-row">
               <label htmlFor="execution-mode">Mode:</label>
-              <select id="execution-mode" value={mode} onChange={(event) => setMode(event.target.value as Mode)} disabled={botRunning} className="bot-select">
+              <select id="execution-mode" value={mode} onChange={(event) => { const nextMode = event.target.value as Mode; setMode(nextMode); if (nextMode !== "strategy") setEvenOddEveryTickEnabled(false); }} disabled={botRunning} className="bot-select">
                 <option value="run">RUN</option><option value="strategy">Strategy</option>
               </select>
             </div>}
@@ -450,10 +451,21 @@ export default function Home() {
               </select>
             </div>
             {contractFamily === "even_odd" && <div className="bot-row">
+              <label htmlFor="even-odd-every-tick">EVERY TICK:</label>
+              <div className="flex items-center gap-3">
+                <button id="even-odd-every-tick" type="button" role="switch" aria-checked={evenOddEveryTickEnabled}
+                  onClick={() => setEvenOddEveryTickEnabled((enabled) => { const next = !enabled; if (next) setEvenOddBurstEnabled(false); return next; })} disabled={botRunning || mode !== "strategy"}
+                  className={`rounded-full px-3 py-2 text-xs font-semibold ${evenOddEveryTickEnabled ? "bg-sky-600 text-white" : "bg-slate-200 text-slate-700"} disabled:opacity-50`}>
+                  {evenOddEveryTickEnabled ? "ON · 15 ticks" : "OFF"}
+                </button>
+                <span className="bot-note">Strategy mode only. After a valid 3/4 entry, attempts purchases on available ticks for up to 15 tick opportunities. Then waits for all settlements and a fresh entry. Missed ticks are not queued.</span>
+              </div>
+            </div>}
+            {contractFamily === "even_odd" && <div className="bot-row">
               <label htmlFor="even-odd-burst">Burst buying:</label>
               <div className="flex items-center gap-3">
                 <button id="even-odd-burst" type="button" role="switch" aria-checked={evenOddBurstEnabled}
-                  onClick={() => setEvenOddBurstEnabled((enabled) => !enabled)} disabled={botRunning}
+                  onClick={() => setEvenOddBurstEnabled((enabled) => { const next = !enabled; if (next) setEvenOddEveryTickEnabled(false); return next; })} disabled={botRunning}
                   className={`rounded-full px-3 py-2 text-xs font-semibold ${evenOddBurstEnabled ? "bg-emerald-600 text-white" : "bg-slate-200 text-slate-700"} disabled:opacity-50`}>
                   {evenOddBurstEnabled ? "ON · 3 trades" : "OFF · 1 trade"}
                 </button>
@@ -504,6 +516,7 @@ export default function Home() {
               durationTicks={durationTicks}
               mode={mode}
               burstEnabled={contractFamily === "even_odd" && evenOddBurstEnabled}
+              everyTickEnabled={contractFamily === "even_odd" && evenOddEveryTickEnabled}
               tradeSide={tradeSide}
               strategyDirection={strategyDirection}
               strategyEntrySignal={strategyEntrySignal}
