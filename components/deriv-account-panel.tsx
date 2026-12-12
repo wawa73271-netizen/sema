@@ -541,14 +541,17 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     const { rowId, sessionId: currentSessionId } = preparedRow;
     everyTickRowsRef.current.delete(requestId);
     if (!autoRunningRef.current || autoPausedRef.current) {
+      everyTickReservedStakeRef.current.delete(requestId);
       await createSupabaseClient().from("trading_contracts").update({ status: "error", details: { purchase_cancelled: "Automation was paused or stopped before this buy was sent." } }).eq("id", rowId).eq("status", "pending");
       return;
     }
     if (!socket || socketRef.current !== socket || socket.readyState !== WebSocket.OPEN || socketAccountIdRef.current !== accountIdRef.current || !account?.currency) {
+      everyTickReservedStakeRef.current.delete(requestId);
       await createSupabaseClient().from("trading_contracts").update({ status: "error", details: { purchase_cancelled: "Deriv connection or selected account changed before buy." } }).eq("id", rowId).eq("status", "pending");
       throw new Error("Connection lost before an Every Tick buy could be sent.");
     }
     if (!reserveSharedRequestBudget(2)) {
+      everyTickReservedStakeRef.current.delete(requestId);
       await createSupabaseClient().from("trading_contracts").update({ status: "error", details: { purchase_skipped: "Deriv rolling request safety budget exhausted before buy." } }).eq("id", rowId).eq("status", "pending");
       setExecutionMessage("Deriv request safety limit reached. This tick was skipped; no stale buy was queued.");
       return;
@@ -567,7 +570,13 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     };
     const buyRequestId = EVERY_TICK_BUY_REQ_ID_BASE + requestId;
     everyTickBuysRef.current.set(buyRequestId, pending);
-    socket.send(JSON.stringify({ ...buildProposalBuy(quote.id, quote.askPrice), req_id: buyRequestId }));
+    try { socket.send(JSON.stringify({ ...buildProposalBuy(quote.id, quote.askPrice), req_id: buyRequestId })); }
+    catch (error) {
+      everyTickBuysRef.current.delete(buyRequestId);
+      everyTickReservedStakeRef.current.delete(requestId);
+      await createSupabaseClient().from("trading_contracts").update({ status: "error", details: { buy_send_error: error instanceof Error ? error.message : "WebSocket send failed." } }).eq("id", rowId).eq("status", "pending");
+      throw error;
+    }
     const timer = setTimeout(() => {
       if (!everyTickBuysRef.current.has(buyRequestId)) return;
       setExecutionMessage("An Every Tick buy confirmation is delayed. Automation is stopping to avoid duplicate purchases; check Deriv activity before retrying.");
