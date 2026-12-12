@@ -14,8 +14,9 @@ const STATEMENT_REQ_ID = 9202;
 const OPEN_CONTRACT_REQ_ID = 9203;
 const AUTO_PROPOSAL_REQ_ID = 9301;
 export type EntryContext = { triggerRunLength: 3 | 4; lockedSide: "EVEN" | "ODD"; overallEvenPercent: number | null; overallOddPercent: number | null; strongEven: number; strongOdd: number; greenDigit: number | null; blueDigit: number | null; momentum50: string; evenPercent50: number | null; oddPercent50: number | null; momentum10: string; evenPercent10: number | null; oddPercent10: number | null; parityTrend: string };
-type TickDiagnosticSnapshot = { sequence: number; epoch: number; digit: number | null; sampledAt: string };
-type ExecutionDiagnostics = { entrySignal: TickDiagnosticSnapshot | null; proposalRequestedAt: string; proposalRequestTick: TickDiagnosticSnapshot; previousSettlement: TickDiagnosticSnapshot | null; ticksFromSettlementToProposal: number | null; ticksFromEntrySignalToProposal: number | null; ticksFromEntrySignalToBuyConfirmation?: number | null; proposalReceivedAt?: string; proposalResponseTick?: TickDiagnosticSnapshot; buyRequestedAt?: string; buyRequestTick?: TickDiagnosticSnapshot; buyConfirmedAt?: string; buyConfirmationTick?: TickDiagnosticSnapshot; ticksFromSettlementToBuyConfirmation?: number | null; settlementAt?: string; settlementTick?: TickDiagnosticSnapshot };
+export type LiveTickSnapshot = { sequence: number; epoch: number; digit: number | null; sampledAt: string };
+type TickDiagnosticSnapshot = LiveTickSnapshot;
+type ExecutionDiagnostics = { entrySignal: TickDiagnosticSnapshot | null; proposalRequestedAt: string; proposalRequestTick: TickDiagnosticSnapshot; previousSettlement: TickDiagnosticSnapshot | null; ticksFromSettlementToProposal: number | null; ticksFromEntrySignalToProposal: number | null; ticksFromEntrySignalToBuyConfirmation?: number | null; proposalReceivedAt?: string; proposalResponseTick?: TickDiagnosticSnapshot; proposalElapsedMs?: number | null; buyRequestedAt?: string; buyRequestTick?: TickDiagnosticSnapshot; buyElapsedSinceProposalMs?: number | null; buyConfirmedAt?: string; buyConfirmationTick?: TickDiagnosticSnapshot; buyConfirmationElapsedMs?: number | null; ticksFromSettlementToBuyConfirmation?: number | null; settlementAt?: string; settlementTick?: TickDiagnosticSnapshot; settlementElapsedMs?: number | null };
 type PendingBuy = { side: DigitContractType; proposalId: string; price: number; stake: number; currency: string; symbol: string; sentAt: number; rowId: string; sessionId: string; automated: boolean; entryContext: EntryContext | null; executionDiagnostics: ExecutionDiagnostics | null };
 type RunCommand = { id: number; action: "start" | "stop" | "pause" | "resume" };
 type ExecutionUiState = { started: boolean; running: boolean; paused: boolean; contractOpen: boolean; ticks: number | null; duration: number; result: "won" | "lost" | null };
@@ -40,6 +41,7 @@ type Props = {
   strategyTickSequence: number;
   strategyLatestDigit: number | null;
   strategyEntryContext: EntryContext | null;
+  strategyTickSnapshotRef: { current: LiveTickSnapshot };
   runCommand: RunCommand | null;
   onRunStateChange: (running: boolean) => void;
   onExecutionUiStateChange: (state: ExecutionUiState) => void;
@@ -54,7 +56,7 @@ function accountTypeLabel(accountType: string): "Demo" | "Real" {
   return accountType.toLowerCase().includes("real") ? "Real" : "Demo";
 }
 
-export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses, targetProfit, stopLoss, durationTicks, mode, burstEnabled, tradeSide, strategyDirection, strategyEntrySignal, strategyTickEpoch, strategyTickSequence, strategyLatestDigit, strategyEntryContext, runCommand, onRunStateChange, onExecutionUiStateChange, onConnectionStatusChange, onLoginStateChange, onChooseAccountRequired, onLoginError, onBalanceChange }: Props) {
+export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses, targetProfit, stopLoss, durationTicks, mode, burstEnabled, tradeSide, strategyDirection, strategyEntrySignal, strategyTickEpoch, strategyTickSequence, strategyLatestDigit, strategyEntryContext, strategyTickSnapshotRef, runCommand, onRunStateChange, onExecutionUiStateChange, onConnectionStatusChange, onLoginStateChange, onChooseAccountRequired, onLoginError, onBalanceChange }: Props) {
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [accountId, setAccountId] = useState("");
   const derivAppIdRef = useRef("");
@@ -116,8 +118,8 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
   const startAutomaticRunRef = useRef<() => Promise<void>>(async () => {});
   const stopAutomaticRunRef = useRef<() => Promise<void>>(async () => {});
   const requestAutomaticProposalRef = useRef<(side: DigitContractType, amount: number) => void>(() => {});
-  const currentTickSnapshotRef = useRef<TickDiagnosticSnapshot>({ sequence: strategyTickSequence, epoch: strategyTickEpoch, digit: strategyLatestDigit, sampledAt: new Date().toISOString() });
-  currentTickSnapshotRef.current = { sequence: strategyTickSequence, epoch: strategyTickEpoch, digit: strategyLatestDigit, sampledAt: new Date().toISOString() };
+  // Read the market hook's source-updated ref directly, not through React renders.
+  const currentTickSnapshotRef = strategyTickSnapshotRef;
   const entrySignalSnapshotRef = useRef<TickDiagnosticSnapshot | null>(null);
   const lastSettlementSnapshotRef = useRef<TickDiagnosticSnapshot | null>(null);
 
@@ -273,6 +275,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       ...pending.executionDiagnostics,
       buyConfirmedAt: new Date().toISOString(),
       buyConfirmationTick: confirmationTick,
+      buyConfirmationElapsedMs: pending.executionDiagnostics.buyRequestedAt ? Math.max(0, Date.now() - Date.parse(pending.executionDiagnostics.buyRequestedAt)) : null,
       ticksFromSettlementToBuyConfirmation: pending.executionDiagnostics.previousSettlement
         ? Math.max(0, confirmationTick.sequence - pending.executionDiagnostics.previousSettlement.sequence) : null,
       ticksFromEntrySignalToBuyConfirmation: pending.executionDiagnostics.entrySignal
@@ -441,7 +444,8 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       pendingBuyRef.current = { side: type, proposalId: quote.id, price: quote.askPrice, stake: amount, currency: currentAccount.currency,
         symbol: automated ? autoConfigRef.current?.symbol ?? symbol : symbol, sentAt: Date.now(), rowId,
         sessionId: currentSessionId, automated, entryContext: automated ? autoConfigRef.current?.entryContext ?? null : null,
-        executionDiagnostics: executionDiagnostics ? { ...executionDiagnostics, buyRequestedAt: new Date().toISOString(), buyRequestTick: currentTickSnapshotRef.current } : null };
+        executionDiagnostics: executionDiagnostics ? { ...executionDiagnostics, buyRequestedAt: new Date().toISOString(), buyRequestTick: currentTickSnapshotRef.current,
+          buyElapsedSinceProposalMs: executionDiagnostics.proposalReceivedAt ? Math.max(0, Date.now() - Date.parse(executionDiagnostics.proposalReceivedAt)) : null } : null };
       activeTradeRef.current = { automated, stake: amount, side: type };
       socket.send(JSON.stringify({ ...buildProposalBuy(quote.id, quote.askPrice), req_id: BUY_REQ_ID }));
       // This timer is only a fallback for a buy request that has not been confirmed.
@@ -749,6 +753,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       ...tracked.executionDiagnostics,
       settlementAt: settledAt,
       settlementTick,
+      settlementElapsedMs: tracked.executionDiagnostics.buyConfirmedAt ? Math.max(0, Date.parse(settledAt) - Date.parse(tracked.executionDiagnostics.buyConfirmedAt)) : null,
     } : null;
     lastSettlementSnapshotRef.current = settlementTick;
     const settlementSessionId = tracked?.sessionId ?? sessionIdRef.current;
@@ -1155,6 +1160,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
                 ...expected.executionDiagnostics,
                 proposalReceivedAt: new Date().toISOString(),
                 proposalResponseTick: currentTickSnapshotRef.current,
+                proposalElapsedMs: Math.max(0, Date.now() - Date.parse(expected.executionDiagnostics.proposalRequestedAt)),
               };
               void (async () => {
                 // Settlement persistence runs independently. Do not hold up the next
