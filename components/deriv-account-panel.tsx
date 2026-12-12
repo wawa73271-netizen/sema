@@ -128,6 +128,11 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
   const everyTickBuysRef = useRef(new Map<number, PendingBuy>());
   const everyTickReservedStakeRef = useRef(new Map<number, number>());
   const everyTickBuyTimersRef = useRef(new Map<number, ReturnType<typeof setTimeout>>());
+  // A single market tick may produce at most one proposal and one buy attempt.
+  // These monotonic sequence guards also prevent late async proposal responses
+  // from turning a missed tick into a delayed purchase on a later tick.
+  const lastEveryTickProposalSequenceRef = useRef(-1);
+  const lastEveryTickBuySequenceRef = useRef(-1);
   const autoPendingRowPromiseRef = useRef<Promise<{ rowId: string; sessionId: string }> | null>(null);
   const autoTradeInFlightRef = useRef(false);
   const consecutiveLossesRef = useRef(0);
@@ -582,13 +587,31 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       await createSupabaseClient().from("trading_contracts").update({ status: "error", details: { purchase_cancelled: "Deriv connection or selected account changed before buy." } }).eq("id", rowId).eq("status", "pending");
       throw new Error("Connection lost before an Every Tick buy could be sent.");
     }
+    const buyRequestTick = currentTickSnapshotRef.current;
+    if (buyRequestTick.sequence !== executionDiagnostics.proposalRequestTick.sequence) {
+      everyTickReservedStakeRef.current.delete(requestId);
+      await createSupabaseClient().from("trading_contracts").update({
+        status: "error",
+        details: { purchase_skipped: "Every Tick quote arrived after its originating market tick; stale opportunity discarded.", proposal_tick_sequence: executionDiagnostics.proposalRequestTick.sequence, current_tick_sequence: buyRequestTick.sequence },
+      }).eq("id", rowId).eq("status", "pending");
+      setExecutionMessage("Tick advanced before the quote was ready. Stale opportunity discarded; waiting for the next tick.");
+      return;
+    }
+    if (buyRequestTick.sequence <= lastEveryTickBuySequenceRef.current) {
+      everyTickReservedStakeRef.current.delete(requestId);
+      await createSupabaseClient().from("trading_contracts").update({
+        status: "error",
+        details: { purchase_skipped: "A purchase was already submitted for this market tick.", duplicate_tick_sequence: buyRequestTick.sequence },
+      }).eq("id", rowId).eq("status", "pending");
+      setExecutionMessage("Duplicate tick opportunity blocked. Only one purchase is allowed per unique tick.");
+      return;
+    }
     if (!reserveSharedRequestBudget(2)) {
       everyTickReservedStakeRef.current.delete(requestId);
       await createSupabaseClient().from("trading_contracts").update({ status: "error", details: { purchase_skipped: "Deriv rolling request safety budget exhausted before buy." } }).eq("id", rowId).eq("status", "pending");
       setExecutionMessage("Deriv request safety limit reached. This tick was skipped; no stale buy was queued.");
       return;
     }
-    const buyRequestTick = currentTickSnapshotRef.current;
     const marketContextAtPurchase = strategyMarketContextRef.current;
     const pending: PendingBuy = {
       side: type, proposalId: quote.id, price: quote.askPrice, stake: amount, currency: account.currency,
@@ -602,6 +625,9 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     };
     const buyRequestId = requestId + 1;
     everyTickBuysRef.current.set(buyRequestId, pending);
+    // Set synchronously immediately before send so concurrent quote callbacks
+    // cannot submit a second contract against this same incoming tick.
+    lastEveryTickBuySequenceRef.current = buyRequestTick.sequence;
     try { socket.send(JSON.stringify({ ...buildProposalBuy(quote.id, quote.askPrice), req_id: buyRequestId })); }
     catch (error) {
       everyTickBuysRef.current.delete(buyRequestId);
@@ -655,6 +681,11 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     if (!reserveSharedRequestBudget(1)) {
       setExecutionMessage("Deriv request safety limit reached (60 per rolling minute). This tick opportunity is skipped; waiting for capacity.");
       return;
+    }
+    if (concurrentEveryTick) {
+      const opportunitySequence = currentTickSnapshotRef.current.sequence;
+      if (opportunitySequence <= lastEveryTickProposalSequenceRef.current) return;
+      lastEveryTickProposalSequenceRef.current = opportunitySequence;
     }
     try {
       const request = buildDigitProposal({
@@ -834,6 +865,8 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     lastPersistedBalanceRef.current = null;
     entrySignalSnapshotRef.current = null;
     lastSettlementSnapshotRef.current = null;
+    lastEveryTickProposalSequenceRef.current = -1;
+    lastEveryTickBuySequenceRef.current = -1;
     autoConfigRef.current = {
       baseStake: amount, secondStake: secondAmount, currentStake: amount, maxConsecutiveLosses: lossLimit, duration, mode, side: tradeSide,
       // Strategy RUN may begin before the initial 1,000-tick analysis is ready.
