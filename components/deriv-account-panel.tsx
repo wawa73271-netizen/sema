@@ -781,7 +781,17 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
           config.everyTickCycleTicks = 0;
           config.entryContext = null;
           setEveryTickProgress(0);
-          setExecutionMessage("15-tick cycle complete and all contracts settled. Waiting for a fresh 3/4 opposite-parity entry.");
+          if (strategyEntrySignal === config.strategySide) {
+            config.entryContext = strategyEntryContext;
+            entrySignalSnapshotRef.current = currentTickSnapshotRef.current;
+            config.strategyEntryTriggered = true;
+            config.everyTickCycleTicks = 1;
+            setEveryTickProgress(1);
+            setExecutionMessage("Previous 15-tick cycle settled. Fresh 3/4 entry confirmed; new Every Tick cycle started · 1/15.");
+            requestAutomaticProposalRef.current(config.strategySide, config.currentStake);
+          } else {
+            setExecutionMessage("15-tick cycle complete and all contracts settled. Waiting for a fresh 3/4 opposite-parity entry.");
+          }
         }
         return;
       }
