@@ -518,8 +518,9 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     const socket = socketRef.current;
     const config = autoConfigRef.current;
     const currentAccount = selectedAccountRef.current;
-    // One proposal, purchase, or open contract at a time. Strategy supplies its
-    // once-locked side again immediately after each confirmed settlement.
+    // The shared proposal/buy slot is intentionally serialized. In Every Tick
+    // mode each new market tick is an opportunity, but busy/stale opportunities
+    // are skipped rather than queued against an old quote.
     if (!autoRunningRef.current || autoPausedRef.current || !config || autoTradeInFlightRef.current ||
       pendingBuyRef.current || (activeContractRef.current && !config.burstEnabled && !config.everyTickEnabled)) return;
     if (!socket || socket.readyState !== WebSocket.OPEN || socketAccountIdRef.current !== accountIdRef.current) {
@@ -620,7 +621,10 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     autoPausedRef.current = true;
     setAutoPaused(true);
     autoProposalRef.current = null;
-    autoTradeInFlightRef.current = false;
+    // In Every Tick mode keep the in-flight lock until its outstanding async
+    // proposal/preparation resolves; this prevents a late response colliding
+    // with a new request after Resume.
+    if (!autoConfigRef.current?.everyTickEnabled) autoTradeInFlightRef.current = false;
     setExecutionMessage("Automation paused. Any purchased contract will still be monitored to settlement.");
   }
 
@@ -1242,7 +1246,12 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
             if (autoPausedRef.current) {
               autoProposalRef.current = null;
               autoTradeInFlightRef.current = false;
-              setExecutionMessage("Automation paused. No new contract was purchased.");
+              const prepared = autoPendingRowPromiseRef.current;
+              autoPendingRowPromiseRef.current = null;
+              if (prepared) void prepared.then(({ rowId }) => createSupabaseClient().from("trading_contracts").update({
+                status: "error", details: { purchase_cancelled: "Bot was paused before the proposal could be bought." },
+              }).eq("id", rowId).eq("status", "pending"));
+              setExecutionMessage("Automation paused. Outstanding proposal discarded; open contracts remain monitored.");
               return;
             }
             const proposal = data.proposal;
