@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useDerivMarket } from "@/hooks/use-deriv-market";
-import { DerivAccountPanel, type EntryContext } from "@/components/deriv-account-panel";
+import { DerivAccountPanel, type EntryContext, type MarketContextSnapshot } from "@/components/deriv-account-panel";
 import { BotPersistencePanel } from "@/components/bot-persistence-panel";
 import { BotPerformanceSidebar } from "@/components/bot-performance-sidebar";
 import { BotBuilderWorkspace, BotWidget } from "@/components/bot-builder-workspace";
@@ -140,6 +140,31 @@ export default function Home() {
       parityTrend,
     };
   }, [strategyEntry, total, market.evenCount, market.oddCount, strongEven, strongOdd, greenDigit, blueDigit, recent50, recent10, parityTrend]);
+  // Separate rolling market snapshot: unlike entry_context, this is refreshed
+  // for every rendered market update and attached to each automated purchase.
+  const strategyMarketContextRef = useRef<MarketContextSnapshot>({
+    tickSequence: 0, tickEpoch: 0, latestDigit: null, observedTicks: 0,
+    evenPercent: null, oddPercent: null, strongEven: 0, strongOdd: 0,
+    strongDigits: [], digitCounts: [], greenDigit: null, blueDigit: null,
+    momentum50: "UNKNOWN", evenPercent50: null, oddPercent50: null,
+    momentum10: "UNKNOWN", evenPercent10: null, oddPercent10: null, parityTrend: "NEUTRAL",
+  });
+  strategyMarketContextRef.current = {
+    tickSequence: market.tickSequence,
+    tickEpoch: Number(market.latestTick?.epoch ?? 0),
+    latestDigit: market.latestTick?.digit ?? null,
+    observedTicks: total,
+    evenPercent: total ? market.evenCount / total * 100 : null,
+    oddPercent: total ? market.oddCount / total * 100 : null,
+    strongEven, strongOdd,
+    strongDigits: market.stats.filter((item) => item.count >= strongDigitMinimum).map((item) => item.digit),
+    digitCounts: market.stats.map((item) => ({ digit: item.digit, count: item.count })),
+    greenDigit: greenDigit ?? null,
+    blueDigit: blueDigit ?? null,
+    momentum50: recent50.momentum, evenPercent50: recent50.evenPercent, oddPercent50: recent50.oddPercent,
+    momentum10: recent10.momentum, evenPercent10: recent10.evenPercent, oddPercent10: recent10.oddPercent,
+    parityTrend,
+  };
   const strategyTickEpoch = Number(market.latestTick?.epoch ?? 0);
   const strategyTickSequence = market.tickSequence;
   const riseFallSelected = contractFamily === "rise_fall";
@@ -487,6 +512,7 @@ export default function Home() {
               strategyLatestDigit={market.latestTick?.digit ?? null}
               strategyEntryContext={strategyEntryContext}
               strategyTickSnapshotRef={market.tickSnapshotRef}
+              strategyMarketContextRef={strategyMarketContextRef}
               runCommand={runCommand}
               onRunStateChange={setBotRunning}
               onExecutionUiStateChange={updateExecutionUi}
