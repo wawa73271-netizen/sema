@@ -66,7 +66,7 @@ function accountTypeLabel(accountType: string): "Demo" | "Real" {
   return accountType.toLowerCase().includes("real") ? "Real" : "Demo";
 }
 
-export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses, targetProfit, stopLoss, durationTicks, mode, burstEnabled, everyTickEnabled, tradeSide, strategyEntrySignal, strategyTickEpoch, strategyTickSequence, strategyLatestDigit, strategyEntryContext, strategyTickSnapshotRef, strategyMarketContextRef, runCommand, onRunStateChange, onExecutionUiStateChange, onConnectionStatusChange, onLoginStateChange, onChooseAccountRequired, onLoginError, onBalanceChange }: Props) {
+export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses, targetProfit, stopLoss, durationTicks, mode, burstEnabled, everyTickEnabled, tradeSide, strategyDirection, strategyEntrySignal, strategyTickEpoch, strategyTickSequence, strategyLatestDigit, strategyEntryContext, strategyTickSnapshotRef, strategyMarketContextRef, runCommand, onRunStateChange, onExecutionUiStateChange, onConnectionStatusChange, onLoginStateChange, onChooseAccountRequired, onLoginError, onBalanceChange }: Props) {
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [accountId, setAccountId] = useState("");
   const derivAppIdRef = useRef("");
@@ -677,7 +677,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       setExecutionMessage("EVERY TICK is available only in Strategy mode because each cycle must begin with a fresh 3/4 entry.");
       return;
     }
-    const requiredStartBalance = everyTickEnabled ? Math.max(amount, secondAmount) * 15 : amount * (burstEnabled ? 3 : 1);
+    const requiredStartBalance = everyTickEnabled ? Math.max(amount, secondAmount) : amount * (burstEnabled ? 3 : 1);
     if (balanceRef.current === null || requiredStartBalance > balanceRef.current) {
       setExecutionMessage(everyTickEnabled ? "Your balance must cover up to 15 open contracts at the larger configured stake." : burstEnabled ? "Your balance must cover all 3 contracts in the burst." : "Your stake is higher than your current balance.");
       return;
@@ -785,10 +785,9 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       }
       config.everyTickCycleTicks += 1;
       setEveryTickProgress(config.everyTickCycleTicks);
-      if (config.everyTickCycleTicks === 15) {
-        setExecutionMessage("15/15 tick opportunities used. No more purchases this cycle; waiting for all contracts to settle.");
-      } else if (!autoTradeInFlightRef.current && !pendingBuyRef.current) {
+      if (!autoTradeInFlightRef.current && !pendingBuyRef.current) {
         requestAutomaticProposalRef.current(config.strategySide, config.currentStake);
+        if (config.everyTickCycleTicks === 15) setExecutionMessage("15/15 tick opportunities used. The final eligible request has been sent; no more purchases will be initiated this cycle.");
       } else {
         setExecutionMessage(`Every Tick ${config.everyTickCycleTicks}/15 · previous request unresolved; this tick is skipped, not queued.`);
       }
@@ -1256,12 +1255,12 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
                 }
                 const activeConfig = autoConfigRef.current;
                 const proposalTick = expected.executionDiagnostics.proposalRequestTick.sequence;
-                if (activeConfig?.everyTickEnabled && (activeConfig.everyTickCycleTicks >= 15 || currentTickSnapshotRef.current.sequence > proposalTick)) {
+                if (activeConfig?.everyTickEnabled && currentTickSnapshotRef.current.sequence > proposalTick) {
                   const prepared = autoPendingRowPromiseRef.current;
                   autoPendingRowPromiseRef.current = null;
                   if (prepared) {
                     const { rowId } = await prepared;
-                    await createSupabaseClient().from("trading_contracts").update({ status: "error", details: { purchase_skipped: activeConfig.everyTickCycleTicks >= 15 ? "15-tick cycle limit reached before proposal arrived." : "Proposal arrived after its tick opportunity; stale quote was not purchased." } }).eq("id", rowId).eq("status", "pending");
+                    await createSupabaseClient().from("trading_contracts").update({ status: "error", details: { purchase_skipped: activeConfig.everyTickCycleTicks >= 15 ? "The 15th tick opportunity passed before proposal arrived; stale quote was not purchased." : "Proposal arrived after its tick opportunity; stale quote was not purchased." } }).eq("id", rowId).eq("status", "pending");
                   }
                   autoTradeInFlightRef.current = false;
                   setExecutionMessage(activeConfig.everyTickCycleTicks >= 15 ? "15-tick limit reached. Late proposal discarded; waiting for settlement." : "Proposal arrived after its tick. Stale quote discarded; waiting for the next tick.");
@@ -1517,7 +1516,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
         </button>
       </div>
       {activeContractId && <p className="mt-3 text-xs text-emerald-200">Trade in progress. Waiting for the result.</p>}
-      {autoRunning && autoConfigRef.current?.everyTickEnabled && <p className="mt-2 text-xs font-semibold text-sky-300">EVERY TICK cycle: {everyTickProgress}/15 · rolling Deriv request budget: 60/80 per minute</p>}
+      {autoRunning && autoConfigRef.current?.everyTickEnabled && <p className="mt-2 text-xs font-semibold text-sky-300">EVERY TICK cycle: {everyTickProgress}/15 · request safety ceiling: 60/80 per rolling minute</p>}
       {executionMessage && <p role="status" className="mt-3 text-xs text-[var(--muted)]">{executionMessage}</p>}
       {executionBusy && (executionMessage.toLowerCase().includes("unclear") || executionMessage.toLowerCase().includes("uncertain") || executionMessage.toLowerCase().includes("blocked")) &&
         <button onClick={() => void reconcileUncertainBuy()} className="mt-2 text-xs text-amber-200 underline">Check trade status</button>}
