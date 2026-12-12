@@ -15,8 +15,16 @@ const OPEN_CONTRACT_REQ_ID = 9203;
 const AUTO_PROPOSAL_REQ_ID = 9301;
 export type EntryContext = { triggerRunLength: 3 | 4; lockedSide: "EVEN" | "ODD"; overallEvenPercent: number | null; overallOddPercent: number | null; strongEven: number; strongOdd: number; greenDigit: number | null; blueDigit: number | null; momentum50: string; evenPercent50: number | null; oddPercent50: number | null; momentum10: string; evenPercent10: number | null; oddPercent10: number | null; parityTrend: string };
 export type LiveTickSnapshot = { sequence: number; epoch: number; digit: number | null; sampledAt: string };
+export type MarketContextSnapshot = {
+  tickSequence: number; tickEpoch: number; latestDigit: number | null; observedTicks: number;
+  evenPercent: number | null; oddPercent: number | null; strongEven: number; strongOdd: number;
+  strongDigits: number[]; digitCounts: Array<{ digit: number; count: number }>;
+  greenDigit: number | null; blueDigit: number | null;
+  momentum50: string; evenPercent50: number | null; oddPercent50: number | null;
+  momentum10: string; evenPercent10: number | null; oddPercent10: number | null; parityTrend: string;
+};
 type TickDiagnosticSnapshot = LiveTickSnapshot;
-type ExecutionDiagnostics = { entrySignal: TickDiagnosticSnapshot | null; proposalRequestedAt: string; proposalRequestTick: TickDiagnosticSnapshot; previousSettlement: TickDiagnosticSnapshot | null; ticksFromSettlementToProposal: number | null; ticksFromEntrySignalToProposal: number | null; ticksFromEntrySignalToBuyConfirmation?: number | null; proposalReceivedAt?: string; proposalResponseTick?: TickDiagnosticSnapshot; proposalElapsedMs?: number | null; buyRequestedAt?: string; buyRequestTick?: TickDiagnosticSnapshot; buyElapsedSinceProposalMs?: number | null; buyConfirmedAt?: string; buyConfirmationTick?: TickDiagnosticSnapshot; buyConfirmationElapsedMs?: number | null; ticksFromSettlementToBuyConfirmation?: number | null; settlementAt?: string; settlementTick?: TickDiagnosticSnapshot; settlementElapsedMs?: number | null };
+type ExecutionDiagnostics = { entrySignal: TickDiagnosticSnapshot | null; proposalRequestedAt: string; proposalRequestTick: TickDiagnosticSnapshot; previousSettlement: TickDiagnosticSnapshot | null; ticksFromSettlementToProposal: number | null; ticksFromEntrySignalToProposal: number | null; ticksFromEntrySignalToBuyConfirmation?: number | null; proposalReceivedAt?: string; proposalResponseTick?: TickDiagnosticSnapshot; proposalElapsedMs?: number | null; buyRequestedAt?: string; buyRequestTick?: TickDiagnosticSnapshot; buyElapsedSinceProposalMs?: number | null; marketContextAtPurchase?: MarketContextSnapshot | null; marketContextAgeTicksAtBuyRequest?: number | null; buyConfirmedAt?: string; buyConfirmationTick?: TickDiagnosticSnapshot; buyConfirmationElapsedMs?: number | null; marketContextAtBuyConfirmation?: MarketContextSnapshot | null; ticksFromSettlementToBuyConfirmation?: number | null; settlementAt?: string; settlementTick?: TickDiagnosticSnapshot; settlementElapsedMs?: number | null };
 type PendingBuy = { side: DigitContractType; proposalId: string; price: number; stake: number; currency: string; symbol: string; sentAt: number; rowId: string; sessionId: string; automated: boolean; entryContext: EntryContext | null; executionDiagnostics: ExecutionDiagnostics | null };
 type RunCommand = { id: number; action: "start" | "stop" | "pause" | "resume" };
 type ExecutionUiState = { started: boolean; running: boolean; paused: boolean; contractOpen: boolean; ticks: number | null; duration: number; result: "won" | "lost" | null };
@@ -42,6 +50,7 @@ type Props = {
   strategyLatestDigit: number | null;
   strategyEntryContext: EntryContext | null;
   strategyTickSnapshotRef: { current: LiveTickSnapshot };
+  strategyMarketContextRef: { current: MarketContextSnapshot };
   runCommand: RunCommand | null;
   onRunStateChange: (running: boolean) => void;
   onExecutionUiStateChange: (state: ExecutionUiState) => void;
@@ -56,7 +65,7 @@ function accountTypeLabel(accountType: string): "Demo" | "Real" {
   return accountType.toLowerCase().includes("real") ? "Real" : "Demo";
 }
 
-export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses, targetProfit, stopLoss, durationTicks, mode, burstEnabled, tradeSide, strategyDirection, strategyEntrySignal, strategyTickEpoch, strategyTickSequence, strategyLatestDigit, strategyEntryContext, strategyTickSnapshotRef, runCommand, onRunStateChange, onExecutionUiStateChange, onConnectionStatusChange, onLoginStateChange, onChooseAccountRequired, onLoginError, onBalanceChange }: Props) {
+export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses, targetProfit, stopLoss, durationTicks, mode, burstEnabled, tradeSide, strategyDirection, strategyEntrySignal, strategyTickEpoch, strategyTickSequence, strategyLatestDigit, strategyEntryContext, strategyTickSnapshotRef, strategyMarketContextRef, runCommand, onRunStateChange, onExecutionUiStateChange, onConnectionStatusChange, onLoginStateChange, onChooseAccountRequired, onLoginError, onBalanceChange }: Props) {
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [accountId, setAccountId] = useState("");
   const derivAppIdRef = useRef("");
@@ -276,6 +285,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       buyConfirmedAt: new Date().toISOString(),
       buyConfirmationTick: confirmationTick,
       buyConfirmationElapsedMs: pending.executionDiagnostics.buyRequestedAt ? Math.max(0, Date.now() - Date.parse(pending.executionDiagnostics.buyRequestedAt)) : null,
+      marketContextAtBuyConfirmation: pending.executionDiagnostics.marketContextAtPurchase ? strategyMarketContextRef.current : null,
       ticksFromSettlementToBuyConfirmation: pending.executionDiagnostics.previousSettlement
         ? Math.max(0, confirmationTick.sequence - pending.executionDiagnostics.previousSettlement.sequence) : null,
       ticksFromEntrySignalToBuyConfirmation: pending.executionDiagnostics.entrySignal
@@ -441,10 +451,14 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
         return;
       }
       buyGuardRef.current.begin();
+      const buyRequestTick = currentTickSnapshotRef.current;
+      const marketContextAtPurchase = automated ? strategyMarketContextRef.current : null;
       pendingBuyRef.current = { side: type, proposalId: quote.id, price: quote.askPrice, stake: amount, currency: currentAccount.currency,
         symbol: automated ? autoConfigRef.current?.symbol ?? symbol : symbol, sentAt: Date.now(), rowId,
         sessionId: currentSessionId, automated, entryContext: automated ? autoConfigRef.current?.entryContext ?? null : null,
-        executionDiagnostics: executionDiagnostics ? { ...executionDiagnostics, buyRequestedAt: new Date().toISOString(), buyRequestTick: currentTickSnapshotRef.current,
+        executionDiagnostics: executionDiagnostics ? { ...executionDiagnostics, buyRequestedAt: new Date().toISOString(), buyRequestTick,
+          marketContextAtPurchase,
+          marketContextAgeTicksAtBuyRequest: marketContextAtPurchase ? Math.max(0, buyRequestTick.sequence - marketContextAtPurchase.tickSequence) : null,
           buyElapsedSinceProposalMs: executionDiagnostics.proposalReceivedAt ? Math.max(0, Date.now() - Date.parse(executionDiagnostics.proposalReceivedAt)) : null } : null };
       activeTradeRef.current = { automated, stake: amount, side: type };
       socket.send(JSON.stringify({ ...buildProposalBuy(quote.id, quote.askPrice), req_id: BUY_REQ_ID }));
