@@ -1440,10 +1440,10 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
                   autoPendingRowPromiseRef.current = null;
                   if (prepared) {
                     const { rowId } = await prepared;
-                    await createSupabaseClient().from("trading_contracts").update({ status: "error", details: { purchase_skipped: activeConfig.everyTickCycleTicks >= 15 ? "The 7th tick opportunity passed before proposal arrived; stale quote was not purchased." : "Proposal arrived after its tick opportunity; stale quote was not purchased." } }).eq("id", rowId).eq("status", "pending");
+                    await createSupabaseClient().from("trading_contracts").update({ status: "error", details: { purchase_skipped: activeConfig.everyTickCycleTicks >= EVERY_TICK_MAX_OPPORTUNITIES ? "The 7th tick opportunity passed before proposal arrived; stale quote was not purchased." : "Proposal arrived after its tick opportunity; stale quote was not purchased." } }).eq("id", rowId).eq("status", "pending");
                   }
                   autoTradeInFlightRef.current = false;
-                  setExecutionMessage(activeConfig.everyTickCycleTicks >= 15 ? "7-tick limit reached. Late proposal discarded; waiting for settlement." : "Proposal arrived after its tick. Stale quote discarded; waiting for the next tick.");
+                  setExecutionMessage(activeConfig.everyTickCycleTicks >= EVERY_TICK_MAX_OPPORTUNITIES ? "7-tick limit reached. Late proposal discarded; waiting for settlement." : "Proposal arrived after its tick. Stale quote discarded; waiting for the next tick.");
                   return;
                 }
                 await submitPurchase(expected.side, quote, expected.stake, true, proposalDiagnostics);
