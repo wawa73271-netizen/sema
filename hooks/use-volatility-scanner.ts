@@ -120,8 +120,9 @@ export function useVolatilityScanner(enabled: boolean) {
         }
         if (msgType === "tick" && message.tick) {
           const tick = message.tick as { quote?: unknown; epoch?: unknown; pip_size?: number };
-          const echoed = message.echo_req as { ticks?: string } | undefined;
-          const symbol = echoed?.ticks;
+          const echoed = message.echo_req as { ticks?: string; ticks_history?: string } | undefined;
+          // A live tick following a ticks_history subscription may be echoed as ticks_history.
+          const symbol = String(tick.symbol ?? echoed?.ticks ?? echoed?.ticks_history ?? "");
           if (!symbol) return;
           const target = marketLookup.get(symbol) ?? requestMarkets.get(id);
           if (!target) return;
