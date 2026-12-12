@@ -291,6 +291,38 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     finally { if (sessionCreationPromiseRef.current === creation) sessionCreationPromiseRef.current = null; }
   }
 
+  async function recordStrategyEvent(
+    eventType: string,
+    message: string,
+    signalSide?: DigitContractType | null,
+    eventData: Record<string, unknown> = {},
+  ) {
+    try {
+      const supabase = createSupabaseClient();
+      const userId = sessionUserIdRef.current || (await supabase.auth.getUser()).data.user?.id;
+      if (!userId) return;
+      const config = autoConfigRef.current;
+      const { error } = await supabase.from("strategy_events").insert({
+        user_id: userId,
+        session_id: sessionIdRef.current || null,
+        event_type: eventType,
+        message,
+        signal_side: signalSide ?? null,
+        tick_window: 1000,
+        strategy_type: "even_odd",
+        event_data: {
+          symbol: config?.symbol ?? symbol,
+          tick: currentTickSnapshotRef.current,
+          market_context: strategyMarketContextRef.current,
+          ...eventData,
+        },
+      });
+      if (error) console.error("Could not persist strategy event:", error.message);
+    } catch (error) {
+      console.error("Could not persist strategy event:", error);
+    }
+  }
+
   async function recordConfirmedBuy(buy: Record<string, unknown>, recovered = false, pendingOverride?: PendingBuy, requestId?: number) {
     const pending = pendingOverride ?? pendingBuyRef.current;
     if (!pending) return;
@@ -876,6 +908,12 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       if (!strategyDirection) return;
       config.strategySide = strategyDirection;
       config.strategyLastTickSequence = strategyTickSequence;
+      void recordStrategyEvent(
+        "direction_locked",
+        `Initial 1,000-tick analysis locked ${strategyDirection === "DIGITEVEN" ? "EVEN" : "ODD"}.`,
+        strategyDirection,
+        { source: "initial_1000_tick_analysis", direction: strategyDirection, direction_context: strategyMarketContextRef.current },
+      );
       setExecutionMessage(`Strategy direction locked: ${strategyDirection === "DIGITEVEN" ? "EVEN" : "ODD"}. Waiting for the entry pattern.`);
       return;
     }
@@ -903,17 +941,47 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     if (warningNow) {
       if (!config.directionWarningActive) {
         config.directionWarningActive = true;
+        void recordStrategyEvent(
+          "direction_warning_started",
+          `Early direction warning: ${oppositeMomentum} emerging against locked ${lockedMomentum}; new purchases paused.`,
+          oppositeSide,
+          { locked_side: config.strategySide, opposite_side: oppositeSide, warning_conditions: { shortMomentumOpposite, longWindowNoLongerSupportsLock, parityTrendOpposite, warningNow }, direction_confirm_ticks: config.directionConfirmTicks },
+        );
         setExecutionMessage(`EARLY DIRECTION WARNING: ${oppositeMomentum} momentum is emerging against the locked ${lockedMomentum} side. New purchases are paused; open contracts will settle.`);
       }
     } else if (config.directionWarningActive) {
       config.directionWarningActive = false;
       config.directionConfirmTicks = 0;
+      void recordStrategyEvent(
+        "direction_warning_cleared",
+        `Direction warning cleared; continuing locked ${lockedMomentum} side.`,
+        config.strategySide,
+        { locked_side: config.strategySide, warning_conditions: { shortMomentumOpposite, longWindowNoLongerSupportsLock, parityTrendOpposite, warningNow } },
+      );
       setExecutionMessage(`Direction warning cleared. Continuing the locked ${lockedMomentum} strategy.`);
     }
 
     config.directionConfirmTicks = confirmedShiftNow ? config.directionConfirmTicks + 1 : 0;
     if (config.directionConfirmTicks >= 2) {
+      const previousSide = config.strategySide;
       config.strategySide = oppositeSide;
+      void recordStrategyEvent(
+        "direction_shift_confirmed",
+        `Direction shifted from ${previousSide} to ${oppositeSide} after two consecutive confirmation ticks.`,
+        oppositeSide,
+        {
+          previous_side: previousSide,
+          new_side: oppositeSide,
+          confirmation_ticks: config.directionConfirmTicks,
+          confirmation_conditions: { shortMomentumOpposite, longMomentumOpposite, parityTrendOpposite, oppositePercentageLeading },
+          locked_percent_50: lockedPercent50,
+          opposite_percent_50: oppositePercent50,
+          momentum_10: marketContext.momentum10,
+          momentum_50: marketContext.momentum50,
+          parity_trend: marketContext.parityTrend,
+          note: "This current early-direction rule does not evaluate a 7+ consecutive-touch threshold or candle behaviour.",
+        },
+      );
       config.strategyEntryTriggered = false;
       config.everyTickCycleTicks = 0;
       config.entryContext = null;
@@ -961,6 +1029,12 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     config.entryContext = strategyEntryContext;
     entrySignalSnapshotRef.current = currentTickSnapshotRef.current;
     config.strategyEntryTriggered = true;
+    void recordStrategyEvent(
+      "entry_triggered",
+      `3/4 opposite-parity entry triggered for ${config.strategySide}.`,
+      config.strategySide,
+      { entry_context: strategyEntryContext, every_tick_enabled: config.everyTickEnabled, every_tick_opportunity: config.everyTickEnabled ? 1 : null },
+    );
     if (config.everyTickEnabled) {
       config.everyTickCycleTicks = 1;
       setEveryTickProgress(1);
