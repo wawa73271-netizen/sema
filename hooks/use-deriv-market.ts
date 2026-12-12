@@ -38,6 +38,9 @@ export function useDerivMarket() {
   const [ticks, setTicks] = useState<TickPoint[]>([]);
   // Monotonic counter for live ticks received by this browser session. Historical backfill is not counted.
   const [tickSequence, setTickSequence] = useState(0);
+  // Mutable live snapshot is updated inside the WebSocket callback, before React renders.
+  const tickSequenceRef = useRef(0);
+  const tickSnapshotRef = useRef({ sequence: 0, epoch: 0, digit: null as number | null, sampledAt: new Date().toISOString() });
   const [error, setError] = useState("");
 
   const selectedMarket = useMemo(
@@ -149,6 +152,8 @@ export function useDerivMarket() {
           normalizeTick(price, times[index], message.pip_size ?? market.pipSize),
         ).filter((tick): tick is TickPoint => tick !== null).slice(-TICK_WINDOW_SIZE);
         setTicks(initial);
+        const latest = initial.at(-1);
+        if (latest) tickSnapshotRef.current = { ...tickSnapshotRef.current, epoch: Number(latest.epoch ?? 0), digit: latest.digit, sampledAt: new Date().toISOString() };
       }
       if (message.msg_type === "tick" && message.tick) {
         const market = marketRef.current;
@@ -157,7 +162,10 @@ export function useDerivMarket() {
         const next = normalizeTick(message.tick.quote, message.tick.epoch,
           message.tick.pip_size ?? market.pipSize);
         if (next) {
-          setTickSequence((current) => current + 1);
+          const nextSequence = tickSequenceRef.current + 1;
+          tickSequenceRef.current = nextSequence;
+          tickSnapshotRef.current = { sequence: nextSequence, epoch: Number(next.epoch ?? 0), digit: next.digit, sampledAt: new Date().toISOString() };
+          setTickSequence(nextSequence);
           setTicks((current) => [...current, next].slice(-TICK_WINDOW_SIZE));
         }
       }
@@ -227,7 +235,7 @@ export function useDerivMarket() {
   const oddCount = ticks.length - evenCount;
   return {
     connection, markets, selectedSymbol, setSelectedSymbol, selectedMarket,
-    ticks, stats, evenCount, oddCount, latestTick: ticks.at(-1) ?? null, tickSequence,
+    ticks, stats, evenCount, oddCount, latestTick: ticks.at(-1) ?? null, tickSequence, tickSnapshotRef,
     error, reconnect: connect,
   };
 }
