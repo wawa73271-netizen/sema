@@ -13,6 +13,8 @@ const BUY_REQ_ID = 9201;
 const STATEMENT_REQ_ID = 9202;
 const OPEN_CONTRACT_REQ_ID = 9203;
 const AUTO_PROPOSAL_REQ_ID = 9301;
+const EVERY_TICK_PROPOSAL_REQ_ID_BASE = 10000;
+const EVERY_TICK_BUY_REQ_ID_BASE = 20000;
 export type EntryContext = { triggerRunLength: 3 | 4; lockedSide: "EVEN" | "ODD"; overallEvenPercent: number | null; overallOddPercent: number | null; strongEven: number; strongOdd: number; greenDigit: number | null; blueDigit: number | null; momentum50: string; evenPercent50: number | null; oddPercent50: number | null; momentum10: string; evenPercent10: number | null; oddPercent10: number | null; parityTrend: string };
 export type LiveTickSnapshot = { sequence: number; epoch: number; digit: number | null; sampledAt: string };
 export type MarketContextSnapshot = {
@@ -25,7 +27,7 @@ export type MarketContextSnapshot = {
 };
 type TickDiagnosticSnapshot = LiveTickSnapshot;
 type ExecutionDiagnostics = { entrySignal: TickDiagnosticSnapshot | null; proposalRequestedAt: string; proposalRequestTick: TickDiagnosticSnapshot; previousSettlement: TickDiagnosticSnapshot | null; ticksFromSettlementToProposal: number | null; ticksFromEntrySignalToProposal: number | null; ticksFromEntrySignalToBuyConfirmation?: number | null; proposalReceivedAt?: string; proposalResponseTick?: TickDiagnosticSnapshot; proposalElapsedMs?: number | null; buyRequestedAt?: string; buyRequestTick?: TickDiagnosticSnapshot; buyElapsedSinceProposalMs?: number | null; marketContextAtPurchase?: MarketContextSnapshot | null; marketContextAgeTicksAtBuyRequest?: number | null; buyConfirmedAt?: string; buyConfirmationTick?: TickDiagnosticSnapshot; buyConfirmationElapsedMs?: number | null; marketContextAtBuyConfirmation?: MarketContextSnapshot | null; ticksFromSettlementToBuyConfirmation?: number | null; settlementAt?: string; settlementTick?: TickDiagnosticSnapshot; settlementElapsedMs?: number | null };
-type PendingBuy = { side: DigitContractType; proposalId: string; price: number; stake: number; currency: string; symbol: string; sentAt: number; rowId: string; sessionId: string; automated: boolean; entryContext: EntryContext | null; executionDiagnostics: ExecutionDiagnostics | null };
+type PendingBuy = { side: DigitContractType; proposalId: string; price: number; stake: number; currency: string; symbol: string; sentAt: number; rowId: string; sessionId: string; automated: boolean; everyTick?: boolean; entryContext: EntryContext | null; executionDiagnostics: ExecutionDiagnostics | null };
 type RunCommand = { id: number; action: "start" | "stop" | "pause" | "resume" };
 type ExecutionUiState = { started: boolean; running: boolean; paused: boolean; contractOpen: boolean; ticks: number | null; duration: number; result: "won" | "lost" | null };
 type RunConfig = { baseStake: number; secondStake: number; currentStake: number; maxConsecutiveLosses: number; duration: number; mode: "run" | "strategy"; side: DigitContractType; strategySide: DigitContractType | null; strategyEntryTriggered: boolean; strategyLastTickSequence: number; entryContext: EntryContext | null; targetProfit: number | null; stopLoss: number | null; symbol: string; burstEnabled: boolean; everyTickEnabled: boolean; everyTickCycleTicks: number };
@@ -120,6 +122,11 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
   const autoStopInProgressRef = useRef(false);
   const autoConfigRef = useRef<RunConfig | null>(null);
   const autoProposalRef = useRef<AutoProposal | null>(null);
+  const nextEveryTickRequestIdRef = useRef(EVERY_TICK_PROPOSAL_REQ_ID_BASE);
+  const everyTickProposalsRef = useRef(new Map<number, AutoProposal>());
+  const everyTickRowsRef = useRef(new Map<number, Promise<{ rowId: string; sessionId: string }>>());
+  const everyTickBuysRef = useRef(new Map<number, PendingBuy>());
+  const everyTickBuyTimersRef = useRef(new Map<number, ReturnType<typeof setTimeout>>());
   const autoPendingRowPromiseRef = useRef<Promise<{ rowId: string; sessionId: string }> | null>(null);
   const autoTradeInFlightRef = useRef(false);
   const consecutiveLossesRef = useRef(0);
@@ -283,8 +290,8 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     finally { if (sessionCreationPromiseRef.current === creation) sessionCreationPromiseRef.current = null; }
   }
 
-  async function recordConfirmedBuy(buy: Record<string, unknown>, recovered = false) {
-    const pending = pendingBuyRef.current;
+  async function recordConfirmedBuy(buy: Record<string, unknown>, recovered = false, pendingOverride?: PendingBuy, requestId?: number) {
+    const pending = pendingOverride ?? pendingBuyRef.current;
     if (!pending) return;
     const contractId = String(buy.contract_id ?? "");
     if (!/^\d+$/.test(contractId)) throw new Error("Trade confirmation was incomplete.");
@@ -337,16 +344,23 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       });
       if (txError) throw txError;
     }
-    if (buyGuardRef.current.currentState === "uncertain") buyGuardRef.current.resolveUncertain(true);
-    else if (buyGuardRef.current.currentState === "pending") buyGuardRef.current.confirm();
-    if (buyGuardRef.current.currentState === "confirmed") buyGuardRef.current.resetAfterSettlement();
-    pendingBuyRef.current = null;
+    if (!pending.everyTick) {
+      if (buyGuardRef.current.currentState === "uncertain") buyGuardRef.current.resolveUncertain(true);
+      else if (buyGuardRef.current.currentState === "pending") buyGuardRef.current.confirm();
+      if (buyGuardRef.current.currentState === "confirmed") buyGuardRef.current.resetAfterSettlement();
+      pendingBuyRef.current = null;
+    } else if (requestId !== undefined) {
+      everyTickBuysRef.current.delete(requestId);
+      const timer = everyTickBuyTimersRef.current.get(requestId);
+      if (timer) clearTimeout(timer);
+      everyTickBuyTimersRef.current.delete(requestId);
+    }
     if (pending.automated && autoConfigRef.current?.mode === "strategy") {
       // Attribute only the first confirmed contract to the 3/4-bit trigger.
       // Continuous follow-on trades do not represent new pattern entries.
       autoConfigRef.current.entryContext = null;
     }
-    if (statementTimerRef.current) clearTimeout(statementTimerRef.current);
+    if (!pending.everyTick && statementTimerRef.current) clearTimeout(statementTimerRef.current);
     const trackedTrade = { automated: pending.automated, stake: pending.stake, side: pending.side };
     activeTradeRef.current = trackedTrade;
     activeContractRef.current = contractId;
@@ -357,7 +371,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     setExecutionMessage(pending.automated && autoConfigRef.current?.everyTickEnabled ? `Every Tick purchase confirmed (${openTradesRef.current.size} open).` : pending.automated && autoConfigRef.current?.burstEnabled ? `Burst purchase confirmed (${openTradesRef.current.size} open).` : "Trade placed. Waiting for the result.");
     const socket = socketRef.current;
     if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ ...buildOpenContractSubscription(Number(contractId)), req_id: OPEN_CONTRACT_REQ_ID }));
-    if (pending.automated) {
+    if (pending.automated && !pending.everyTick) {
       autoTradeInFlightRef.current = false;
       if (autoConfigRef.current?.burstEnabled && burstRemainingRef.current > 0 && autoRunningRef.current && !autoPausedRef.current) {
         burstRemainingRef.current -= 1;
@@ -514,15 +528,60 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     }
   }
 
+  async function submitEveryTickPurchase(requestId: number, type: DigitContractType, quote: ProposalQuote, amount: number, executionDiagnostics: ExecutionDiagnostics) {
+    const socket = socketRef.current;
+    const account = selectedAccountRef.current;
+    const prepared = everyTickRowsRef.current.get(requestId);
+    if (!prepared) throw new Error("The Every Tick trade record was not prepared.");
+    const { rowId, sessionId: currentSessionId } = await prepared;
+    everyTickRowsRef.current.delete(requestId);
+    if (!autoRunningRef.current || autoPausedRef.current) {
+      await createSupabaseClient().from("trading_contracts").update({ status: "error", details: { purchase_cancelled: "Automation was paused or stopped before this buy was sent." } }).eq("id", rowId).eq("status", "pending");
+      return;
+    }
+    if (!socket || socketRef.current !== socket || socket.readyState !== WebSocket.OPEN || socketAccountIdRef.current !== accountIdRef.current || !account?.currency) {
+      await createSupabaseClient().from("trading_contracts").update({ status: "error", details: { purchase_cancelled: "Deriv connection or selected account changed before buy." } }).eq("id", rowId).eq("status", "pending");
+      throw new Error("Connection lost before an Every Tick buy could be sent.");
+    }
+    if (!reserveSharedRequestBudget(2)) {
+      await createSupabaseClient().from("trading_contracts").update({ status: "error", details: { purchase_skipped: "Deriv rolling request safety budget exhausted before buy." } }).eq("id", rowId).eq("status", "pending");
+      setExecutionMessage("Deriv request safety limit reached. This tick was skipped; no stale buy was queued.");
+      return;
+    }
+    const buyRequestTick = currentTickSnapshotRef.current;
+    const marketContextAtPurchase = strategyMarketContextRef.current;
+    const pending: PendingBuy = {
+      side: type, proposalId: quote.id, price: quote.askPrice, stake: amount, currency: account.currency,
+      symbol: autoConfigRef.current?.symbol ?? symbol, sentAt: Date.now(), rowId, sessionId: currentSessionId,
+      automated: true, everyTick: true, entryContext: autoConfigRef.current?.entryContext ?? null,
+      executionDiagnostics: {
+        ...executionDiagnostics, buyRequestedAt: new Date().toISOString(), buyRequestTick, marketContextAtPurchase,
+        marketContextAgeTicksAtBuyRequest: Math.max(0, buyRequestTick.sequence - marketContextAtPurchase.tickSequence),
+        buyElapsedSinceProposalMs: executionDiagnostics.proposalReceivedAt ? Math.max(0, Date.now() - Date.parse(executionDiagnostics.proposalReceivedAt)) : null,
+      },
+    };
+    const buyRequestId = EVERY_TICK_BUY_REQ_ID_BASE + requestId;
+    everyTickBuysRef.current.set(buyRequestId, pending);
+    socket.send(JSON.stringify({ ...buildProposalBuy(quote.id, quote.askPrice), req_id: buyRequestId }));
+    const timer = setTimeout(() => {
+      if (!everyTickBuysRef.current.has(buyRequestId)) return;
+      setExecutionMessage("An Every Tick buy confirmation is delayed. Automation is stopping to avoid duplicate purchases; check Deriv activity before retrying.");
+      void finishAutomaticRun("An Every Tick buy confirmation is uncertain. No automatic retry was made.", "error");
+    }, 8000);
+    everyTickBuyTimersRef.current.set(buyRequestId, timer);
+    setExecutionMessage(`Every Tick buy sent · ${autoConfigRef.current?.everyTickCycleTicks ?? 0}/15 · previous contracts settle independently.`);
+  }
+
   function requestAutomatedProposal(side: DigitContractType, amount: number) {
     const socket = socketRef.current;
     const config = autoConfigRef.current;
     const currentAccount = selectedAccountRef.current;
-    // The shared proposal/buy slot is intentionally serialized. In Every Tick
-    // mode each new market tick is an opportunity, but busy/stale opportunities
-    // are skipped rather than queued against an old quote.
-    if (!autoRunningRef.current || autoPausedRef.current || !config || autoTradeInFlightRef.current ||
-      pendingBuyRef.current || (activeContractRef.current && !config.burstEnabled && !config.everyTickEnabled)) return;
+    if (!autoRunningRef.current || autoPausedRef.current || !config) return;
+    const concurrentEveryTick = config.everyTickEnabled;
+    // Every Tick gives each market tick its own proposal and buy request. Pending
+    // confirmations and open contracts do not serialize later opportunities.
+    if (!concurrentEveryTick && (autoTradeInFlightRef.current || pendingBuyRef.current ||
+      (activeContractRef.current && !config.burstEnabled))) return;
     if (!socket || socket.readyState !== WebSocket.OPEN || socketAccountIdRef.current !== accountIdRef.current) {
       void finishAutomaticRun("Connection lost.", "error");
       return;
@@ -560,7 +619,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       // Prepare the durable pending-trade row while Deriv calculates the proposal.
       // This overlaps database latency with quote latency instead of waiting for
       // Supabase after the quote has already arrived.
-      autoPendingRowPromiseRef.current = (async () => {
+      const rowPromise = (async () => {
         const currentSessionId = await ensureTradingSession();
         const supabase = createSupabaseClient();
         const userId = sessionUserIdRef.current || (await supabase.auth.getUser()).data.user?.id;
@@ -574,14 +633,24 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
         if (error) throw error;
         return { rowId: row.id, sessionId: currentSessionId };
       })();
-      autoProposalRef.current = { side, stake: amount, executionDiagnostics };
-      autoTradeInFlightRef.current = true;
-      socket.send(JSON.stringify({ ...request, req_id: AUTO_PROPOSAL_REQ_ID }));
+      if (concurrentEveryTick) {
+        const requestId = nextEveryTickRequestIdRef.current++;
+        everyTickRowsRef.current.set(requestId, rowPromise);
+        everyTickProposalsRef.current.set(requestId, { side, stake: amount, executionDiagnostics });
+        socket.send(JSON.stringify({ ...request, req_id: requestId }));
+      } else {
+        autoPendingRowPromiseRef.current = rowPromise;
+        autoProposalRef.current = { side, stake: amount, executionDiagnostics };
+        autoTradeInFlightRef.current = true;
+        socket.send(JSON.stringify({ ...request, req_id: AUTO_PROPOSAL_REQ_ID }));
+      }
       setExecutionMessage(`Getting a price for ${side === "DIGITEVEN" ? "Even" : "Odd"} · ${amount.toFixed(2)} ${currentAccount.currency}.`);
     } catch (error) {
-      autoPendingRowPromiseRef.current = null;
-      autoTradeInFlightRef.current = false;
-      void finishAutomaticRun(error instanceof Error ? error.message : "Could not get a trade price.", "error");
+      if (!concurrentEveryTick) {
+        autoPendingRowPromiseRef.current = null;
+        autoTradeInFlightRef.current = false;
+        void finishAutomaticRun(error instanceof Error ? error.message : "Could not get a trade price.", "error");
+      } else setExecutionMessage(error instanceof Error ? error.message : "Could not prepare this Every Tick opportunity.");
     }
   }
 
@@ -595,6 +664,9 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     burstRemainingRef.current = 0;
     autoProposalRef.current = null;
     autoTradeInFlightRef.current = false;
+    everyTickProposalsRef.current.clear();
+    for (const timer of everyTickBuyTimersRef.current.values()) clearTimeout(timer);
+    everyTickBuyTimersRef.current.clear();
     const sessionId = sessionIdRef.current;
     if (sessionId) {
       try {
@@ -790,7 +862,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     if (config.everyTickEnabled && config.strategyEntryTriggered) {
       // Each incoming tick consumes one opportunity. Busy requests are not queued.
       if (config.everyTickCycleTicks >= 15) {
-        if (openTradesRef.current.size === 0 && !pendingBuyRef.current && !autoTradeInFlightRef.current) {
+        if (openTradesRef.current.size === 0 && !pendingBuyRef.current && !autoTradeInFlightRef.current && everyTickProposalsRef.current.size === 0 && everyTickRowsRef.current.size === 0 && everyTickBuysRef.current.size === 0) {
           config.strategyEntryTriggered = false;
           config.everyTickCycleTicks = 0;
           config.entryContext = null;
@@ -811,12 +883,8 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       }
       config.everyTickCycleTicks += 1;
       setEveryTickProgress(config.everyTickCycleTicks);
-      if (!autoTradeInFlightRef.current && !pendingBuyRef.current) {
-        requestAutomaticProposalRef.current(config.strategySide, config.currentStake);
-        if (config.everyTickCycleTicks === 15) setExecutionMessage("15/15 tick opportunities used. The final eligible request has been sent; no more purchases will be initiated this cycle.");
-      } else {
-        setExecutionMessage(`Every Tick ${config.everyTickCycleTicks}/15 · previous request unresolved; this tick is skipped, not queued.`);
-      }
+      requestAutomaticProposalRef.current(config.strategySide, config.currentStake);
+      if (config.everyTickCycleTicks === 15) setExecutionMessage("15/15 tick opportunities used. The final opportunity has been submitted; no more buys will be initiated this cycle.");
       return;
     }
 
@@ -1135,7 +1203,15 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
             const errorMessage = String(data.error.message ?? "Account connection error.");
             setMessage(errorMessage);
             if (data.req_id === EVEN_PROPOSAL_REQ_ID || data.req_id === ODD_PROPOSAL_REQ_ID) { setProposalError(errorMessage); setRequestingQuotes(false); }
-            if (data.req_id === AUTO_PROPOSAL_REQ_ID) {
+            if (data.req_id === AUTO_PROPOSAL_REQ_ID || (typeof data.req_id === "number" && everyTickProposalsRef.current.has(data.req_id))) {
+              if (typeof data.req_id === "number" && everyTickProposalsRef.current.has(data.req_id)) {
+                const requestId = data.req_id;
+                everyTickProposalsRef.current.delete(requestId);
+                const prepared = everyTickRowsRef.current.get(requestId);
+                everyTickRowsRef.current.delete(requestId);
+                if (prepared) void prepared.then(({ rowId }) => createSupabaseClient().from("trading_contracts").update({ status: "error", details: { proposal_error: errorMessage } }).eq("id", rowId));
+                setExecutionMessage(`Every Tick proposal rejected; this opportunity is skipped: ${errorMessage}`);
+              } else {
               autoProposalRef.current = null;
               autoTradeInFlightRef.current = false;
               const prepared = autoPendingRowPromiseRef.current;
@@ -1146,6 +1222,16 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
               setExecutionMessage(`Could not get a trade price: ${errorMessage}`);
               if (autoConfigRef.current?.everyTickEnabled) setExecutionMessage(`Every Tick proposal rejected; this opportunity is skipped: ${errorMessage}`);
               else void finishAutomaticRun(`Could not get a trade price: ${errorMessage}`, "error");
+              }
+            }
+            if (typeof data.req_id === "number" && everyTickBuysRef.current.has(data.req_id)) {
+              const pending = everyTickBuysRef.current.get(data.req_id)!;
+              everyTickBuysRef.current.delete(data.req_id);
+              const timer = everyTickBuyTimersRef.current.get(data.req_id);
+              if (timer) clearTimeout(timer);
+              everyTickBuyTimersRef.current.delete(data.req_id);
+              void createSupabaseClient().from("trading_contracts").update({ status: "error", details: { buy_error: errorMessage } }).eq("id", pending.rowId);
+              setExecutionMessage(`Every Tick purchase rejected; that opportunity was skipped: ${errorMessage}`);
             }
             if (data.req_id === BUY_REQ_ID && pendingBuyRef.current) {
               const pending = pendingBuyRef.current; pendingBuyRef.current = null; contractRowRef.current = null; setExecutionBusy(false); buyGuardRef.current = new BuyAttemptGuard();
@@ -1187,6 +1273,14 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
           if (data.msg_type === "contracts_for" && data.req_id === CONTRACTS_REQ_ID) {
             setContracts(parseAvailableDigitContracts(data));
             setContractsSymbol(String(data.echo_req?.contracts_for ?? symbol));
+          }
+          if (typeof data.req_id === "number" && everyTickBuysRef.current.has(data.req_id) && data.buy) {
+            const pending = everyTickBuysRef.current.get(data.req_id)!;
+            void recordConfirmedBuy(data.buy as Record<string, unknown>, false, pending, data.req_id).catch((error) => {
+              const reason = error instanceof Error ? error.message : "Every Tick purchase persistence failed.";
+              setExecutionMessage(reason);
+              void finishAutomaticRun(reason, "error");
+            });
           }
           if (data.req_id === BUY_REQ_ID && data.buy) {
             contractRowRef.current = pendingBuyRef.current?.rowId ?? null;
@@ -1241,6 +1335,36 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
               }));
             }
             if (Number(contract.is_sold) === 1) void settleContract(contract);
+          }
+          if (data.msg_type === "proposal" && typeof data.req_id === "number" && everyTickProposalsRef.current.has(data.req_id)) {
+            const requestId = data.req_id as number;
+            const expected = everyTickProposalsRef.current.get(requestId)!;
+            everyTickProposalsRef.current.delete(requestId);
+            const proposal = data.proposal;
+            const askPrice = Number(proposal?.ask_price);
+            const payout = Number(proposal?.payout);
+            if (autoPausedRef.current || !autoRunningRef.current) {
+              const prepared = everyTickRowsRef.current.get(requestId);
+              everyTickRowsRef.current.delete(requestId);
+              if (prepared) void prepared.then(({ rowId }) => createSupabaseClient().from("trading_contracts").update({ status: "error", details: { purchase_cancelled: "Bot paused or stopped before proposal was bought." } }).eq("id", rowId));
+            } else if (!proposal?.id || !Number.isFinite(askPrice) || !Number.isFinite(payout)) {
+              const prepared = everyTickRowsRef.current.get(requestId);
+              everyTickRowsRef.current.delete(requestId);
+              if (prepared) void prepared.then(({ rowId }) => createSupabaseClient().from("trading_contracts").update({ status: "error", details: { proposal_error: "Deriv returned an incomplete proposal." } }).eq("id", rowId));
+              setExecutionMessage("Every Tick proposal was incomplete; this opportunity was skipped.");
+            } else {
+              const quote = { id: String(proposal.id), askPrice, payout, receivedAt: Date.now() };
+              const proposalDiagnostics: ExecutionDiagnostics = {
+                ...expected.executionDiagnostics, proposalReceivedAt: new Date().toISOString(),
+                proposalResponseTick: currentTickSnapshotRef.current,
+                proposalElapsedMs: Math.max(0, Date.now() - Date.parse(expected.executionDiagnostics.proposalRequestedAt)),
+              };
+              void submitEveryTickPurchase(requestId, expected.side, quote, expected.stake, proposalDiagnostics).catch((error) => {
+                const reason = error instanceof Error ? error.message : "Could not send the Every Tick buy.";
+                setExecutionMessage(reason);
+                void finishAutomaticRun(reason, "error");
+              });
+            }
           }
           if (data.msg_type === "proposal" && data.req_id === AUTO_PROPOSAL_REQ_ID) {
             if (autoPausedRef.current) {
