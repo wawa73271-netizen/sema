@@ -314,6 +314,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) throw new Error("Your session expired. Login again.");
     const balanceAfter = Number(buy.balance_after);
+    if (Number.isFinite(balanceAfter)) balanceRef.current = balanceAfter;
     if (transactionId) {
       const { data: existingTx, error: lookupError } = await supabase.from("trade_transactions").select("id")
         .eq("deriv_transaction_id", transactionId).eq("transaction_type", "buy").maybeSingle();
@@ -515,10 +516,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       void finishAutomaticRun("Connection lost.", "error");
       return;
     }
-    const openExposure = Array.from(openTradesRef.current.values()).reduce((sum, trade) => sum + trade.trade.stake, 0);
-    const pendingExposure = pendingBuyRef.current?.stake ?? 0;
-    const plannedExposure = config.everyTickEnabled ? openExposure + pendingExposure + amount
-      : amount * (config.burstEnabled ? Math.max(1, burstRemainingRef.current) : 1);
+    const plannedExposure = amount * (config.burstEnabled ? Math.max(1, burstRemainingRef.current) : 1);
     if (balanceRef.current === null || plannedExposure > balanceRef.current) {
       setExecutionMessage("The next stake exceeds the selected account's live balance. Automation stopped.");
       void finishAutomaticRun("Next stake exceeds live account balance.");
@@ -528,6 +526,10 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     if (!currentAccount?.currency || !activeContracts || contractsSymbolRef.current !== config.symbol ||
       !supportsContractDuration(activeContracts, side, config.duration)) {
       void finishAutomaticRun("The selected market or contract duration is not verified as available.", "error");
+      return;
+    }
+    if (!reserveSharedRequestBudget(1)) {
+      setExecutionMessage("Deriv request safety limit reached (60 per rolling minute). This tick opportunity is skipped; waiting for capacity.");
       return;
     }
     try {
@@ -679,11 +681,11 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     }
     const requiredStartBalance = everyTickEnabled ? Math.max(amount, secondAmount) : amount * (burstEnabled ? 3 : 1);
     if (balanceRef.current === null || requiredStartBalance > balanceRef.current) {
-      setExecutionMessage(everyTickEnabled ? "Your balance must cover up to 15 open contracts at the larger configured stake." : burstEnabled ? "Your balance must cover all 3 contracts in the burst." : "Your stake is higher than your current balance.");
+      setExecutionMessage(everyTickEnabled ? "Your balance must cover at least the larger configured stake to begin." : burstEnabled ? "Your balance must cover all 3 contracts in the burst." : "Your stake is higher than your current balance.");
       return;
     }
     const realAccount = currentAccount.account_type.toLowerCase().includes("real");
-    const confirmation = `Start automatic ${mode === "run" ? "RUN" : "Strategy"} trading on ${realAccount ? "REAL" : "demo"} account ${currentAccount.account_id}?\n\n${realAccount ? "REAL MONEY WILL BE TRADED. " : ""}Stake 1: ${amount} ${currentAccount.currency}\nStake 2 after one loss: ${secondAmount} ${currentAccount.currency}\nStop after: ${lossLimit} consecutive loss(es)\nDuration: ${duration} tick(s)\nMarket: ${symbol}\nBurst buying: ${burstEnabled ? "ON · 3 contracts per signal" : "OFF"}\nEvery Tick: ${everyTickEnabled ? "ON · up to 15 tick opportunities per entry cycle; skipped ticks are not queued" : "OFF"}\nMaximum reserved exposure: ${requiredStartBalance.toFixed(2)} ${currentAccount.currency}\n\nNo confirmation will be requested for each trade.`;
+    const confirmation = `Start automatic ${mode === "run" ? "RUN" : "Strategy"} trading on ${realAccount ? "REAL" : "demo"} account ${currentAccount.account_id}?\n\n${realAccount ? "REAL MONEY WILL BE TRADED. " : ""}Stake 1: ${amount} ${currentAccount.currency}\nStake 2 after one loss: ${secondAmount} ${currentAccount.currency}\nStop after: ${lossLimit} consecutive loss(es)\nDuration: ${duration} tick(s)\nMarket: ${symbol}\nBurst buying: ${burstEnabled ? "ON · 3 contracts per signal" : "OFF"}\nEvery Tick: ${everyTickEnabled ? "ON · up to 15 tick opportunities per entry cycle; skipped ticks are not queued" : "OFF"}\nStarting stake reserve: ${requiredStartBalance.toFixed(2)} ${currentAccount.currency}\n\nNo confirmation will be requested for each trade.`;
     if (!window.confirm(confirmation)) return;
 
     sessionIdRef.current = "";
