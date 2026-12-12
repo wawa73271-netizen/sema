@@ -753,7 +753,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       ...tracked.executionDiagnostics,
       settlementAt: settledAt,
       settlementTick,
-      settlementElapsedMs: tracked.executionDiagnostics.buyConfirmedAt ? Math.max(0, Date.parse(settledAt) - Date.parse(tracked.executionDiagnostics.buyConfirmedAt)) : null,
+      settlementElapsedMs: tracked?.executionDiagnostics?.buyConfirmedAt ? Math.max(0, Date.parse(settledAt) - Date.parse(tracked.executionDiagnostics.buyConfirmedAt)) : null,
     } : null;
     lastSettlementSnapshotRef.current = settlementTick;
     const settlementSessionId = tracked?.sessionId ?? sessionIdRef.current;
