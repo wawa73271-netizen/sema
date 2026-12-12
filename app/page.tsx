@@ -10,6 +10,7 @@ import { RiseFallWorkspace } from "@/components/rise-fall-workspace";
 import { RiseFallExecutionPanel } from "@/components/rise-fall-execution-panel";
 import { detectExactParityEntry, summarizeParityWindow } from "@/lib/even-odd-intelligence";
 import { EvenOddHistoricalPerformance } from "@/components/even-odd-historical-performance";
+import { useVolatilityScanner } from "@/hooks/use-volatility-scanner";
 
 type Tab = "analyzer" | "bot-builder" | "rise-fall";
 type Mode = "run" | "strategy";
@@ -38,6 +39,7 @@ export default function Home() {
   const [durationTicks, setDurationTicks] = useState("1");
   const [evenOddBurstEnabled, setEvenOddBurstEnabled] = useState(false);
   const [evenOddEveryTickEnabled, setEvenOddEveryTickEnabled] = useState(false);
+  const [autoVolatilityScanEnabled, setAutoVolatilityScanEnabled] = useState(false);
   const [tradeSide, setTradeSide] = useState<"DIGITEVEN" | "DIGITODD">("DIGITEVEN");
   const [contractFamily, setContractFamily] = useState<"even_odd" | "over_under" | "rise_fall">("even_odd");
   const [predictionDigit, setPredictionDigit] = useState("");
@@ -60,6 +62,14 @@ export default function Home() {
   const showAccountPicker = useCallback(() => setActiveTab("bot-builder"), []);
   const showLoginError = useCallback((message: string) => setLoginError(message), []);
   const market = useDerivMarket();
+  const volatilityScanner = useVolatilityScanner(autoVolatilityScanEnabled);
+  useEffect(() => {
+    if (!autoVolatilityScanEnabled || botRunning || executionUi.contractOpen || !volatilityScanner.bestMarket) return;
+    const best = volatilityScanner.bestMarket;
+    const current = volatilityScanner.results.find((item) => item.market.symbol === market.selectedSymbol);
+    if (best.market.symbol === market.selectedSymbol) return;
+    if (!current || !current.eligible || best.score >= current.score + 8) market.setSelectedSymbol(best.market.symbol);
+  }, [autoVolatilityScanEnabled, botRunning, executionUi.contractOpen, volatilityScanner.bestMarket, volatilityScanner.results, market.selectedSymbol, market.setSelectedSymbol]);
   const total = market.ticks.length;
   const recent50 = useMemo(() => summarizeParityWindow(market.ticks, 50), [market.ticks]);
   const recent10 = useMemo(() => summarizeParityWindow(market.ticks, 10), [market.ticks]);
@@ -333,6 +343,35 @@ export default function Home() {
         <div className="bot-builder-main">
         <div className="bot-builder-canvas">
         <BotBuilderWorkspace>
+        <BotWidget id="volatility-market-scanner" title="Volatility market scanner">
+          <div className="bot-block-body">
+            <div className="bot-row">
+              <span>Automatic market selection:</span>
+              <button type="button" role="switch" aria-checked={autoVolatilityScanEnabled}
+                onClick={() => setAutoVolatilityScanEnabled((value) => !value)}
+                className={`rounded-full px-3 py-2 text-xs font-semibold ${autoVolatilityScanEnabled ? "bg-emerald-600 text-white" : "bg-slate-200 text-slate-700"}`}>
+                {autoVolatilityScanEnabled ? "ON · scanning" : "OFF"}
+              </button>
+            </div>
+            <p className="bot-note">Scans up to 8 supported 1-second Volatility markets using 1,000-tick readiness, 50/10-tick momentum and exact 3/4 entry-pattern frequency. Automatic selection waits until the bot is stopped and all tracked contracts have settled; it never changes the market mid-cycle.</p>
+            <div className="bot-row"><span>Scanner connection:</span><strong>{autoVolatilityScanEnabled ? volatilityScanner.connection : "OFF"}</strong></div>
+            {volatilityScanner.error && <p role="status" className="text-xs text-rose-700">{volatilityScanner.error}</p>}
+            {volatilityScanner.bestMarket && <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3">
+              <p className="text-xs font-semibold uppercase tracking-wide text-emerald-800">Top eligible market</p>
+              <p className="mt-1 font-semibold text-emerald-950">{volatilityScanner.bestMarket.market.name}</p>
+              <p className="mt-1 text-xs text-emerald-800">Readiness score {volatilityScanner.bestMarket.score}/100 · {volatilityScanner.bestMarket.entryPatterns} entry patterns in the sample</p>
+            </div>}
+            <div className="space-y-2">
+              {volatilityScanner.results.map((item) => <div key={item.market.symbol} className="flex items-center justify-between gap-3 rounded-lg border border-[var(--border)] p-2 text-xs">
+                <div className="min-w-0"><p className="truncate font-semibold">{item.market.name}</p><p className="text-[var(--muted)]">{item.observedTicks}/1,000 ticks · {item.status} · E {item.evenPercent?.toFixed(1) ?? "—"}% / O {item.oddPercent?.toFixed(1) ?? "—"}%</p></div>
+                <strong className="shrink-0 tabular-nums">{item.eligible ? item.score : "—"}</strong>
+              </div>)}
+              {!volatilityScanner.results.length && <p className="text-xs text-[var(--muted)]">{autoVolatilityScanEnabled ? "Discovering Volatility markets…" : "Enable scanning to compare markets."}</p>}
+            </div>
+            <p className="bot-note">The score ranks market readiness, not expected profit or a guaranteed win rate. Historical outcome validation is still required before treating any market as profitable.</p>
+          </div>
+        </BotWidget>
+
         <BotWidget id="trade-parameters" title="Trade parameter">
           <div className="bot-block-body">
             <div className="bot-row"><span>Provider / Source:</span><strong>Deriv</strong></div>
