@@ -64,12 +64,12 @@ export default function Home() {
   const market = useDerivMarket();
   const volatilityScanner = useVolatilityScanner(autoVolatilityScanEnabled);
   useEffect(() => {
-    if (!autoVolatilityScanEnabled || botRunning || !volatilityScanner.bestMarket) return;
+    if (!autoVolatilityScanEnabled || botRunning || executionUi.contractOpen || !volatilityScanner.bestMarket) return;
     const best = volatilityScanner.bestMarket;
     const current = volatilityScanner.results.find((item) => item.market.symbol === market.selectedSymbol);
     if (best.market.symbol === market.selectedSymbol) return;
     if (!current || !current.eligible || best.score >= current.score + 8) market.setSelectedSymbol(best.market.symbol);
-  }, [autoVolatilityScanEnabled, botRunning, volatilityScanner.bestMarket, volatilityScanner.results, market.selectedSymbol, market.setSelectedSymbol]);
+  }, [autoVolatilityScanEnabled, botRunning, executionUi.contractOpen, volatilityScanner.bestMarket, volatilityScanner.results, market.selectedSymbol, market.setSelectedSymbol]);
   const total = market.ticks.length;
   const recent50 = useMemo(() => summarizeParityWindow(market.ticks, 50), [market.ticks]);
   const recent10 = useMemo(() => summarizeParityWindow(market.ticks, 10), [market.ticks]);
@@ -353,7 +353,7 @@ export default function Home() {
                 {autoVolatilityScanEnabled ? "ON · scanning" : "OFF"}
               </button>
             </div>
-            <p className="bot-note">Scans up to 8 supported 1-second Volatility markets using 1,000-tick readiness, 50/10-tick momentum and exact 3/4 entry-pattern frequency. Automatic selection is deferred while the bot is running; it never changes the market mid-cycle.</p>
+            <p className="bot-note">Scans up to 8 supported 1-second Volatility markets using 1,000-tick readiness, 50/10-tick momentum and exact 3/4 entry-pattern frequency. Automatic selection waits until the bot is stopped and all tracked contracts have settled; it never changes the market mid-cycle.</p>
             <div className="bot-row"><span>Scanner connection:</span><strong>{autoVolatilityScanEnabled ? volatilityScanner.connection : "OFF"}</strong></div>
             {volatilityScanner.error && <p role="status" className="text-xs text-rose-700">{volatilityScanner.error}</p>}
             {volatilityScanner.bestMarket && <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3">
