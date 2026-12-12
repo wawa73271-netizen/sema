@@ -1119,7 +1119,8 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
                 status: "error", details: { proposal_error: errorMessage },
               }).eq("id", rowId));
               setExecutionMessage(`Could not get a trade price: ${errorMessage}`);
-              void finishAutomaticRun(`Could not get a trade price: ${errorMessage}`, "error");
+              if (autoConfigRef.current?.everyTickEnabled) setExecutionMessage(`Every Tick proposal rejected; this opportunity is skipped: ${errorMessage}`);
+              else void finishAutomaticRun(`Could not get a trade price: ${errorMessage}`, "error");
             }
             if (data.req_id === BUY_REQ_ID && pendingBuyRef.current) {
               const pending = pendingBuyRef.current; pendingBuyRef.current = null; contractRowRef.current = null; setExecutionBusy(false); buyGuardRef.current = new BuyAttemptGuard();
@@ -1127,7 +1128,11 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
               if (statementTimerRef.current) clearTimeout(statementTimerRef.current);
               void createSupabaseClient().from("trading_contracts").update({ status: "error", details: { buy_error: errorMessage } }).eq("id", pending.rowId);
               setExecutionMessage(errorMessage);
-              if (pending.automated) void finishAutomaticRun(`Automated buy rejected: ${errorMessage}`, "error");
+              if (pending.automated) {
+                autoTradeInFlightRef.current = false;
+                if (autoConfigRef.current?.everyTickEnabled) setExecutionMessage(`Every Tick purchase rejected; this opportunity is skipped: ${errorMessage}`);
+                else void finishAutomaticRun(`Automated buy rejected: ${errorMessage}`, "error");
+              }
             }
           }
           if (data.msg_type === "balance" && data.balance) {
@@ -1231,7 +1236,8 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
               if (prepared) void prepared.then(({ rowId }) => createSupabaseClient().from("trading_contracts").update({
                 status: "error", details: { proposal_error: "Deriv returned an incomplete proposal." },
               }).eq("id", rowId));
-              void finishAutomaticRun("Could not get a trade price.", "error");
+              if (autoConfigRef.current?.everyTickEnabled) setExecutionMessage("Every Tick proposal was incomplete; this opportunity is skipped.");
+              else void finishAutomaticRun("Could not get a trade price.", "error");
             } else {
               autoProposalRef.current = null;
               const quote = { id: String(proposal.id), askPrice, payout, receivedAt: Date.now() };
@@ -1246,6 +1252,19 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
                 // valid purchase while the previous result is being written to the database.
                 if (!autoRunningRef.current || autoPausedRef.current) {
                   autoTradeInFlightRef.current = false;
+                  return;
+                }
+                const activeConfig = autoConfigRef.current;
+                const proposalTick = expected.executionDiagnostics.proposalRequestTick.sequence;
+                if (activeConfig?.everyTickEnabled && (activeConfig.everyTickCycleTicks >= 15 || currentTickSnapshotRef.current.sequence > proposalTick)) {
+                  const prepared = autoPendingRowPromiseRef.current;
+                  autoPendingRowPromiseRef.current = null;
+                  if (prepared) {
+                    const { rowId } = await prepared;
+                    await createSupabaseClient().from("trading_contracts").update({ status: "error", details: { purchase_skipped: activeConfig.everyTickCycleTicks >= 15 ? "15-tick cycle limit reached before proposal arrived." : "Proposal arrived after its tick opportunity; stale quote was not purchased." } }).eq("id", rowId).eq("status", "pending");
+                  }
+                  autoTradeInFlightRef.current = false;
+                  setExecutionMessage(activeConfig.everyTickCycleTicks >= 15 ? "15-tick limit reached. Late proposal discarded; waiting for settlement." : "Proposal arrived after its tick. Stale quote discarded; waiting for the next tick.");
                   return;
                 }
                 await submitPurchase(expected.side, quote, expected.stake, true, proposalDiagnostics);
