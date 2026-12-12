@@ -456,9 +456,9 @@ export default function Home() {
                 <button id="even-odd-every-tick" type="button" role="switch" aria-checked={evenOddEveryTickEnabled}
                   onClick={() => { const next = !evenOddEveryTickEnabled; setEvenOddEveryTickEnabled(next); if (next) setEvenOddBurstEnabled(false); }} disabled={botRunning || mode !== "strategy"}
                   className={`rounded-full px-3 py-2 text-xs font-semibold ${evenOddEveryTickEnabled ? "bg-sky-600 text-white" : "bg-slate-200 text-slate-700"} disabled:opacity-50`}>
-                  {evenOddEveryTickEnabled ? "ON · 15 ticks" : "OFF"}
+                  {evenOddEveryTickEnabled ? "ON · 7 ticks" : "OFF"}
                 </button>
-                <span className="bot-note">Strategy mode only. After a valid 3/4 entry, attempts purchases on available ticks for up to 15 tick opportunities. Then waits for all settlements and a fresh entry. Missed ticks are not queued.</span>
+                <span className="bot-note">Strategy mode only. After a valid 3/4 entry, attempts purchases on available ticks for up to 7 tick opportunities. Then waits for all settlements and a fresh entry. Missed ticks are not queued.</span>
               </div>
             </div>}
             {contractFamily === "even_odd" && <div className="bot-row">
