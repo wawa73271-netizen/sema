@@ -43,6 +43,7 @@ export default function Home() {
   const [recoveryEnabled, setRecoveryEnabled] = useState(false);
   const [recoveryLossLimitPercent, setRecoveryLossLimitPercent] = useState("10");
   const [recoveryTarget, setRecoveryTarget] = useState("0.05");
+  const [recoveryMarketLock, setRecoveryMarketLock] = useState<{ status: "clear" | "pending" | "paused"; outstandingLoss: number; symbol: string | null }>({ status: "clear", outstandingLoss: 0, symbol: null });
   const [tradeSide, setTradeSide] = useState<"DIGITEVEN" | "DIGITODD">("DIGITEVEN");
   const [contractFamily, setContractFamily] = useState<"even_odd" | "over_under" | "rise_fall">("even_odd");
   const [predictionDigit, setPredictionDigit] = useState("");
@@ -72,6 +73,13 @@ export default function Home() {
       marketChallengeRef.current = null;
       return;
     }
+    // Keep the same market selected while recovery debt remains. A safety-paused
+    // recovery ledger releases this lock so the scanner can find another market.
+    if (recoveryMarketLock.status === "pending" && recoveryMarketLock.symbol) {
+      marketChallengeRef.current = null;
+      if (market.selectedSymbol !== recoveryMarketLock.symbol) market.setSelectedSymbol(recoveryMarketLock.symbol);
+      return;
+    }
     // Never carry a challenger streak across an active bot/contract boundary.
     if (botRunning || executionUi.contractOpen) {
       marketChallengeRef.current = null;
@@ -97,7 +105,7 @@ export default function Home() {
       market.setSelectedSymbol(best.market.symbol);
       marketChallengeRef.current = null;
     }
-  }, [autoVolatilityScanEnabled, botRunning, executionUi.contractOpen, volatilityScanner.bestMarket, volatilityScanner.results, market.selectedSymbol, market.setSelectedSymbol]);
+  }, [autoVolatilityScanEnabled, botRunning, executionUi.contractOpen, recoveryMarketLock, volatilityScanner.bestMarket, volatilityScanner.results, market.selectedSymbol, market.setSelectedSymbol]);
   const total = market.ticks.length;
   const recent50 = useMemo(() => summarizeParityWindow(market.ticks, 50), [market.ticks]);
   const recent10 = useMemo(() => summarizeParityWindow(market.ticks, 10), [market.ticks]);
@@ -384,6 +392,7 @@ export default function Home() {
               </button>
             </div>
             <p className="bot-note">Scans up to 8 supported 1-second Volatility markets using 1,000-tick readiness, 50/10-tick momentum and standard 3/4 entry-pattern frequency (the optional 2-entry remains gated by live dominance conditions). Automatic selection waits until the bot is stopped and all tracked contracts have settled; it never changes the market mid-cycle.</p>
+            {recoveryMarketLock.status === "pending" && recoveryMarketLock.symbol && <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50 p-2 text-xs text-amber-900">Recovery market lock active: {recoveryMarketLock.symbol}. Outstanding recovery debt: {recoveryMarketLock.outstandingLoss.toFixed(2)} {accountBalance?.currency ?? ""}. The scanner will not switch markets until recovery is complete. A recovery safety pause releases this lock.</p>}
             <div className="bot-row"><span>Scanner connection:</span><strong>{autoVolatilityScanEnabled ? volatilityScanner.connection : "OFF"}</strong></div>
             {volatilityScanner.error && <p role="status" className="text-xs text-rose-700">{volatilityScanner.error}</p>}
             {volatilityScanner.bestMarket && <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3">
@@ -600,6 +609,7 @@ export default function Home() {
               strategyMarketContextRef={strategyMarketContextRef}
               runCommand={runCommand}
               onRunStateChange={setBotRunning}
+              onRecoveryStateChange={setRecoveryMarketLock}
               onExecutionUiStateChange={updateExecutionUi}
               onConnectionStatusChange={setDerivConnectionStatus}
               onLoginStateChange={setIsLoggedIn}
@@ -618,7 +628,7 @@ export default function Home() {
           </section>
         </div>
         {contractFamily !== "rise_fall" && <section className="bot-support-panel">
-          <BotPersistencePanel derivAccountId={accountBalance?.accountId ?? null} currency={accountBalance?.currency ?? null} disabled={botRunning} stake={stake} setStake={setStake} stake2={stake2} setStake2={setStake2} maxConsecutiveLosses={maxConsecutiveLosses} setMaxConsecutiveLosses={setMaxConsecutiveLosses} candleInterval={candleInterval} setCandleInterval={setCandleInterval} targetProfit={targetProfit} setTargetProfit={setTargetProfit} stopLoss={stopLoss} setStopLoss={setStopLoss} durationTicks={durationTicks} setDurationTicks={setDurationTicks} contractType={tradeSide} setContractType={setTradeSide} symbol={market.selectedSymbol} setSymbol={market.setSelectedSymbol} mode={mode} setMode={setMode} recoveryEnabled={recoveryEnabled} setRecoveryEnabled={setRecoveryEnabled} recoveryLossLimitPercent={recoveryLossLimitPercent} setRecoveryLossLimitPercent={setRecoveryLossLimitPercent} recoveryTarget={recoveryTarget} setRecoveryTarget={setRecoveryTarget} />
+          <BotPersistencePanel derivAccountId={accountBalance?.accountId ?? null} currency={accountBalance?.currency ?? null} onRecoveryStateChange={setRecoveryMarketLock} disabled={botRunning} stake={stake} setStake={setStake} stake2={stake2} setStake2={setStake2} maxConsecutiveLosses={maxConsecutiveLosses} setMaxConsecutiveLosses={setMaxConsecutiveLosses} candleInterval={candleInterval} setCandleInterval={setCandleInterval} targetProfit={targetProfit} setTargetProfit={setTargetProfit} stopLoss={stopLoss} setStopLoss={setStopLoss} durationTicks={durationTicks} setDurationTicks={setDurationTicks} contractType={tradeSide} setContractType={setTradeSide} symbol={market.selectedSymbol} setSymbol={market.setSelectedSymbol} mode={mode} setMode={setMode} recoveryEnabled={recoveryEnabled} setRecoveryEnabled={setRecoveryEnabled} recoveryLossLimitPercent={recoveryLossLimitPercent} setRecoveryLossLimitPercent={setRecoveryLossLimitPercent} recoveryTarget={recoveryTarget} setRecoveryTarget={setRecoveryTarget} />
         </section>}
         </div>
         </div>
