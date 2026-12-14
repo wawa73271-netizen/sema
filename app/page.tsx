@@ -587,8 +587,8 @@ export default function Home() {
               burstEnabled={contractFamily === "even_odd" && evenOddBurstEnabled}
               everyTickEnabled={contractFamily === "even_odd" && evenOddEveryTickEnabled}
               recoveryEnabled={recoveryEnabled}
-              recoveryLossLimitPercent={Number(recoveryLossLimitPercent) || 10}
-              recoveryTarget={Number(recoveryTarget) || 0.05}
+              recoveryLossLimitPercent={Number.isFinite(Number(recoveryLossLimitPercent)) ? Number(recoveryLossLimitPercent) : 10}
+              recoveryTarget={Number.isFinite(Number(recoveryTarget)) ? Number(recoveryTarget) : 0.05}
               tradeSide={tradeSide}
               strategyDirection={strategyDirection}
               strategyEntrySignal={strategyEntrySignal}
