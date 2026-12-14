@@ -27,7 +27,7 @@ assert.equal(classifyShortTermDominance(
 ), null);
 assert.equal(classifyShortTermDominance(
   window(120, 80, "EVEN"), window(60, 40, "EVEN"), window(30, 20, "EVEN"),
-  window(18, 12, "EVEN"), window(30, 30, "NEUTRAL"),
+  window(18, 12, "EVEN"), window(29, 30, "NEUTRAL"),
 ), null, "incomplete timing windows must not authorize entry");
 
 const dominanceWindow = (momentum, evenPercent, oddPercent) => ({
