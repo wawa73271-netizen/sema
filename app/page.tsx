@@ -45,6 +45,38 @@ export default function Home() {
   const [recoveryTarget, setRecoveryTarget] = useState("0.05");
   const [recoveryMarketLock, setRecoveryMarketLock] = useState<{ status: "clear" | "pending" | "paused"; outstandingLoss: number; symbol: string | null }>({ status: "clear", outstandingLoss: 0, symbol: null });
   const [recoveryTargetRemaining, setRecoveryTargetRemaining] = useState<number | null>(null);
+  const [soundEnabled, setSoundEnabled] = useState(false);
+  const [profitSoundEnabled, setProfitSoundEnabled] = useState(true);
+  const [lossSoundEnabled, setLossSoundEnabled] = useState(true);
+  const audioContextRef = useRef<AudioContext | null>(null);
+  const soundedContractsRef = useRef(new Set<string>());
+  const prepareSound = useCallback(() => {
+    try {
+      const AudioContextConstructor = window.AudioContext;
+      if (!AudioContextConstructor) return;
+      if (!audioContextRef.current) audioContextRef.current = new AudioContextConstructor();
+      if (audioContextRef.current.state === "suspended") void audioContextRef.current.resume();
+    } catch { /* Audio is optional and never affects execution. */ }
+  }, []);
+  const handleSettlementSound = useCallback((contractId: string, profit: number) => {
+    if (!soundEnabled || !contractId || soundedContractsRef.current.has(contractId) || !Number.isFinite(profit) || profit === 0) return;
+    if (profit > 0 && !profitSoundEnabled) return;
+    if (profit < 0 && !lossSoundEnabled) return;
+    soundedContractsRef.current.add(contractId);
+    try {
+      const context = audioContextRef.current;
+      if (!context || context.state !== "running") return;
+      const oscillator = context.createOscillator();
+      const gain = context.createGain();
+      oscillator.type = "sine";
+      oscillator.frequency.value = profit > 0 ? 880 : 220;
+      gain.gain.setValueAtTime(0.0001, context.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.12, context.currentTime + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, context.currentTime + 0.24);
+      oscillator.connect(gain); gain.connect(context.destination);
+      oscillator.start(); oscillator.stop(context.currentTime + 0.25);
+    } catch { /* Sound failure must never interrupt a trade or settlement. */ }
+  }, [soundEnabled, profitSoundEnabled, lossSoundEnabled]);
   const [tradeSide, setTradeSide] = useState<"DIGITEVEN" | "DIGITODD">("DIGITEVEN");
   const [contractFamily, setContractFamily] = useState<"even_odd" | "over_under" | "rise_fall">("even_odd");
   const [predictionDigit, setPredictionDigit] = useState("");
@@ -629,7 +661,7 @@ export default function Home() {
           </section>
         </div>
         {contractFamily !== "rise_fall" && <section className="bot-support-panel">
-          <BotPersistencePanel derivAccountId={accountBalance?.accountId ?? null} currency={accountBalance?.currency ?? null} onRecoveryStateChange={setRecoveryMarketLock} onRecoverySummaryChange={setRecoveryTargetRemaining} disabled={botRunning} stake={stake} setStake={setStake} stake2={stake2} setStake2={setStake2} maxConsecutiveLosses={maxConsecutiveLosses} setMaxConsecutiveLosses={setMaxConsecutiveLosses} candleInterval={candleInterval} setCandleInterval={setCandleInterval} targetProfit={targetProfit} setTargetProfit={setTargetProfit} stopLoss={stopLoss} setStopLoss={setStopLoss} durationTicks={durationTicks} setDurationTicks={setDurationTicks} contractType={tradeSide} setContractType={setTradeSide} symbol={market.selectedSymbol} setSymbol={market.setSelectedSymbol} mode={mode} setMode={setMode} recoveryEnabled={recoveryEnabled} setRecoveryEnabled={setRecoveryEnabled} recoveryLossLimitPercent={recoveryLossLimitPercent} setRecoveryLossLimitPercent={setRecoveryLossLimitPercent} recoveryTarget={recoveryTarget} setRecoveryTarget={setRecoveryTarget} />
+          <BotPersistencePanel derivAccountId={accountBalance?.accountId ?? null} currency={accountBalance?.currency ?? null} onRecoveryStateChange={setRecoveryMarketLock} onRecoverySummaryChange={setRecoveryTargetRemaining} soundEnabled={soundEnabled} setSoundEnabled={setSoundEnabled} profitSoundEnabled={profitSoundEnabled} setProfitSoundEnabled={setProfitSoundEnabled} lossSoundEnabled={lossSoundEnabled} setLossSoundEnabled={setLossSoundEnabled} disabled={botRunning} stake={stake} setStake={setStake} stake2={stake2} setStake2={setStake2} maxConsecutiveLosses={maxConsecutiveLosses} setMaxConsecutiveLosses={setMaxConsecutiveLosses} candleInterval={candleInterval} setCandleInterval={setCandleInterval} targetProfit={targetProfit} setTargetProfit={setTargetProfit} stopLoss={stopLoss} setStopLoss={setStopLoss} durationTicks={durationTicks} setDurationTicks={setDurationTicks} contractType={tradeSide} setContractType={setTradeSide} symbol={market.selectedSymbol} setSymbol={market.setSelectedSymbol} mode={mode} setMode={setMode} recoveryEnabled={recoveryEnabled} setRecoveryEnabled={setRecoveryEnabled} recoveryLossLimitPercent={recoveryLossLimitPercent} setRecoveryLossLimitPercent={setRecoveryLossLimitPercent} recoveryTarget={recoveryTarget} setRecoveryTarget={setRecoveryTarget} />
         </section>}
         </div>
         </div>
