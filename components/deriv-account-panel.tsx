@@ -1728,8 +1728,10 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
                     + Array.from(everyTickReservedStakeRef.current.values()).reduce((total, reserved) => total + reserved, 0)
                     + (pendingBuyRef.current?.stake ?? 0);
                   const referenceBalance = recoveryRunConfigRef.current?.referenceBalance ?? balanceRef.current ?? 0;
-                  if (balanceRef.current === null || committed + sized.stake > balanceRef.current ||
-                      !canPlaceRecoveryExposure(currentLedger, committed + sized.stake, referenceBalance, activeConfig.recoveryLossLimitPercent)) {
+                  const recoveryExposureMultiplier = activeConfig.burstEnabled ? Math.max(1, burstRemainingRef.current) : 1;
+                  const plannedRecoveryExposure = sized.stake * recoveryExposureMultiplier;
+                  if (balanceRef.current === null || committed + plannedRecoveryExposure > balanceRef.current ||
+                      !canPlaceRecoveryExposure(currentLedger, committed + plannedRecoveryExposure, referenceBalance, activeConfig.recoveryLossLimitPercent)) {
                     autoProposalRef.current = null;
                     autoTradeInFlightRef.current = false;
                     const prepared = autoPendingRowPromiseRef.current;
@@ -1757,6 +1759,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
                     const socket = socketRef.current;
                     if (!currentAccount?.currency || !socket || socket.readyState !== WebSocket.OPEN) throw new Error("Connection lost while requesting the recovery-sized quote.");
                     if (!reserveSharedRequestBudget(1)) throw new Error("Deriv request budget is exhausted; recovery-sized purchase was not sent.");
+                    if (activeConfig.burstEnabled) burstStakeRef.current = sized.stake;
                     autoProposalRef.current = { ...expected, stake: sized.stake, recoverySizingAttempted: true };
                     const recoveryRequest = buildDigitProposal({
                       amount: sized.stake, currency: currentAccount.currency, contractType: expected.side,
