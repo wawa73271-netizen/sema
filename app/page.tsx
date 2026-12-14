@@ -352,7 +352,7 @@ export default function Home() {
                 <p className="mt-1 text-xs text-[var(--muted)]">{recent10.momentum === "NEUTRAL" ? "No half-window shift" : `${recent10.momentum} gaining in second half`}</p>
               </div>
             </div>
-            <p className="mt-3 text-[11px] text-[var(--muted)]">Context only: these readings monitor changing conditions. They do not replace, add delay to, or alter the exact 3–4 opposite-bit entry trigger.</p>
+            <p className="mt-3 text-[11px] text-[var(--muted)]">Context only: normal entries remain immediate after 3–4 opposite bits. A 2-bit entry is allowed only when 10- and 50-tick momentum, parity trend, and the 50-tick percentage lead all agree.</p>
           </div>
           <p className="mt-4 text-xs text-[var(--muted)]">Strong digit threshold: 10% of the current observation window.</p>
         </section>
@@ -380,7 +380,7 @@ export default function Home() {
                 {autoVolatilityScanEnabled ? "ON · scanning" : "OFF"}
               </button>
             </div>
-            <p className="bot-note">Scans up to 8 supported 1-second Volatility markets using 1,000-tick readiness, 50/10-tick momentum and exact 3/4 entry-pattern frequency. Automatic selection waits until the bot is stopped and all tracked contracts have settled; it never changes the market mid-cycle.</p>
+            <p className="bot-note">Scans up to 8 supported 1-second Volatility markets using 1,000-tick readiness, 50/10-tick momentum and valid entry-pattern frequency (3/4 standard; 2 only with confirmed dominance). Automatic selection waits until the bot is stopped and all tracked contracts have settled; it never changes the market mid-cycle.</p>
             <div className="bot-row"><span>Scanner connection:</span><strong>{autoVolatilityScanEnabled ? volatilityScanner.connection : "OFF"}</strong></div>
             {volatilityScanner.error && <p role="status" className="text-xs text-rose-700">{volatilityScanner.error}</p>}
             {volatilityScanner.bestMarket && <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3">
@@ -462,13 +462,13 @@ export default function Home() {
         <BotWidget id="entry-intelligence" title="Smart entry intelligence">
           <div className="bot-block-body">
             <div className="bot-row"><span>Locked direction source:</span><strong>Initial 1,000-tick analysis</strong></div>
-            <div className="bot-row"><span>Entry trigger:</span><strong>Exactly 3 or 4 opposite bits</strong></div>
+            <div className="bot-row"><span>Entry trigger:</span><strong>3 or 4 opposite bits; 2 only when all dominance gates agree</strong></div>
             <div className="bot-row"><span>Rejected sequence:</span><strong>5 or more opposite bits</strong></div>
             <div className="grid grid-cols-2 gap-3 rounded-lg border border-[var(--border)] p-3">
               <div><p className="text-xs text-[var(--muted)]">Last 50 ticks</p><p className="mt-1 text-sm font-semibold tabular-nums">{recent50.sampleSize ? `E ${recent50.evenPercent?.toFixed(1)}% · O ${recent50.oddPercent?.toFixed(1)}%` : "Collecting…"}</p><p className="mt-1 text-xs text-[var(--muted)]">{recent50.momentum === "NEUTRAL" ? "Momentum neutral" : `${recent50.momentum} gaining`}</p></div>
               <div><p className="text-xs text-[var(--muted)]">Last 10 ticks</p><p className="mt-1 text-sm font-semibold tabular-nums">{recent10.sampleSize ? `E ${recent10.evenPercent?.toFixed(1)}% · O ${recent10.oddPercent?.toFixed(1)}%` : "Collecting…"}</p><p className="mt-1 text-xs text-[var(--muted)]">{recent10.momentum === "NEUTRAL" ? "Momentum neutral" : `${recent10.momentum} gaining`}</p></div>
             </div>
-            <p className="bot-note">These windows monitor market deterioration; they do not add a confirmation delay or change the 3–4 opposite-bit trigger. Historical win-rate and expected-value gating remain disabled until enough labelled trade outcomes are collected and validated.</p>
+            <p className="bot-note">Normal 3/4 entries remain immediate. The optional 2-digit entry requires 10/50-tick momentum agreement, matching parity trend, and a 50-tick percentage lead. Historical win-rate and expected-value gating remain disabled until enough labelled trade outcomes are collected and validated.</p>
           </div>
         </BotWidget>
 
@@ -524,7 +524,7 @@ export default function Home() {
                   className={`rounded-full px-3 py-2 text-xs font-semibold ${evenOddEveryTickEnabled ? "bg-sky-600 text-white" : "bg-slate-200 text-slate-700"} disabled:opacity-50`}>
                   {evenOddEveryTickEnabled ? "ON · 7 ticks" : "OFF"}
                 </button>
-                <span className="bot-note">Strategy mode only. After a valid 3/4 entry, attempts purchases on available ticks for up to 7 tick opportunities. Then waits for all settlements and a fresh entry. Missed ticks are not queued.</span>
+                <span className="bot-note">Strategy mode only. After a valid entry (3/4 standard, or 2 with confirmed dominance), attempts purchases on available ticks for up to 7 tick opportunities. Then waits for all settlements and a fresh entry. Missed ticks are not queued.</span>
               </div>
             </div>}
             {contractFamily === "even_odd" && <div className="bot-row">
