@@ -11,7 +11,7 @@ import { RiseFallExecutionPanel } from "@/components/rise-fall-execution-panel";
 import { classifyShortTermDominance, detectExactParityEntry, summarizeParityWindow } from "@/lib/even-odd-intelligence";
 import { EvenOddHistoricalPerformance } from "@/components/even-odd-historical-performance";
 import { useVolatilityScanner } from "@/hooks/use-volatility-scanner";
-import { capBalancedMarketBuyCount, isNearBalancedParity, recommendMarketBuyCount, summarizeShortTermParity } from "@/lib/market-balance-learning";
+import { capBalancedMarketBuyCount, isNearBalancedParity, summarizeShortTermParity } from "@/lib/market-balance-learning";
 
 type Tab = "analyzer" | "bot-builder" | "rise-fall";
 type Mode = "run" | "strategy";
