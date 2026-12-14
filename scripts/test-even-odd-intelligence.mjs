@@ -36,7 +36,7 @@ assert.deepEqual(classifyShortTermDominance(
 assert.deepEqual([0, 3, 4, 6, 7, 12].map(classifyOppositeStreak), ["normal", "normal", "warning", "warning", "warning", "warning"]);
 assert.throws(() => classifyOppositeStreak(-1));
 assert.equal(confirmsExtremeImbalance({ oppositeRunLength: 7, oldSide: "ODD", momentum200: "EVEN", momentum100: "EVEN", momentum50: "EVEN", parityTrend: "DIGITEVEN" }), true);
-assert.equal(confirmsExtremeImbalance({ oppositeRunLength: 7, oldSide: "ODD", momentum200: "ODD", momentum100: "EVEN", momentum50: "EVEN", parityTrend: "DIGITEVEN" }), false, "one conflicting longer momentum window blocks a shift");
+assert.equal(confirmsExtremeImbalance({ oppositeRunLength: 7, oldSide: "ODD", momentum200: "ODD", momentum100: "EVEN", momentum50: "EVEN", parityTrend: "DIGITEVEN" }), true, "two aligned momentum windows including 50 ticks confirm despite one conflicting window");
 assert.equal(confirmsExtremeImbalance({ oppositeRunLength: 6, oldSide: "ODD", momentum200: "EVEN", momentum100: "EVEN", momentum50: "EVEN", parityTrend: "DIGITEVEN" }), false, "a streak shorter than seven cannot shift direction");
 assert.equal(confirmsExtremeImbalance({ oppositeRunLength: 7, oldSide: "ODD", momentum200: "EVEN", momentum100: "EVEN", momentum50: "EVEN", parityTrend: "NEUTRAL" }), false, "neutral parity trend cannot confirm a shift");
 
