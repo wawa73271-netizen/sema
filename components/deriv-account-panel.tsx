@@ -157,6 +157,33 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
   // Read the market hook's source-updated ref directly, not through React renders.
   const currentTickSnapshotRef = strategyTickSnapshotRef;
   const entrySignalSnapshotRef = useRef<TickDiagnosticSnapshot | null>(null);
+  const lastMonitorAllowanceRef = useRef<number | null>(null);
+
+  // Apply live scanner reassessments during the run, not only after a seven-tick
+  // cycle. A worsening pattern may reduce the remaining run cap immediately;
+  // it never interrupts a run already in progress and never exceeds 10.
+  useEffect(() => {
+    const config = autoConfigRef.current;
+    if (!everyTickEnabled || !config?.everyTickEnabled || !autoRunningRef.current) return;
+    const suggested = Math.max(1, Math.min(10, Math.floor(adaptiveRunAllowance || 3)));
+    const cycleInProgress = config.strategyEntryTriggered || config.everyTickCycleTicks > 0;
+    const minimumToFinishCurrentRun = config.everyTickRunsCompleted + (cycleInProgress ? 1 : 0);
+    const revised = Math.max(minimumToFinishCurrentRun, Math.min(config.everyTickRunAllowance, suggested));
+    if (revised < config.everyTickRunAllowance) {
+      const previous = config.everyTickRunAllowance;
+      config.everyTickRunAllowance = revised;
+      if (lastMonitorAllowanceRef.current !== revised) {
+        lastMonitorAllowanceRef.current = revised;
+        setExecutionMessage(`Background market monitor reduced the run allowance from ${previous} to ${revised}. The current seven-opportunity run will finish unless a safety stop occurs.`);
+        void recordStrategyEvent(
+          "adaptive_run_allowance_reduced",
+          `Live short-term market reassessment reduced the run allowance from ${previous} to ${revised}.`,
+          config.strategySide,
+          { previous_allowance: previous, revised_allowance: revised, completed_runs: config.everyTickRunsCompleted, current_run_in_progress: cycleInProgress, monitor_score_allowance: suggested },
+        );
+      }
+    }
+  }, [adaptiveRunAllowance, everyTickEnabled, strategyTickSequence]);
   const lastSettlementSnapshotRef = useRef<TickDiagnosticSnapshot | null>(null);
 
   useEffect(() => {
