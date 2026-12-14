@@ -143,7 +143,8 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
   const consecutiveLossesRef = useRef(0);
   const sessionProfitRef = useRef(0);
   const recoveryLedgerRef = useRef<RecoveryLedger>(createRecoveryLedger());
-  const recoveryRunConfigRef = useRef<{ enabled: boolean; lossLimitPercent: number; recoveryTarget: number; referenceBalance: number } | null>(null);
+  const recoveryRunConfigRef = useRef<{ enabled: boolean; lossLimitPercent: number; recoveryTarget: number; referenceBalance: number; symbol: string } | null>(null);
+  const recoveryPersistRef = useRef<Promise<void>>(Promise.resolve());
   const activeContractRef = useRef("");
   const activeContractSymbolRef = useRef("");
   const activeTradeRef = useRef<{ automated: boolean; stake: number; side: DigitContractType } | null>(null);
@@ -782,26 +783,31 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     }
   }
 
-  async function persistRecoverySettlement(profit: number, market: string): Promise<{ recovered: boolean; safetyLimitReached: boolean; ledger: RecoveryLedger } | null> {
+  async function persistRecoverySettlement(profit: number): Promise<{ recovered: boolean; safetyLimitReached: boolean; ledger: RecoveryLedger } | null> {
     const settings = recoveryRunConfigRef.current;
     if (!settings?.enabled) return null;
-    const current = recoveryLedgerRef.current;
-    if (current.status === "clear" && current.outstandingLoss === 0 && profit >= 0) return null;
-    const result = applyRecoverySettlement(current, profit, settings.referenceBalance, settings.lossLimitPercent);
-    recoveryLedgerRef.current = result.ledger;
-    const supabase = createSupabaseClient();
-    const { data: { user }, error: userError } = await supabase.auth.getUser();
-    const account = selectedAccountRef.current;
-    if (userError || !user || !account) throw new Error("Could not identify the Deriv account for recovery persistence.");
-    const { error } = await supabase.from("recovery_accounts").upsert({
-      user_id: user.id, deriv_account_id: account.account_id, currency: account.currency,
-      outstanding_loss: result.ledger.outstandingLoss, recovery_profit: result.ledger.recoveryProfit,
-      recovery_target: settings.recoveryTarget, reference_balance: result.ledger.referenceBalance,
-      loss_limit_amount: result.ledger.lossLimitAmount, status: result.ledger.status,
-      last_market_symbol: market, last_stop_reason: result.safetyLimitReached ? "Account recovery loss safety limit reached" : null, updated_at: new Date().toISOString(),
-    }, { onConflict: "user_id,deriv_account_id,currency" });
-    if (error) throw error;
-    return result;
+    const currentStatus = recoveryLedgerRef.current;
+    if (currentStatus.status === "clear" && currentStatus.outstandingLoss === 0 && profit >= 0) return null;
+    const operation = recoveryPersistRef.current.then(async () => {
+      const current = recoveryLedgerRef.current;
+      const result = applyRecoverySettlement(current, profit, settings.referenceBalance, settings.lossLimitPercent);
+      recoveryLedgerRef.current = result.ledger;
+      const supabase = createSupabaseClient();
+      const { data: { user }, error: userError } = await supabase.auth.getUser();
+      const account = selectedAccountRef.current;
+      if (userError || !user || !account) throw new Error("Could not identify the Deriv account for recovery persistence.");
+      const { error } = await supabase.from("recovery_accounts").upsert({
+        user_id: user.id, deriv_account_id: account.account_id, currency: account.currency,
+        outstanding_loss: result.ledger.outstandingLoss, recovery_profit: result.ledger.recoveryProfit,
+        recovery_target: settings.recoveryTarget, reference_balance: result.ledger.referenceBalance,
+        loss_limit_amount: result.ledger.lossLimitAmount, status: result.ledger.status,
+        last_market_symbol: settings.symbol, last_stop_reason: result.safetyLimitReached ? "Account recovery loss safety limit reached" : null, updated_at: new Date().toISOString(),
+      }, { onConflict: "user_id,deriv_account_id,currency" });
+      if (error) throw error;
+      return result;
+    });
+    recoveryPersistRef.current = operation.then(() => undefined, () => undefined);
+    return await operation;
   }
 
   async function finishAutomaticRun(reason: string, status: "stopped" | "completed" | "error" = "stopped") {
@@ -979,7 +985,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     consecutiveLossesRef.current = 0;
     sessionProfitRef.current = 0;
     recoveryLedgerRef.current = loadedRecoveryLedger;
-    recoveryRunConfigRef.current = recoveryEnabled ? { enabled: true, lossLimitPercent: recoveryLossLimitPercent, recoveryTarget, referenceBalance: loadedRecoveryLedger.referenceBalance ?? balanceRef.current ?? currentAccount.balance ?? 0 } : null;
+    recoveryRunConfigRef.current = recoveryEnabled ? { enabled: true, lossLimitPercent: recoveryLossLimitPercent, recoveryTarget, referenceBalance: loadedRecoveryLedger.referenceBalance ?? balanceRef.current ?? currentAccount.balance ?? 0, symbol } : null;
     autoPausedRef.current = false;
     setAutoPaused(false);
     setHasStartedRun(true);
@@ -1232,7 +1238,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
 
     let recoverySettlement: Awaited<ReturnType<typeof persistRecoverySettlement>> = null;
     if (settledTrade?.automated && recoveryRunConfigRef.current?.enabled && Number.isFinite(profit)) {
-      try { recoverySettlement = await persistRecoverySettlement(profit, tracked?.rowId ? marketSymbolRef.current : symbol); }
+      try { recoverySettlement = await persistRecoverySettlement(profit); }
       catch (error) {
         setExecutionMessage("Recovery ledger could not be saved. New purchases are stopped for safety.");
         if (autoRunningRef.current) await finishAutomaticRun("Recovery ledger persistence failed. Automation stopped for safety.", "error");
