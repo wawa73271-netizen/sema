@@ -8,7 +8,7 @@ import { BotPerformanceSidebar } from "@/components/bot-performance-sidebar";
 import { BotBuilderWorkspace, BotWidget } from "@/components/bot-builder-workspace";
 import { RiseFallWorkspace } from "@/components/rise-fall-workspace";
 import { RiseFallExecutionPanel } from "@/components/rise-fall-execution-panel";
-import { detectExactParityEntry, summarizeParityWindow } from "@/lib/even-odd-intelligence";
+import { detectDominanceEntrySide, detectExactParityEntry, summarizeParityWindow } from "@/lib/even-odd-intelligence";
 import { EvenOddHistoricalPerformance } from "@/components/even-odd-historical-performance";
 import { useVolatilityScanner } from "@/hooks/use-volatility-scanner";
 
@@ -155,12 +155,7 @@ export default function Home() {
   // Standard entry is 3/4 opposite digits. A 2-digit pullback is enabled
   // only when both short and 50-tick momentum, plus parity trend, favour the
   // side that appears immediately after the two opposite digits.
-  const dominanceEntrySide = recent10.momentum === recent50.momentum &&
-    (recent10.momentum === "EVEN" || recent10.momentum === "ODD") &&
-    parityTrend === (recent10.momentum === "EVEN" ? "DIGITEVEN" : "DIGITODD") &&
-    ((recent10.momentum === "EVEN" && recent50.evenPercent !== null && recent50.oddPercent !== null && recent50.evenPercent > recent50.oddPercent) ||
-     (recent10.momentum === "ODD" && recent50.evenPercent !== null && recent50.oddPercent !== null && recent50.oddPercent > recent50.evenPercent))
-    ? recent10.momentum as "EVEN" | "ODD" : null;
+  const dominanceEntrySide = detectDominanceEntrySide(recent10, recent50, parityTrend);
   const strategyEntry = useMemo(() => detectExactParityEntry(market.ticks, dominanceEntrySide), [market.ticks, dominanceEntrySide]);
   const strategyEntrySignal = strategyEntry?.side ?? null;
   const strategyEntryContext = useMemo<EntryContext | null>(() => {
