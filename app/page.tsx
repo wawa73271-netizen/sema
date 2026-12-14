@@ -157,7 +157,7 @@ export default function Home() {
   // side that appears immediately after the two opposite digits.
   const dominanceEntrySide = recent10.momentum === recent50.momentum &&
     (recent10.momentum === "EVEN" || recent10.momentum === "ODD") &&
-    parityTrend === recent10.momentum &&
+    parityTrend === (recent10.momentum === "EVEN" ? "DIGITEVEN" : "DIGITODD") &&
     ((recent10.momentum === "EVEN" && recent50.evenPercent !== null && recent50.oddPercent !== null && recent50.evenPercent > recent50.oddPercent) ||
      (recent10.momentum === "ODD" && recent50.evenPercent !== null && recent50.oddPercent !== null && recent50.oddPercent > recent50.evenPercent))
     ? recent10.momentum as "EVEN" | "ODD" : null;
