@@ -253,7 +253,9 @@ export default function Home() {
     tickSequence: 0, tickEpoch: 0, latestDigit: null, observedTicks: 0,
     evenPercent: null, oddPercent: null, strongEven: 0, strongOdd: 0,
     strongDigits: [], digitCounts: [], greenDigit: null, blueDigit: null,
-    momentum50: "UNKNOWN", evenPercent50: null, oddPercent50: null,
+    momentum200: "UNKNOWN", momentum100: "UNKNOWN", momentum50: "UNKNOWN",
+    evenPercent200: null, oddPercent200: null, evenPercent100: null, oddPercent100: null,
+    evenPercent50: null, oddPercent50: null,
     momentum10: "UNKNOWN", evenPercent10: null, oddPercent10: null, parityTrend: "NEUTRAL",
   });
   strategyMarketContextRef.current = {
@@ -268,7 +270,10 @@ export default function Home() {
     digitCounts: market.stats.map((item) => ({ digit: item.digit, count: item.count })),
     greenDigit: greenDigit ?? null,
     blueDigit: blueDigit ?? null,
-    momentum50: recent50.momentum, evenPercent50: recent50.evenPercent, oddPercent50: recent50.oddPercent,
+    momentum200: recent200.momentum, momentum100: recent100.momentum, momentum50: recent50.momentum,
+    evenPercent200: recent200.evenPercent, oddPercent200: recent200.oddPercent,
+    evenPercent100: recent100.evenPercent, oddPercent100: recent100.oddPercent,
+    evenPercent50: recent50.evenPercent, oddPercent50: recent50.oddPercent,
     momentum10: recent10.momentum, evenPercent10: recent10.evenPercent, oddPercent10: recent10.oddPercent,
     parityTrend,
   };
