@@ -22,16 +22,23 @@ assert.equal(classifyShortTermDominance(window(80, 120, "ODD"), window(50, 50, "
 
 
 
-// The new classifier requires full 200/100/50 dominance samples and 30/50/60
-// timing samples; a strong 30-tick burst cannot override longer-window conflict.
+// Entry authorization uses 200/100/50 only; 30/60 and micro-windows do not gate it.
 assert.equal(classifyShortTermDominance(
   window(120, 80, "EVEN"), window(40, 60, "ODD"), window(20, 30, "ODD"),
   window(18, 12, "EVEN"), window(24, 36, "ODD"),
 ), null);
 assert.deepEqual(classifyShortTermDominance(
   window(120, 80, "EVEN"), window(60, 40, "EVEN"), window(30, 20, "EVEN"),
-  window(18, 12, "EVEN"), window(30, 30, "NEUTRAL"),
-), { side: "EVEN", triggerRunLength: 3, strength: "strong" }, "neutral short timing windows must not veto aligned 200/100/50 dominance");
+  window(18, 12, "ODD"), window(30, 30, "NEUTRAL"),
+), { side: "EVEN", triggerRunLength: 3, strength: "strong" }, "30/60 timing windows must not veto aligned 200/100/50 dominance");
+assert.deepEqual(classifyShortTermDominance(
+  window(120, 80, "EVEN"), window(60, 40, "EVEN"), window(30, 20, "NEUTRAL"),
+  window(18, 12, "ODD"), window(30, 30, "NEUTRAL"),
+), { side: "EVEN", triggerRunLength: 4, strength: "moderate" }, "neutral 50-tick momentum uses cautious 4-tick trigger");
+assert.equal(classifyShortTermDominance(
+  window(120, 80, "EVEN"), window(40, 60, "ODD"), window(30, 20, "EVEN"),
+  window(18, 12, "EVEN"), window(30, 30, "EVEN"),
+), null, "conflicting 100-tick balance blocks entry");
 
 assert.deepEqual([0, 3, 4, 6, 7, 12].map(classifyOppositeStreak), ["normal", "normal", "warning", "warning", "warning", "warning"]);
 assert.throws(() => classifyOppositeStreak(-1));
