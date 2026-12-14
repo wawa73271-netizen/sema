@@ -786,10 +786,9 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
   async function persistRecoverySettlement(profit: number): Promise<{ recovered: boolean; safetyLimitReached: boolean; ledger: RecoveryLedger } | null> {
     const settings = recoveryRunConfigRef.current;
     if (!settings?.enabled) return null;
-    const currentStatus = recoveryLedgerRef.current;
-    if (currentStatus.status === "clear" && currentStatus.outstandingLoss === 0 && profit >= 0) return null;
     const operation = recoveryPersistRef.current.then(async () => {
       const current = recoveryLedgerRef.current;
+      if (current.status === "clear" && current.outstandingLoss === 0 && profit >= 0) return null;
       const result = applyRecoverySettlement(current, profit, settings.referenceBalance, settings.lossLimitPercent);
       recoveryLedgerRef.current = result.ledger;
       const supabase = createSupabaseClient();
