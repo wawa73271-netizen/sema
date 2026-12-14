@@ -11,7 +11,7 @@ import { RiseFallExecutionPanel } from "@/components/rise-fall-execution-panel";
 import { classifyShortTermDominance, detectExactParityEntry, summarizeParityWindow } from "@/lib/even-odd-intelligence";
 import { EvenOddHistoricalPerformance } from "@/components/even-odd-historical-performance";
 import { useVolatilityScanner } from "@/hooks/use-volatility-scanner";
-import { recommendMarketRunAllowance } from "@/lib/market-balance-learning";
+import { recommendMarketBuyCount } from "@/lib/market-balance-learning";
 
 type Tab = "analyzer" | "bot-builder" | "rise-fall";
 type Mode = "run" | "strategy";
@@ -115,9 +115,9 @@ export default function Home() {
   const backgroundMarketMonitorEnabled = autoVolatilityScanEnabled || (evenOddEveryTickEnabled && mode === "strategy");
   const volatilityScanner = useVolatilityScanner(backgroundMarketMonitorEnabled);
   const selectedMarketScan = volatilityScanner.results.find((item) => item.market.symbol === market.selectedSymbol) ?? null;
-  // Default to 3 runs until the selected market has a complete 1,000-tick scan.
-  const adaptiveRunAllowance = selectedMarketScan?.status === "READY"
-    ? recommendMarketRunAllowance(selectedMarketScan.score, selectedMarketScan.eligible)
+  // Select individual purchases for the next Every Tick run, not a number of runs.
+  const adaptiveRunBuyLimit = selectedMarketScan?.status === "READY"
+    ? recommendMarketBuyCount(selectedMarketScan.score, selectedMarketScan.eligible)
     : 3;
   const marketChallengeRef = useRef<{ symbol: string; evaluations: number } | null>(null);
   useEffect(() => {
@@ -443,13 +443,13 @@ export default function Home() {
             <p className="bot-note">Scans up to 8 supported 1-second Volatility markets using 1,000-tick readiness, 50/10-tick momentum and standard 3/4 entry-pattern frequency (the optional 2-entry remains gated by live dominance conditions). Automatic selection waits until the bot is stopped and all tracked contracts have settled; it never changes the market mid-cycle.</p>
             {contractFamily === "even_odd" && recoveryEnabled && recoveryMarketLock.status === "pending" && recoveryMarketLock.symbol && <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50 p-2 text-xs text-amber-900">Recovery debt originated on: {recoveryMarketLock.symbol}. Outstanding recovery debt: {recoveryMarketLock.outstandingLoss.toFixed(2)} {accountBalance?.currency ?? ""}. The debt remains account-wide; automatic scanning may select another eligible market before the next run.</p>}
             <div className="bot-row"><span>Scanner connection:</span><strong>{backgroundMarketMonitorEnabled ? volatilityScanner.connection : "OFF"}</strong></div>
-            <div className="bot-row"><span>Live adaptive run allowance for selected market:</span><strong>{adaptiveRunAllowance} / 10 runs</strong></div>
-            <p className="bot-note">The background monitor runs automatically during Every Tick. It updates the market pattern score from rolling 10/50-tick windows and can reduce the remaining run allowance while trading. Initial fallback is 3 until a full scan is ready. Maximum 10 runs; each run has up to 7 tick opportunities.</p>
+            <div className="bot-row"><span>Recommended purchases in next run:</span><strong>{adaptiveRunBuyLimit} / 10 buys</strong></div>
+            <p className="bot-note">The background monitor reassesses rolling 10/50-tick parity, momentum and entry-pattern frequency. It selects 1–10 individual purchases for the next run. The current run keeps its selected buy limit; the next run is reassessed after settlement. Initial fallback is 3 buys until a full scan is ready.</p>
             {volatilityScanner.error && <p role="status" className="text-xs text-rose-700">{volatilityScanner.error}</p>}
             {volatilityScanner.bestMarket && <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3">
               <p className="text-xs font-semibold uppercase tracking-wide text-emerald-800">Top eligible market</p>
               <p className="mt-1 font-semibold text-emerald-950">{volatilityScanner.bestMarket.market.name}</p>
-              <p className="mt-1 text-xs text-emerald-800">Pattern score {volatilityScanner.bestMarket.score}/100 · {volatilityScanner.bestMarket.entryPatterns} entry patterns · allowance {recommendMarketRunAllowance(volatilityScanner.bestMarket.score, volatilityScanner.bestMarket.eligible)}/10 runs</p>
+              <p className="mt-1 text-xs text-emerald-800">Pattern score {volatilityScanner.bestMarket.score}/100 · {volatilityScanner.bestMarket.entryPatterns} entry patterns · next-run buy recommendation {recommendMarketBuyCount(volatilityScanner.bestMarket.score, volatilityScanner.bestMarket.eligible)}/10</p>
             </div>}
             <div className="space-y-2">
               {volatilityScanner.results.map((item) => <div key={item.market.symbol} className="flex items-center justify-between gap-3 rounded-lg border border-[var(--border)] p-2 text-xs">
@@ -620,9 +620,9 @@ export default function Home() {
                 <button id="even-odd-every-tick" type="button" role="switch" aria-checked={evenOddEveryTickEnabled}
                   onClick={() => { const next = !evenOddEveryTickEnabled; setEvenOddEveryTickEnabled(next); if (next) setEvenOddBurstEnabled(false); }} disabled={botRunning || mode !== "strategy"}
                   className={`rounded-full px-3 py-2 text-xs font-semibold ${evenOddEveryTickEnabled ? "bg-sky-600 text-white" : "bg-slate-200 text-slate-700"} disabled:opacity-50`}>
-                  {evenOddEveryTickEnabled ? "ON · 7 ticks" : "OFF"}
+                  {evenOddEveryTickEnabled ? "ON · adaptive buys" : "OFF"}
                 </button>
-                <span className="bot-note">Strategy mode only. After a valid entry (3/4 standard, or 2 with confirmed dominance), uses up to 7 tick opportunities per run. SEMA selects 1–10 runs per market (default 3 until scanner data is ready), reassesses before each remaining run, and never increases the original allowance. Missed ticks are not queued.</span>
+                <span className="bot-note">Strategy mode only. After a valid entry, SEMA buys on consecutive ticks up to the selected 1–10 purchase limit. While waiting for entry, the background monitor can update that limit. Once a run starts, its limit stays fixed until all contracts settle. Missed ticks are not queued.</span>
               </div>
             </div>}
             {contractFamily === "even_odd" && <div className="bot-row">
@@ -681,7 +681,7 @@ export default function Home() {
               mode={mode}
               burstEnabled={contractFamily === "even_odd" && evenOddBurstEnabled}
               everyTickEnabled={contractFamily === "even_odd" && evenOddEveryTickEnabled}
-              adaptiveRunAllowance={adaptiveRunAllowance}
+              adaptiveRunBuyLimit={adaptiveRunBuyLimit}
               recoveryEnabled={recoveryEnabled}
               recoveryLossLimitPercent={Number.isFinite(Number(recoveryLossLimitPercent)) ? Number(recoveryLossLimitPercent) : 10}
               recoveryTarget={Number.isFinite(Number(recoveryTarget)) ? Number(recoveryTarget) : 0.05}
