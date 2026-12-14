@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { calculateExpectedValue, detectExactParityEntry, summarizeHistoricalPerformance, summarizeParityWindow } from "../lib/even-odd-intelligence.ts";
+import { calculateExpectedValue, classifyOppositeStreak, detectDominanceEntrySide, detectExactParityEntry, summarizeHistoricalPerformance, summarizeParityWindow } from "../lib/even-odd-intelligence.ts";
 
 const digits = (values) => values.map((digit) => ({ digit }));
 assert.deepEqual(detectExactParityEntry(digits([1, 3, 5, 2])), { side: "DIGITEVEN", oppositeRunLength: 3 });
@@ -9,6 +9,19 @@ assert.deepEqual(detectExactParityEntry(digits([1, 3, 2]), "EVEN"), { side: "DIG
 assert.equal(detectExactParityEntry(digits([1, 3, 2]), "ODD"), null);
 assert.deepEqual(detectExactParityEntry(digits([2, 4, 1]), "ODD"), { side: "DIGITODD", oppositeRunLength: 2 });
 assert.equal(detectExactParityEntry(digits([1, 3, 5, 7, 9, 2])), null);
+
+const dominanceWindow = (momentum, evenPercent, oddPercent) => ({
+  sampleSize: 50, evenCount: 0, oddCount: 0, evenPercent, oddPercent,
+  evenMomentumPoints: null, momentum,
+});
+assert.equal(detectDominanceEntrySide(dominanceWindow("EVEN", 60, 40), dominanceWindow("EVEN", 60, 40), "DIGITEVEN"), "EVEN");
+assert.equal(detectDominanceEntrySide(dominanceWindow("ODD", 40, 60), dominanceWindow("ODD", 40, 60), "DIGITODD"), "ODD");
+assert.equal(detectDominanceEntrySide(dominanceWindow("EVEN", 60, 40), dominanceWindow("ODD", 40, 60), "DIGITEVEN"), null);
+assert.equal(detectDominanceEntrySide(dominanceWindow("EVEN", 60, 40), dominanceWindow("EVEN", 60, 40), "DIGITODD"), null);
+assert.equal(detectDominanceEntrySide(dominanceWindow("EVEN", 50, 50), dominanceWindow("EVEN", 50, 50), "DIGITEVEN"), null);
+assert.equal(detectDominanceEntrySide(dominanceWindow("EVEN", null, null), dominanceWindow("EVEN", null, null), "DIGITEVEN"), null);
+assert.deepEqual([0, 3, 4, 6, 7, 12].map(classifyOppositeStreak), ["normal", "normal", "warning", "warning", "shift", "shift"]);
+assert.throws(() => classifyOppositeStreak(-1));
 
 const ticks = Array.from({ length: 50 }, (_, index) => ({ digit: index < 25 ? 1 : 2 }));
 const summary = summarizeParityWindow(ticks, 50);
