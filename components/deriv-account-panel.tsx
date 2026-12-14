@@ -502,10 +502,17 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
         if (rowError) throw rowError;
         rowId = row.id;
       }
-      if (automated && (!autoRunningRef.current || autoPausedRef.current)) {
+      const activeStrategyConfig = autoConfigRef.current;
+      const strategyPurchaseBlocked = activeStrategyConfig?.mode === "strategy" &&
+        (activeStrategyConfig.directionWarningActive || activeStrategyConfig.strategySide !== type);
+      if (automated && (!autoRunningRef.current || autoPausedRef.current || strategyPurchaseBlocked)) {
+        const reason = activeStrategyConfig?.directionWarningActive
+          ? "Opposite-side streak warning paused new purchases."
+          : strategyPurchaseBlocked ? "Strategy direction changed before the proposal was ready."
+          : "Automation stopped before submitting the buy.";
         const { error: cancelError } = await createSupabaseClient().from("trading_contracts").update({
-          status: "error", details: { purchase_cancelled: "Automation stopped before submitting the buy." },
-        }).eq("id", rowId);
+          status: "error", details: { purchase_cancelled: reason },
+        }).eq("id", rowId).eq("status", "pending");
         if (cancelError) throw cancelError;
         setExecutionBusy(false);
         autoTradeInFlightRef.current = false;
@@ -584,9 +591,16 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     catch (error) { everyTickRowsRef.current.delete(requestId); everyTickReservedStakeRef.current.delete(requestId); throw error; }
     const { rowId, sessionId: currentSessionId } = preparedRow;
     everyTickRowsRef.current.delete(requestId);
-    if (!autoRunningRef.current || autoPausedRef.current) {
+    const strategyConfig = autoConfigRef.current;
+    const strategyPurchaseBlocked = strategyConfig?.mode === "strategy" &&
+      (strategyConfig.directionWarningActive || strategyConfig.strategySide !== type);
+    if (!autoRunningRef.current || autoPausedRef.current || strategyPurchaseBlocked) {
       everyTickReservedStakeRef.current.delete(requestId);
-      await createSupabaseClient().from("trading_contracts").update({ status: "error", details: { purchase_cancelled: "Automation was paused or stopped before this buy was sent." } }).eq("id", rowId).eq("status", "pending");
+      const reason = strategyConfig?.directionWarningActive
+        ? "Opposite-side streak warning paused new purchases."
+        : strategyPurchaseBlocked ? "Strategy direction changed before the proposal was ready."
+        : "Automation was paused or stopped before this buy was sent.";
+      await createSupabaseClient().from("trading_contracts").update({ status: "error", details: { purchase_cancelled: reason } }).eq("id", rowId).eq("status", "pending");
       return;
     }
     if (!socket || socketRef.current !== socket || socket.readyState !== WebSocket.OPEN || socketAccountIdRef.current !== accountIdRef.current || !account?.currency) {
@@ -1041,7 +1055,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
             config.strategyEntryTriggered = true;
             config.everyTickCycleTicks = 1;
             setEveryTickProgress(1);
-            setExecutionMessage("Previous 7-tick cycle settled. Fresh 3/4 entry confirmed; new Every Tick cycle started · 1/7.");
+            setExecutionMessage(`Previous 7-tick cycle settled. Fresh ${strategyEntryContext?.triggerRunLength ?? "3/4"}-opposite entry confirmed; new Every Tick cycle started · 1/7.`);
             requestAutomaticProposalRef.current(config.strategySide, config.currentStake);
           } else {
             setExecutionMessage("7-tick cycle complete and all contracts settled. Waiting for a fresh 3/4 opposite-parity entry.");
@@ -1063,7 +1077,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     config.strategyEntryTriggered = true;
     void recordStrategyEvent(
       "entry_triggered",
-      `3/4 opposite-parity entry triggered for ${config.strategySide}.`,
+      `${strategyEntryContext?.triggerRunLength ?? "3/4"}-opposite-parity entry triggered for ${config.strategySide}.`,
       config.strategySide,
       { entry_context: strategyEntryContext, every_tick_enabled: config.everyTickEnabled, every_tick_opportunity: config.everyTickEnabled ? 1 : null },
     );
