@@ -114,15 +114,14 @@ export default function Home() {
   // Every Tick always activates the background scanner; the optional scanner toggle also enables it for manual market selection.
   const backgroundMarketMonitorEnabled = autoVolatilityScanEnabled || (evenOddEveryTickEnabled && mode === "strategy");
   const volatilityScanner = useVolatilityScanner(backgroundMarketMonitorEnabled);
-  const selectedMarketScan = volatilityScanner.results.find((item) => item.market.symbol === market.selectedSymbol) ?? null;
   // Near-balanced parity is a cautious mode: it limits the next Every Tick run
   // to at most three individual purchases, independently of entry streak length.
   const shortTermParityBalance = summarizeShortTermParity(market.ticks.slice(-10), market.ticks.slice(-50));
   const nearBalancedParity = isNearBalancedParity(shortTermParityBalance.score, market.ticks.length >= 50);
   // Select individual purchases for the next Every Tick run, not a number of runs.
-  const marketRecommendedBuyCount = selectedMarketScan?.status === "READY"
-    ? recommendMarketBuyCount(selectedMarketScan.score, selectedMarketScan.eligible)
-    : 3;
+  // General market-quality scores must never control trade size. Until a separately
+  // validated strategy evaluator supplies a run allowance, retain the conservative 3-buy baseline. 
+  const marketRecommendedBuyCount = 3;
   const adaptiveRunBuyLimit = capBalancedMarketBuyCount(marketRecommendedBuyCount, shortTermParityBalance.score, market.ticks.length >= 50);
   const marketChallengeRef = useRef<{ symbol: string; evaluations: number } | null>(null);
   useEffect(() => {
@@ -454,25 +453,26 @@ export default function Home() {
                 {autoVolatilityScanEnabled ? "ON · scanning" : "OFF"}
               </button>
             </div>
-            <p className="bot-note">Scans up to 8 supported 1-second Volatility markets using 1,000-tick readiness, 50/10-tick momentum and standard 3/4 entry-pattern frequency (the optional 2-entry remains gated by live dominance conditions). Automatic selection waits until the bot is stopped and all tracked contracts have settled; it never changes the market mid-cycle.</p>
+            <p className="bot-note">Scans every Volatility market returned by Deriv, including standard and 1-second variants. It ranks general market characteristics only; it does not evaluate the Even/Odd entry pattern or predict trade outcomes. Automatic market selection is allowed only while the bot is stopped and no contract is open.</p>
             {contractFamily === "even_odd" && recoveryEnabled && recoveryMarketLock.status === "pending" && recoveryMarketLock.symbol && <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50 p-2 text-xs text-amber-900">Recovery debt originated on: {recoveryMarketLock.symbol}. Outstanding recovery debt: {recoveryMarketLock.outstandingLoss.toFixed(2)} {accountBalance?.currency ?? ""}. The debt remains account-wide; automatic scanning may select another eligible market before the next run.</p>}
             <div className="bot-row"><span>Scanner connection:</span><strong>{backgroundMarketMonitorEnabled ? volatilityScanner.connection : "OFF"}</strong></div>
             <div className="bot-row"><span>Pending run purchase limit:</span><strong>{adaptiveRunBuyLimit} / 10 buys</strong></div>
-            <p className="bot-note">The background monitor reassesses rolling 10/50-tick parity, momentum and entry-pattern frequency. It selects 1–10 individual purchases for the pending run. A run does not exist until the first valid entry triggers its first purchase. Once active, its purchase limit stays fixed; after settlement, the pending limit is reassessed. Initial fallback is 3 buys until a full scan is ready.</p>
+            <p className="bot-note">Market-quality ranking is deliberately separate from execution sizing. The pending Every Tick run uses a conservative 3-purchase baseline, capped further by the existing near-balanced safeguard. A general market-quality score cannot increase trade size.</p>
             {volatilityScanner.error && <p role="status" className="text-xs text-rose-700">{volatilityScanner.error}</p>}
             {volatilityScanner.bestMarket && <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3">
-              <p className="text-xs font-semibold uppercase tracking-wide text-emerald-800">Top eligible market</p>
+              <p className="text-xs font-semibold uppercase tracking-wide text-emerald-800">Highest-quality market</p>
               <p className="mt-1 font-semibold text-emerald-950">{volatilityScanner.bestMarket.market.name}</p>
-              <p className="mt-1 text-xs text-emerald-800">Pattern score {volatilityScanner.bestMarket.score}/100 · {volatilityScanner.bestMarket.entryPatterns} entry patterns · next-run buy recommendation {recommendMarketBuyCount(volatilityScanner.bestMarket.score, volatilityScanner.bestMarket.eligible)}/10</p>
+              <p className="mt-1 text-xs text-emerald-800">General market quality {volatilityScanner.bestMarket.score}/100 · Green {volatilityScanner.bestMarket.greenDigit ?? "—"} ({volatilityScanner.bestMarket.greenSide ?? "—"}) · Blue {volatilityScanner.bestMarket.blueDigit ?? "—"} ({volatilityScanner.bestMarket.blueSide ?? "—"})</p>
+              <p className="mt-1 text-xs text-emerald-800">Strong EVEN: {volatilityScanner.bestMarket.strongEvenDigits.join(", ") || "none"} · Strong ODD: {volatilityScanner.bestMarket.strongOddDigits.join(", ") || "none"}</p>
             </div>}
             <div className="space-y-2">
               {volatilityScanner.results.map((item) => <div key={item.market.symbol} className="flex items-center justify-between gap-3 rounded-lg border border-[var(--border)] p-2 text-xs">
-                <div className="min-w-0"><p className="truncate font-semibold">{item.market.name}</p><p className="text-[var(--muted)]">{item.observedTicks}/1,000 ticks · {item.status} · E {item.evenPercent?.toFixed(1) ?? "—"}% / O {item.oddPercent?.toFixed(1) ?? "—"}%</p></div>
-                <strong className="shrink-0 tabular-nums">{item.eligible ? item.score : "—"}</strong>
+                <div className="min-w-0 flex-1"><p className="truncate font-semibold">{item.market.name}</p><p className="text-[var(--muted)]">{item.observedTicks}/1,000 ticks · {item.status} · E {item.evenPercent?.toFixed(1) ?? "—"}% / O {item.oddPercent?.toFixed(1) ?? "—"}%</p><p className="text-[var(--muted)]">Strong E [{item.strongEvenDigits.join(",") || "—"}] · O [{item.strongOddDigits.join(",") || "—"}] · Green {item.greenDigit ?? "—"} {item.greenSide ?? ""} · Blue {item.blueDigit ?? "—"} {item.blueSide ?? ""}</p><p className="text-[var(--muted)]">Speed {item.tickSpeedScore?.toFixed(1) ?? "—"}/15 · Distribution {item.distributionStabilityScore?.toFixed(1) ?? "—"}/15 · Dominance {item.dominanceConsistencyScore?.toFixed(1) ?? "—"}/10</p></div>
+                <div className="shrink-0 text-right"><strong className="tabular-nums">{item.status === "READY" ? item.score : "—"}</strong><p className="text-[10px] text-[var(--muted)]">{item.eligible ? "QUALITY PASS" : item.status === "READY" ? "DATA CHECK" : "COLLECTING"}</p></div>
               </div>)}
               {!volatilityScanner.results.length && <p className="text-xs text-[var(--muted)]">{autoVolatilityScanEnabled ? "Discovering Volatility markets…" : "Enable scanning to compare markets."}</p>}
             </div>
-            <p className="bot-note">The score ranks market readiness, not expected profit or a guaranteed win rate. Historical outcome validation is still required before treating any market as profitable.</p>
+            <p className="bot-note">The 100-point score ranks general market characteristics, not expected profit or win probability. Strong-digit/Green-Blue alignment (20), tick-speed consistency (15), digit-distribution stability (15), 200/100/50 dominance consistency (10), digit concentration (10), parity-percentage stability (10), Green/Blue turnover (10), natural parity-run behaviour (5), and tick-data quality (5). A separate Even/Odd strategy evaluation must validate actual results before trading.</p>
           </div>
         </BotWidget>
 
