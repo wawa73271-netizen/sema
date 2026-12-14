@@ -1255,7 +1255,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
         sessionProfitRef.current += profit;
         if (recoverySettlement?.safetyLimitReached) {
           burstRemainingRef.current = 0;
-          await finishAutomaticRun("Account recovery safety limit reached. This market is closed at a loss; the outstanding recovery debt is saved and no new purchases will be made.", "stopped");
+          await finishAutomaticRun("Account recovery safety limit reached. SEMA has ended trading on this market at a loss; the outstanding recovery debt is saved and no new purchases will be made.", "stopped");
         } else if (recoverySettlement?.recovered) {
           burstRemainingRef.current = 0;
           await finishAutomaticRun("Recovery completed: outstanding loss and recovery target have been covered. Waiting for all open contracts to settle before releasing the market.", "completed");
@@ -1264,13 +1264,13 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
           await finishAutomaticRun("Target profit reached (" + sessionProfitRef.current.toFixed(2) + " " + (selectedAccountRef.current?.currency ?? "") + ").", "completed");
         } else if (config.stopLoss !== null && sessionProfitRef.current <= -config.stopLoss) {
           burstRemainingRef.current = 0;
-          await finishAutomaticRun("Stop loss reached (" + sessionProfitRef.current.toFixed(2) + " " + (selectedAccountRef.current?.currency ?? "") + ").", "completed");
+          await finishAutomaticRun(config.recoveryEnabled && recoveryLedgerRef.current.status !== "clear" ? "Configured stop-loss reached. SEMA ended this market session; outstanding recovery debt remains saved for a later eligible market." : "Stop loss reached (" + sessionProfitRef.current.toFixed(2) + " " + (selectedAccountRef.current?.currency ?? "") + ").", "stopped");
         } else if (status === "lost") {
           consecutiveLossesRef.current += 1;
           config.currentStake = config.secondStake;
           if (consecutiveLossesRef.current >= config.maxConsecutiveLosses) {
             burstRemainingRef.current = 0;
-            await finishAutomaticRun("Automation stopped after " + config.maxConsecutiveLosses + " consecutive losses.");
+            await finishAutomaticRun(config.recoveryEnabled && recoveryLedgerRef.current.status !== "clear" ? "Market session ended after " + config.maxConsecutiveLosses + " consecutive losses. Outstanding recovery debt remains saved for a later eligible market." : "Automation stopped after " + config.maxConsecutiveLosses + " consecutive losses.");
           }
         } else if (status === "won") {
           consecutiveLossesRef.current = 0;
