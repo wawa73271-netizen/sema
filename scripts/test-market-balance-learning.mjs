@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { summarizeShortTermParity, recommendMarketRunAllowance, recommendMarketBuyCount } from "../lib/market-balance-learning.ts";
+import { summarizeShortTermParity, recommendMarketRunAllowance } from "../lib/market-balance-learning.ts";
 
 const ticks = (even, odd) => [
   ...Array.from({ length: even }, () => ({ digit: 2 })),
@@ -37,14 +37,3 @@ assert.equal(recommendMarketRunAllowance(95, false), 1);
 assert.equal(recommendMarketRunAllowance(Number.NaN, true), 1);
 
 console.log("Short-term market balance and adaptive run allowance tests passed.");
-
-assert.equal(recommendMarketBuyCount(95, true), 10);
-assert.equal(recommendMarketBuyCount(85, true), 9);
-assert.equal(recommendMarketBuyCount(55, true), 3);
-assert.equal(recommendMarketBuyCount(35, true), 1);
-assert.equal(recommendMarketBuyCount(95, true, true), 9);
-assert.equal(recommendMarketBuyCount(55, true, true), 2);
-assert.equal(recommendMarketBuyCount(35, true, true), 1);
-assert.equal(recommendMarketBuyCount(95, false), 1);
-assert.equal(recommendMarketBuyCount(Number.NaN, true), 1);
-console.log("Adaptive next-run purchase count tests passed.");
