@@ -81,8 +81,13 @@ export function BotPersistencePanel({ disabled, stake, setStake, stake2, setStak
       const { error } = await createClient().from("bot_configs").insert({
         user_id: userId, name: configName.trim() || "My Even/Odd bot", underlying_symbol: symbol,
         stake: parsedStake, contract_type: contractType, operating_mode: mode, duration: Number(durationTicks), duration_unit: "t", amount_basis: "stake",
-        strategy_settings: { strategy: "even_odd", observation_window: 1000, strong_digit_percent: 10,
-          strong_digit_minimum_count: 100, green_digit_required: true, blue_digit_support: true, tie_behavior: "wait", stake_2: parsedStake2, candle_interval: parsedCandleInterval, stake_progression: "stake_1_then_stake_2_reset_on_win",
+        strategy_settings: { strategy: "even_odd", observation_window: 1000, momentum_windows: [10, 50], strong_digit_percent: 10,
+          strong_digit_minimum_count: 100, green_digit_required: true, blue_digit_support: true, tie_behavior: "wait",
+          entry_rules: { standard_opposite_run_lengths: [3, 4], dominance_early_entry_run_length: 2,
+            dominance_requires_10_50_momentum_agreement: true, dominance_requires_matching_parity_trend: true,
+            dominance_requires_50_tick_percentage_lead: true, reject_opposite_run_length_gte: 5 },
+          direction_shift: { warning_starts_at_opposite_streak: 4, shift_at_opposite_streak: 7, resume_old_side_if_streak_breaks_before_shift: true },
+          every_tick_max_opportunities: 7, stake_2: parsedStake2, candle_interval: parsedCandleInterval, stake_progression: "stake_1_then_stake_2_reset_on_win",
           max_consecutive_losses: parsedLossLimit, target_profit: targetProfit === "" ? null : Number(targetProfit),
           stop_loss: stopLoss === "" ? null : Number(stopLoss) },
       });

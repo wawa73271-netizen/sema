@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { createClient as createSupabaseClient } from "@/lib/supabase/client";
+import { classifyOppositeStreak } from "@/lib/even-odd-intelligence";
 import { BuyAttemptGuard, buildDigitProposal, buildOpenContractSubscription, buildProposalBuy, parseAvailableDigitContracts, supportsContractDuration, type AvailableDigitContracts, type DigitContractType } from "@/lib/deriv-trading";
 
 type Account = { account_id: string; account_type: string; currency: string; balance?: number };
@@ -15,7 +16,7 @@ const OPEN_CONTRACT_REQ_ID = 9203;
 const AUTO_PROPOSAL_REQ_ID = 9301;
 const EVERY_TICK_PROPOSAL_REQ_ID_BASE = 10000;
 const EVERY_TICK_MAX_OPPORTUNITIES = 7;
-export type EntryContext = { triggerRunLength: 3 | 4; lockedSide: "EVEN" | "ODD"; overallEvenPercent: number | null; overallOddPercent: number | null; strongEven: number; strongOdd: number; greenDigit: number | null; blueDigit: number | null; momentum50: string; evenPercent50: number | null; oddPercent50: number | null; momentum10: string; evenPercent10: number | null; oddPercent10: number | null; parityTrend: string };
+export type EntryContext = { triggerRunLength: 2 | 3 | 4; lockedSide: "EVEN" | "ODD"; overallEvenPercent: number | null; overallOddPercent: number | null; strongEven: number; strongOdd: number; greenDigit: number | null; blueDigit: number | null; momentum50: string; evenPercent50: number | null; oddPercent50: number | null; momentum10: string; evenPercent10: number | null; oddPercent10: number | null; parityTrend: string };
 export type LiveTickSnapshot = { sequence: number; epoch: number; digit: number | null; sampledAt: string };
 export type MarketContextSnapshot = {
   tickSequence: number; tickEpoch: number; latestDigit: number | null; observedTicks: number;
@@ -30,7 +31,7 @@ type ExecutionDiagnostics = { entrySignal: TickDiagnosticSnapshot | null; propos
 type PendingBuy = { side: DigitContractType; proposalId: string; price: number; stake: number; currency: string; symbol: string; sentAt: number; rowId: string; sessionId: string; automated: boolean; everyTick?: boolean; entryContext: EntryContext | null; executionDiagnostics: ExecutionDiagnostics | null };
 type RunCommand = { id: number; action: "start" | "stop" | "pause" | "resume" };
 type ExecutionUiState = { started: boolean; running: boolean; paused: boolean; contractOpen: boolean; ticks: number | null; duration: number; result: "won" | "lost" | null };
-type RunConfig = { baseStake: number; secondStake: number; currentStake: number; maxConsecutiveLosses: number; duration: number; mode: "run" | "strategy"; side: DigitContractType; strategySide: DigitContractType | null; strategyEntryTriggered: boolean; strategyLastTickSequence: number; entryContext: EntryContext | null; targetProfit: number | null; stopLoss: number | null; symbol: string; burstEnabled: boolean; everyTickEnabled: boolean; everyTickCycleTicks: number; directionWarningActive: boolean; directionConfirmTicks: number; lockedSideTouchCount: number };
+type RunConfig = { baseStake: number; secondStake: number; currentStake: number; maxConsecutiveLosses: number; duration: number; mode: "run" | "strategy"; side: DigitContractType; strategySide: DigitContractType | null; strategyEntryTriggered: boolean; strategyLastTickSequence: number; entryContext: EntryContext | null; targetProfit: number | null; stopLoss: number | null; symbol: string; burstEnabled: boolean; everyTickEnabled: boolean; everyTickCycleTicks: number; directionWarningActive: boolean; directionConfirmTicks: number; oppositeSideConsecutiveCount: number };
 type AutoProposal = { side: DigitContractType; stake: number; executionDiagnostics: ExecutionDiagnostics };
 type TrackedDigitTrade = { rowId: string; sessionId: string; trade: { automated: boolean; stake: number; side: DigitContractType }; subscriptionId: string | null; entryContext: EntryContext | null; executionDiagnostics: ExecutionDiagnostics | null };
 type ConnectionStatus = "connected" | "connecting" | "error" | "disconnected";
@@ -402,7 +403,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       everyTickBuyTimersRef.current.delete(requestId);
     }
     if (pending.automated && autoConfigRef.current?.mode === "strategy") {
-      // Attribute only the first confirmed contract to the 3/4-bit trigger.
+      // Attribute only the first confirmed contract to the entry trigger.
       // Continuous follow-on trades do not represent new pattern entries.
       autoConfigRef.current.entryContext = null;
     }
@@ -438,6 +439,24 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     if (buyGuardRef.current.currentState === "pending") buyGuardRef.current.markUncertain();
     setExecutionMessage("Checking your activity. Another trade is blocked until this one is confirmed.");
     socket.send(JSON.stringify({ statement: 1, action_type: "buy", date_from: Math.max(0, Math.floor(pending.sentAt / 1000) - 10), description: 1, limit: 50, req_id: STATEMENT_REQ_ID }));
+  }
+
+  function isStrategyPurchaseBlocked(type: DigitContractType) {
+    const config = autoConfigRef.current;
+    if (config?.mode !== "strategy") return false;
+    if (config.directionWarningActive || config.strategySide !== type) return true;
+
+    // React effects may not yet have processed the latest incoming tick when
+    // an asynchronous proposal/database response arrives. Project that tick
+    // before allowing a buy; if multiple ticks are unprocessed, fail closed.
+    const unprocessedTicks = strategyTickSequence - config.strategyLastTickSequence;
+    if (unprocessedTicks > 1) return true;
+    if (unprocessedTicks === 1 && strategyLatestDigit !== null) {
+      const latestIsOpposite = (strategyLatestDigit % 2 === 0) !== (config.strategySide === "DIGITEVEN");
+      const projectedRun = latestIsOpposite ? config.oppositeSideConsecutiveCount + 1 : 0;
+      return classifyOppositeStreak(projectedRun) !== "normal";
+    }
+    return false;
   }
 
   async function submitPurchase(type: DigitContractType, quote: ProposalQuote, amount: number, automated: boolean, executionDiagnostics: ExecutionDiagnostics | null = null) {
@@ -502,10 +521,14 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
         if (rowError) throw rowError;
         rowId = row.id;
       }
-      if (automated && (!autoRunningRef.current || autoPausedRef.current)) {
+      const strategyPurchaseBlocked = isStrategyPurchaseBlocked(type);
+      if (automated && (!autoRunningRef.current || autoPausedRef.current || strategyPurchaseBlocked)) {
+        const reason = strategyPurchaseBlocked
+          ? "Strategy direction changed or an opposite-side streak paused this purchase."
+          : "Automation stopped before submitting the buy.";
         const { error: cancelError } = await createSupabaseClient().from("trading_contracts").update({
-          status: "error", details: { purchase_cancelled: "Automation stopped before submitting the buy." },
-        }).eq("id", rowId);
+          status: "error", details: { purchase_cancelled: reason },
+        }).eq("id", rowId).eq("status", "pending");
         if (cancelError) throw cancelError;
         setExecutionBusy(false);
         autoTradeInFlightRef.current = false;
@@ -584,9 +607,13 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     catch (error) { everyTickRowsRef.current.delete(requestId); everyTickReservedStakeRef.current.delete(requestId); throw error; }
     const { rowId, sessionId: currentSessionId } = preparedRow;
     everyTickRowsRef.current.delete(requestId);
-    if (!autoRunningRef.current || autoPausedRef.current) {
+    const strategyPurchaseBlocked = isStrategyPurchaseBlocked(type);
+    if (!autoRunningRef.current || autoPausedRef.current || strategyPurchaseBlocked) {
       everyTickReservedStakeRef.current.delete(requestId);
-      await createSupabaseClient().from("trading_contracts").update({ status: "error", details: { purchase_cancelled: "Automation was paused or stopped before this buy was sent." } }).eq("id", rowId).eq("status", "pending");
+      const reason = strategyPurchaseBlocked
+        ? "Strategy direction changed or an opposite-side streak paused this purchase."
+        : "Automation was paused or stopped before this buy was sent.";
+      await createSupabaseClient().from("trading_contracts").update({ status: "error", details: { purchase_cancelled: reason } }).eq("id", rowId).eq("status", "pending");
       return;
     }
     if (!socket || socketRef.current !== socket || socket.readyState !== WebSocket.OPEN || socketAccountIdRef.current !== accountIdRef.current || !account?.currency) {
@@ -854,7 +881,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       return;
     }
     if (everyTickEnabled && mode !== "strategy") {
-      setExecutionMessage("EVERY TICK is available only in Strategy mode because each cycle must begin with a fresh 3/4 entry.");
+      setExecutionMessage("EVERY TICK is available only in Strategy mode because each cycle must begin with a fresh valid entry.");
       return;
     }
     const requiredStartBalance = everyTickEnabled ? Math.max(amount, secondAmount) : amount * (burstEnabled ? 3 : 1);
@@ -883,7 +910,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       strategyLastTickSequence: strategyTickSequence,
       directionWarningActive: false,
       directionConfirmTicks: 0,
-      lockedSideTouchCount: 0,
+      oppositeSideConsecutiveCount: 0,
       entryContext: null,
       targetProfit: parsedTarget, stopLoss: parsedStop, symbol, burstEnabled, everyTickEnabled, everyTickCycleTicks: 0,
     };
@@ -962,72 +989,66 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     if (strategyTickSequence <= config.strategyLastTickSequence) return;
     config.strategyLastTickSequence = strategyTickSequence;
 
-    // Centralized direction guard:
-    // - 0-3 consecutive ticks on the locked side: normal operation.
-    // - 4-6: caution; pause new purchases.
-    // - 7+: extreme-imbalance candidate; never flip sides from momentum alone.
-    // A true reversal also needs candle confirmation. The current E/O feed
-    // contains ticks only, so automatic side changes are deliberately blocked
-    // until a real candle feed is wired into this manager.
+    // Count consecutive ticks on the OPPOSITE side to detect a change in control.
+    // 0-3: normal; 4-6: pause the current side; 7+: shift preferred direction.
     const marketContext = strategyMarketContextRef.current;
-    const lockedMomentum = config.strategySide === "DIGITEVEN" ? "EVEN" : "ODD";
-    const oppositeSide: DigitContractType = config.strategySide === "DIGITEVEN" ? "DIGITODD" : "DIGITEVEN";
-    const oppositeMomentum = oppositeSide === "DIGITEVEN" ? "EVEN" : "ODD";
-    const latestMatchesLocked = strategyLatestDigit !== null &&
-      (strategyLatestDigit % 2 === 0) === (config.strategySide === "DIGITEVEN");
-    config.lockedSideTouchCount = latestMatchesLocked ? config.lockedSideTouchCount + 1 : 0;
-    const touchCount = config.lockedSideTouchCount;
-    const shortMomentumOpposite = marketContext.momentum10 === oppositeMomentum;
-    const longMomentumOpposite = marketContext.momentum50 === oppositeMomentum;
-    const parityTrendOpposite = marketContext.parityTrend === oppositeSide;
-    const lockedPercent50 = config.strategySide === "DIGITEVEN" ? marketContext.evenPercent50 : marketContext.oddPercent50;
-    const oppositePercent50 = config.strategySide === "DIGITEVEN" ? marketContext.oddPercent50 : marketContext.evenPercent50;
-    const oppositePercentageLeading = lockedPercent50 !== null && oppositePercent50 !== null && oppositePercent50 > lockedPercent50;
-    const momentumReversalCandidate = shortMomentumOpposite && longMomentumOpposite && parityTrendOpposite && oppositePercentageLeading;
-    const extremeImbalanceCandidate = touchCount >= 7 && momentumReversalCandidate;
-    const warningNow = touchCount >= 4 || extremeImbalanceCandidate ||
-      (shortMomentumOpposite && (longMomentumOpposite || parityTrendOpposite));
+    const oldSide = config.strategySide;
+    const oldLabel = oldSide === "DIGITEVEN" ? "EVEN" : "ODD";
+    const oppositeSide: DigitContractType = oldSide === "DIGITEVEN" ? "DIGITODD" : "DIGITEVEN";
+    const oppositeLabel = oppositeSide === "DIGITEVEN" ? "EVEN" : "ODD";
+    const latestIsOpposite = strategyLatestDigit !== null &&
+      (strategyLatestDigit % 2 === 0) === (oppositeSide === "DIGITEVEN");
+    config.oppositeSideConsecutiveCount = latestIsOpposite ? config.oppositeSideConsecutiveCount + 1 : 0;
+    const oppositeRun = config.oppositeSideConsecutiveCount;
 
+    const oppositeRunState = classifyOppositeStreak(oppositeRun);
+
+    if (oppositeRunState === "shift") {
+      config.strategySide = oppositeSide;
+      config.side = oppositeSide;
+      config.oppositeSideConsecutiveCount = 0;
+      config.directionWarningActive = false;
+      config.directionConfirmTicks = 0;
+      config.strategyEntryTriggered = false;
+      config.entryContext = null;
+      config.everyTickCycleTicks = 0;
+      setEveryTickProgress(0);
+      void recordStrategyEvent(
+        "direction_shift_confirmed",
+        `Seven or more consecutive ${oppositeLabel} digits detected. Preferred direction changed from ${oldLabel} to ${oppositeLabel}; waiting for a fresh entry.`,
+        oppositeSide,
+        { previous_side: oldSide, new_side: oppositeSide, opposite_consecutive_digits: oppositeRun, momentum_10: marketContext.momentum10, momentum_50: marketContext.momentum50, parity_trend: marketContext.parityTrend, even_percent_50: marketContext.evenPercent50, odd_percent_50: marketContext.oddPercent50, existing_contracts_unchanged: true },
+      );
+      setExecutionMessage(`DIRECTION SHIFT: ${oppositeRun}+ consecutive ${oppositeLabel}. Preferred side is now ${oppositeLabel}. Waiting for a fresh entry pattern.`);
+      return;
+    }
+
+    const warningNow = oppositeRunState === "warning";
     if (warningNow) {
       if (!config.directionWarningActive) {
         config.directionWarningActive = true;
         void recordStrategyEvent(
           "direction_warning_started",
-          `Direction guard paused new purchases: ${touchCount} consecutive locked-side touches; locked ${lockedMomentum}, opposite ${oppositeMomentum}.`,
+          `${oppositeRun} consecutive ${oppositeLabel} digits. Pausing new ${oldLabel} purchases while monitoring for a shift.`,
           oppositeSide,
-          { locked_side: config.strategySide, opposite_side: oppositeSide, touch_count: touchCount, warning_conditions: { shortMomentumOpposite, longMomentumOpposite, parityTrendOpposite, oppositePercentageLeading, extremeImbalanceCandidate } },
+          { locked_side: oldSide, opposite_side: oppositeSide, opposite_consecutive_digits: oppositeRun, momentum_10: marketContext.momentum10, momentum_50: marketContext.momentum50 },
         );
       }
-      if (touchCount >= 7) {
-        if (touchCount === 7 && momentumReversalCandidate) {
-          void recordStrategyEvent(
-            "direction_shift_candidate",
-            `Extreme imbalance candidate for ${oppositeMomentum}; waiting for candle confirmation before any side change.`,
-            oppositeSide,
-            { locked_side: config.strategySide, opposite_side: oppositeSide, touch_count: touchCount, momentum_10: marketContext.momentum10, momentum_50: marketContext.momentum50, parity_trend: marketContext.parityTrend, locked_percent_50: lockedPercent50, opposite_percent_50: oppositePercent50, candle_confirmation: "unavailable_tick_feed_only" },
-          );
-        }
-        setExecutionMessage(`EXTREME IMBALANCE: ${touchCount} consecutive ${lockedMomentum} touches. New purchases paused. A side change is blocked until opposite momentum and candle behaviour are both confirmed.`);
-      } else {
-        setExecutionMessage(`DIRECTION CAUTION: ${touchCount} consecutive ${lockedMomentum} touches or opposing momentum. New purchases paused; monitoring for a valid recovery or reversal.`);
-      }
-    } else if (config.directionWarningActive) {
+      setExecutionMessage(`DIRECTION WARNING: ${oppositeRun} consecutive ${oppositeLabel}. New ${oldLabel} purchases paused; monitoring until the streak breaks or reaches 7.`);
+      return;
+    }
+
+    if (config.directionWarningActive) {
       config.directionWarningActive = false;
       config.directionConfirmTicks = 0;
       void recordStrategyEvent(
         "direction_warning_cleared",
-        `Direction caution cleared; continuing locked ${lockedMomentum} side.`,
-        config.strategySide,
-        { locked_side: config.strategySide, touch_count: touchCount, momentum_10: marketContext.momentum10, momentum_50: marketContext.momentum50, parity_trend: marketContext.parityTrend },
+        `The ${oppositeLabel} streak broke at ${oppositeRun}. Resuming the preferred ${oldLabel} side.`,
+        oldSide,
+        { locked_side: oldSide, opposite_side: oppositeSide, opposite_consecutive_digits: oppositeRun },
       );
-      setExecutionMessage(`Direction caution cleared. Continuing the locked ${lockedMomentum} strategy.`);
+      setExecutionMessage(`Shift warning cleared. Continuing ${oldLabel} strategy.`);
     }
-
-    // Deliberately no automatic side flip here: this market hook currently
-    // supplies ticks, not candle OHLC. Momentum-only flips caused conflicting
-    // directions in the previous implementation.
-    // Do not send any more purchases while the early warning is active.
-    if (config.directionWarningActive) return;
 
     if (config.everyTickEnabled && config.strategyEntryTriggered) {
       // Each incoming tick consumes one opportunity. Busy requests are not queued.
@@ -1049,10 +1070,10 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
             config.strategyEntryTriggered = true;
             config.everyTickCycleTicks = 1;
             setEveryTickProgress(1);
-            setExecutionMessage("Previous 7-tick cycle settled. Fresh 3/4 entry confirmed; new Every Tick cycle started · 1/7.");
+            setExecutionMessage(`Previous 7-tick cycle settled. Fresh ${strategyEntryContext?.triggerRunLength ?? "3/4"}-opposite entry confirmed; new Every Tick cycle started · 1/7.`);
             requestAutomaticProposalRef.current(config.strategySide, config.currentStake);
           } else {
-            setExecutionMessage("7-tick cycle complete and all contracts settled. Waiting for a fresh 3/4 opposite-parity entry.");
+            setExecutionMessage("7-tick cycle complete and all contracts settled. Waiting for a fresh valid opposite-parity entry.");
           }
         }
         return;
@@ -1071,7 +1092,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     config.strategyEntryTriggered = true;
     void recordStrategyEvent(
       "entry_triggered",
-      `3/4 opposite-parity entry triggered for ${config.strategySide}.`,
+      `${strategyEntryContext?.triggerRunLength ?? "3/4"}-opposite-parity entry triggered for ${config.strategySide}.`,
       config.strategySide,
       { entry_context: strategyEntryContext, every_tick_enabled: config.everyTickEnabled, every_tick_opportunity: config.everyTickEnabled ? 1 : null },
     );
@@ -1180,7 +1201,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
         if (autoPausedRef.current) setExecutionMessage("Trade " + status + ". Automation is paused.");
         else if (autoRunningRef.current && config.everyTickEnabled) {
           if (config.everyTickCycleTicks >= EVERY_TICK_MAX_OPPORTUNITIES && openTradesRef.current.size === 0 && !pendingBuyRef.current && !autoTradeInFlightRef.current && everyTickProposalsRef.current.size === 0 && everyTickRowsRef.current.size === 0 && everyTickBuysRef.current.size === 0) {
-            setExecutionMessage("All contracts in this 7-tick cycle have settled. Waiting for a fresh 3/4 entry.");
+            setExecutionMessage("All contracts in this 7-tick cycle have settled. Waiting for a fresh valid entry.");
           }
         } else if (autoRunningRef.current && openTradesRef.current.size === 0 && burstRemainingRef.current === 0 && !pendingBuyRef.current && !autoTradeInFlightRef.current) {
           const nextSide = config.mode === "strategy" ? config.strategySide : config.side;
