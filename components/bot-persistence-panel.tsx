@@ -137,27 +137,6 @@ export function BotPersistencePanel({ derivAccountId, currency, onRecoveryStateC
     <div className="flex flex-wrap items-start justify-between gap-3">
       <div><h3 className="font-semibold">Saved bots & history</h3><p className="mt-1 text-sm text-[var(--muted)]">Save your settings and review past activity.</p></div>
     </div>
-    <div className="mt-5 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-slate-900">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div><h4 className="font-semibold">Recovery Strategy</h4><p className="mt-1 max-w-2xl text-xs text-slate-600">When enabled, realised losses are carried across markets in a persistent account ledger. A safety stop ends the current market session but does not erase the recovery debt.</p></div>
-        <label className="flex items-center gap-2 text-sm font-semibold"><input type="checkbox" checked={recoveryEnabled} disabled={disabled} onChange={(event) => setRecoveryEnabled(event.target.checked)} /> Enable recovery</label>
-      </div>
-      <div className="mt-4 grid gap-3 sm:grid-cols-2">
-        <label className="flex flex-col gap-1 text-xs text-slate-600">Account loss safety limit (%)
-          <input type="number" min="1" max="50" step="1" value={recoveryLossLimitPercent} disabled={disabled || !recoveryEnabled} onChange={(event) => setRecoveryLossLimitPercent(event.target.value)} className="rounded-lg border border-emerald-200 bg-white px-3 py-2 text-sm text-slate-900" />
-        </label>
-        <label className="flex flex-col gap-1 text-xs text-slate-600">Recovery profit target (0 = recover loss only)
-          <input type="number" min="0" step="0.01" value={recoveryTarget} disabled={disabled || !recoveryEnabled} onChange={(event) => setRecoveryTarget(event.target.value)} className="rounded-lg border border-emerald-200 bg-white px-3 py-2 text-sm text-slate-900" />
-        </label>
-      </div>
-      <p className="mt-2 text-xs text-slate-600">Default safety limit: 10% of the balance when the first recovery loss occurs. This is independent of the optional Target Profit and Stop Loss fields. Reaching it pauses recovery and blocks further automated purchases.</p>
-      <div className="mt-3 grid gap-2 rounded-lg border border-emerald-200 bg-white p-3 sm:grid-cols-3">
-        <div><p className="text-xs text-slate-500">Outstanding recovery debt</p><p className="mt-1 text-lg font-semibold tabular-nums">{recoveryRecord ? `${Number(recoveryRecord.outstanding_loss).toFixed(2)} ${currency ?? ""}` : `0.00 ${currency ?? ""}`}</p></div>
-        <div><p className="text-xs text-slate-500">Recovery status</p><p className="mt-1 text-sm font-semibold">{recoveryRecord?.status === "paused" ? "Safety paused" : recoveryRecord?.status === "pending" ? "Recovery pending" : "No outstanding debt"}</p></div>
-        <div><p className="text-xs text-slate-500">Last market</p><p className="mt-1 truncate text-sm font-semibold">{recoveryRecord?.last_market_symbol ?? "—"}</p></div>
-      </div>
-      <p className="mt-2 text-xs text-slate-500">{derivAccountId ? "Recovery figures are scoped to the connected Deriv account and currency. Sequential recovery uses the actual quoted net payout rate and caps recovery stakes at 2× the configured base stake; Every Tick mode retains its configured per-tick stake." : "Connect a Deriv account to view its recovery ledger."}</p>
-    </div>
     <div className="mt-5 grid gap-3 md:grid-cols-[1fr_1fr_auto] md:items-end">
       <label className="flex flex-col gap-2 text-xs text-[var(--muted)]">BOT NAME
         <input value={configName} onChange={(event) => setConfigName(event.target.value)} maxLength={60} disabled={disabled} className="rounded-lg border border-[var(--border)] bg-[var(--panel-soft)] px-3 py-3 text-sm text-white" />
