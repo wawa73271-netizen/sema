@@ -61,7 +61,7 @@ type Props = {
   strategyMarketContextRef: { current: MarketContextSnapshot };
   runCommand: RunCommand | null;
   onRunStateChange: (running: boolean) => void;
-  onRecoveryStateChange: (state: { status: "clear" | "pending" | "paused"; outstandingLoss: number; symbol: string | null }) => void;
+  onRecoveryStateChange: (state: { status: "clear" | "pending" | "paused"; outstandingLoss: number; symbol: string | null }) => void;\n  onSettlement: (contractId: string, profit: number) => void;
   onExecutionUiStateChange: (state: ExecutionUiState) => void;
   onConnectionStatusChange: (status: ConnectionStatus) => void;
   onLoginStateChange: (loggedIn: boolean) => void;
@@ -74,7 +74,7 @@ function accountTypeLabel(accountType: string): "Demo" | "Real" {
   return accountType.toLowerCase().includes("real") ? "Real" : "Demo";
 }
 
-export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses, targetProfit, stopLoss, durationTicks, mode, burstEnabled, everyTickEnabled, recoveryEnabled, recoveryLossLimitPercent, recoveryTarget, tradeSide, strategyDirection, strategyEntrySignal, strategyTickEpoch, strategyTickSequence, strategyLatestDigit, strategyEntryContext, strategyTickSnapshotRef, strategyMarketContextRef, runCommand, onRunStateChange, onRecoveryStateChange, onExecutionUiStateChange, onConnectionStatusChange, onLoginStateChange, onChooseAccountRequired, onLoginError, onBalanceChange }: Props) {
+export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses, targetProfit, stopLoss, durationTicks, mode, burstEnabled, everyTickEnabled, recoveryEnabled, recoveryLossLimitPercent, recoveryTarget, tradeSide, strategyDirection, strategyEntrySignal, strategyTickEpoch, strategyTickSequence, strategyLatestDigit, strategyEntryContext, strategyTickSnapshotRef, strategyMarketContextRef, runCommand, onRunStateChange, onRecoveryStateChange, onSettlement, onExecutionUiStateChange, onConnectionStatusChange, onLoginStateChange, onChooseAccountRequired, onLoginError, onBalanceChange }: Props) {
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [accountId, setAccountId] = useState("");
   const derivAppIdRef = useRef("");
@@ -1191,7 +1191,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     const rowId = tracked?.rowId ?? (contractId === activeContractRef.current ? contractRowRef.current : null);
     if (!rowId) return;
     settledContractsRef.current.add(contractId);
-    const profit = Number(contract.profit);
+    const profit = Number(contract.profit);\n    if (Number.isFinite(profit)) onSettlement(contractId, profit);
     const settledTrade = tracked?.trade ?? activeTradeRef.current;
     const payout = Number(contract.payout);
     const status = contract.status === "won" || Number(contract.is_won) === 1 ? "won"
