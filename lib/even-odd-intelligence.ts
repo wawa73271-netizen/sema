@@ -12,6 +12,7 @@ export function classifyShortTermDominance(
   recent50: ParityWindowSummary,
   recent30: ParityWindowSummary,
   recent60: ParityWindowSummary,
+  nearBalanced = false,
 ): DominanceEntryPlan | null {
   const windows = [recent200, recent100, recent50, recent30, recent60];
   const sizes = [200, 100, 50, 30, 60];
@@ -35,7 +36,7 @@ export function classifyShortTermDominance(
 
   // 2-tick entry is reserved for unusually consistent evidence across both
   // the longer dominance windows and all three entry-timing windows.
-  if (leads(recent100) && leads(recent50) && recent200.evenPercent !== null &&
+  if (!nearBalanced && leads(recent100) && leads(recent50) && recent200.evenPercent !== null &&
       (side === "EVEN" ? recent200.evenPercent : recent200.oddPercent)! >= 70 &&
       timingSupport === 3 && momentumSupport >= 2 && longConflict === 0) {
     return { side, triggerRunLength: 2, strength: "very_strong" };
