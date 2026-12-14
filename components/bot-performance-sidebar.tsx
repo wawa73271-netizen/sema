@@ -41,7 +41,7 @@ const EMPTY_PERFORMANCE: Performance = {
   currency: null,
 };
 
-type Props = { running: boolean; paused: boolean; started: boolean; contractOpen: boolean; ticks: number | null; duration: number; result: "won" | "lost" | null; marketSignal: "DIGITEVEN" | "DIGITODD" | "RISE" | "FALL" | null; observedTicks: number; observedTarget?: number; observedUnit?: string; onStartRun: () => void; onStopRun: () => void; onTogglePause: () => void };
+type Props = { running: boolean; paused: boolean; started: boolean; contractOpen: boolean; ticks: number | null; duration: number; result: "won" | "lost" | null; marketSignal: "DIGITEVEN" | "DIGITODD" | "RISE" | "FALL" | null; observedTicks: number; observedTarget?: number; observedUnit?: string; accountBalance: number | null; accountCurrency: string | null; recoveryDebt: number; recoveryStatus: "clear" | "pending" | "paused"; recoveryTargetRemaining: number | null; recoveryEnabled: boolean; onStartRun: () => void; onStopRun: () => void; onTogglePause: () => void };
 
 function amount(value: number, currency: string | null) {
   return `${Number(value ?? 0).toFixed(2)} ${currency ?? ""}`.trim();
@@ -51,7 +51,7 @@ function dateTime(value: string) {
   return new Date(value).toLocaleString();
 }
 
-export function BotPerformanceSidebar({ running, paused, started, contractOpen, ticks, duration, result, marketSignal, observedTicks, observedTarget = 1000, observedUnit = "ticks", onStartRun, onStopRun, onTogglePause }: Props) {
+export function BotPerformanceSidebar({ running, paused, started, contractOpen, ticks, duration, result, marketSignal, observedTicks, observedTarget = 1000, observedUnit = "ticks", accountBalance, accountCurrency, recoveryDebt, recoveryStatus, recoveryTargetRemaining, recoveryEnabled, onStartRun, onStopRun, onTogglePause }: Props) {
   const signalName = marketSignal === "DIGITEVEN" ? "EVEN" : marketSignal === "DIGITODD" ? "ODD" : marketSignal ?? "WAIT";
   const signalLetter = marketSignal === "DIGITEVEN" ? "E" : marketSignal === "DIGITODD" ? "O" : marketSignal === "RISE" ? "R" : marketSignal === "FALL" ? "F" : "·";
   const isEvenSignal = marketSignal === "DIGITEVEN" || marketSignal === "RISE";
@@ -212,9 +212,21 @@ export function BotPerformanceSidebar({ running, paused, started, contractOpen, 
 
     <div className="bot-performance-content">
       {tab === "summary" && <>
-        <div className="bot-performance-empty">
-          <p>{running ? "Automatic trading is active." : "Configure the bot, then click Run to start."}</p>
-          <p>Run repeats your choice. Strategy waits for a signal.</p>
+        <div className="space-y-3 px-4 py-4">
+          <section className="rounded-xl border border-[var(--border)] bg-[var(--panel)] p-3" aria-label="Account position">
+            <h3 className="text-xs font-semibold uppercase tracking-wide text-[var(--muted)]">Account position</h3>
+            <div className="mt-2 flex items-end justify-between gap-3">
+              <div><p className="text-[11px] text-[var(--muted)]">Account balance</p><p className="text-lg font-semibold tabular-nums">{accountBalance === null ? "—" : amount(accountBalance, accountCurrency)}</p></div>
+              <span className="text-[10px] text-[var(--muted)]">{accountBalance === null ? "Connect account" : "Deriv balance"}</span>
+            </div>
+          </section>
+          <section className="rounded-xl border border-[var(--border)] bg-[var(--panel)] p-3" aria-label="Recovery overview">
+            <div className="flex items-center justify-between gap-2"><h3 className="text-xs font-semibold uppercase tracking-wide text-[var(--muted)]">Recovery overview</h3><span className={`rounded-full px-2 py-1 text-[10px] font-semibold ${recoveryStatus === "paused" ? "bg-amber-100 text-amber-800" : recoveryStatus === "pending" ? "bg-sky-100 text-sky-800" : "bg-slate-100 text-slate-700"}`}>{recoveryStatus === "paused" ? "Safety paused" : recoveryStatus === "pending" ? "Recovering" : recoveryEnabled ? "Clear" : "Off · clear"}</span></div>
+            <div className="mt-3 grid grid-cols-2 gap-3">
+              <div><p className="text-[11px] text-[var(--muted)]">Outstanding debt</p><p className="text-base font-semibold tabular-nums">{amount(recoveryDebt, accountCurrency)}</p></div>
+              <div><p className="text-[11px] text-[var(--muted)]">Recovery target remaining</p><p className="text-base font-semibold tabular-nums">{recoveryTargetRemaining === null ? "—" : amount(recoveryTargetRemaining, accountCurrency)}</p></div>
+            </div>
+          </section>
         </div>
         <div className="bot-performance-metrics">
           <div><strong>Total stake</strong><span>{amount(performance.total_stake, performance.currency)}</span></div>
