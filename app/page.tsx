@@ -152,9 +152,16 @@ export default function Home() {
     if (sideStrong <= oppositeStrong) return null;
     return greenSide;
   }, [ranked, strongEven, strongOdd, strongDigitMinimum, total, parityTrend]);
-  // First-entry trigger: exactly 3 or 4 opposite-parity digits, followed by
-  // the locked direction. Five or more opposite digits are rejected.
-  const strategyEntry = useMemo(() => detectExactParityEntry(market.ticks), [market.ticks]);
+  // Standard entry is 3/4 opposite digits. A 2-digit pullback is enabled
+  // only when both short and 50-tick momentum, plus parity trend, favour the
+  // side that appears immediately after the two opposite digits.
+  const dominanceEntrySide = recent10.momentum === recent50.momentum &&
+    (recent10.momentum === "EVEN" || recent10.momentum === "ODD") &&
+    parityTrend === recent10.momentum &&
+    ((recent10.momentum === "EVEN" && recent50.evenPercent !== null && recent50.oddPercent !== null && recent50.evenPercent > recent50.oddPercent) ||
+     (recent10.momentum === "ODD" && recent50.evenPercent !== null && recent50.oddPercent !== null && recent50.oddPercent > recent50.evenPercent))
+    ? recent10.momentum as "EVEN" | "ODD" : null;
+  const strategyEntry = useMemo(() => detectExactParityEntry(market.ticks, dominanceEntrySide), [market.ticks, dominanceEntrySide]);
   const strategyEntrySignal = strategyEntry?.side ?? null;
   const strategyEntryContext = useMemo<EntryContext | null>(() => {
     if (!strategyEntry) return null;
