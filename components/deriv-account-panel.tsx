@@ -61,7 +61,8 @@ type Props = {
   strategyMarketContextRef: { current: MarketContextSnapshot };
   runCommand: RunCommand | null;
   onRunStateChange: (running: boolean) => void;
-  onRecoveryStateChange: (state: { status: "clear" | "pending" | "paused"; outstandingLoss: number; symbol: string | null }) => void;\n  onSettlement: (contractId: string, profit: number) => void;
+  onRecoveryStateChange: (state: { status: "clear" | "pending" | "paused"; outstandingLoss: number; symbol: string | null }) => void;
+  onSettlement: (contractId: string, profit: number) => void;
   onExecutionUiStateChange: (state: ExecutionUiState) => void;
   onConnectionStatusChange: (status: ConnectionStatus) => void;
   onLoginStateChange: (loggedIn: boolean) => void;
@@ -1191,7 +1192,8 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     const rowId = tracked?.rowId ?? (contractId === activeContractRef.current ? contractRowRef.current : null);
     if (!rowId) return;
     settledContractsRef.current.add(contractId);
-    const profit = Number(contract.profit);\n    if (Number.isFinite(profit)) onSettlement(contractId, profit);
+    const profit = Number(contract.profit);
+    if (Number.isFinite(profit)) onSettlement(contractId, profit);
     const settledTrade = tracked?.trade ?? activeTradeRef.current;
     const payout = Number(contract.payout);
     const status = contract.status === "won" || Number(contract.is_won) === 1 ? "won"
