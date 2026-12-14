@@ -441,6 +441,24 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     socket.send(JSON.stringify({ statement: 1, action_type: "buy", date_from: Math.max(0, Math.floor(pending.sentAt / 1000) - 10), description: 1, limit: 50, req_id: STATEMENT_REQ_ID }));
   }
 
+  function isStrategyPurchaseBlocked(type: DigitContractType) {
+    const config = autoConfigRef.current;
+    if (config?.mode !== "strategy") return false;
+    if (config.directionWarningActive || config.strategySide !== type) return true;
+
+    // React effects may not yet have processed the latest incoming tick when
+    // an asynchronous proposal/database response arrives. Project that tick
+    // before allowing a buy; if multiple ticks are unprocessed, fail closed.
+    const unprocessedTicks = strategyTickSequence - config.strategyLastTickSequence;
+    if (unprocessedTicks > 1) return true;
+    if (unprocessedTicks === 1 && strategyLatestDigit !== null) {
+      const latestIsOpposite = (strategyLatestDigit % 2 === 0) !== (config.strategySide === "DIGITEVEN");
+      const projectedRun = latestIsOpposite ? config.oppositeSideConsecutiveCount + 1 : 0;
+      return classifyOppositeStreak(projectedRun) !== "normal";
+    }
+    return false;
+  }
+
   async function submitPurchase(type: DigitContractType, quote: ProposalQuote, amount: number, automated: boolean, executionDiagnostics: ExecutionDiagnostics | null = null) {
     const socket = socketRef.current;
     const currentAccount = selectedAccountRef.current;
@@ -503,13 +521,10 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
         if (rowError) throw rowError;
         rowId = row.id;
       }
-      const activeStrategyConfig = autoConfigRef.current;
-      const strategyPurchaseBlocked = activeStrategyConfig?.mode === "strategy" &&
-        (activeStrategyConfig.directionWarningActive || activeStrategyConfig.strategySide !== type);
+      const strategyPurchaseBlocked = isStrategyPurchaseBlocked(type);
       if (automated && (!autoRunningRef.current || autoPausedRef.current || strategyPurchaseBlocked)) {
-        const reason = activeStrategyConfig?.directionWarningActive
-          ? "Opposite-side streak warning paused new purchases."
-          : strategyPurchaseBlocked ? "Strategy direction changed before the proposal was ready."
+        const reason = strategyPurchaseBlocked
+          ? "Strategy direction changed or an opposite-side streak paused this purchase."
           : "Automation stopped before submitting the buy.";
         const { error: cancelError } = await createSupabaseClient().from("trading_contracts").update({
           status: "error", details: { purchase_cancelled: reason },
@@ -592,14 +607,11 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     catch (error) { everyTickRowsRef.current.delete(requestId); everyTickReservedStakeRef.current.delete(requestId); throw error; }
     const { rowId, sessionId: currentSessionId } = preparedRow;
     everyTickRowsRef.current.delete(requestId);
-    const strategyConfig = autoConfigRef.current;
-    const strategyPurchaseBlocked = strategyConfig?.mode === "strategy" &&
-      (strategyConfig.directionWarningActive || strategyConfig.strategySide !== type);
+    const strategyPurchaseBlocked = isStrategyPurchaseBlocked(type);
     if (!autoRunningRef.current || autoPausedRef.current || strategyPurchaseBlocked) {
       everyTickReservedStakeRef.current.delete(requestId);
-      const reason = strategyConfig?.directionWarningActive
-        ? "Opposite-side streak warning paused new purchases."
-        : strategyPurchaseBlocked ? "Strategy direction changed before the proposal was ready."
+      const reason = strategyPurchaseBlocked
+        ? "Strategy direction changed or an opposite-side streak paused this purchase."
         : "Automation was paused or stopped before this buy was sent.";
       await createSupabaseClient().from("trading_contracts").update({ status: "error", details: { purchase_cancelled: reason } }).eq("id", rowId).eq("status", "pending");
       return;
