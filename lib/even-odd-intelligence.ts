@@ -29,10 +29,8 @@ export function classifyShortTermDominance(
     (side === "EVEN" ? window.oddPercent! > window.evenPercent! : window.evenPercent! > window.oddPercent!);
   const longSupport = [recent100, recent50].filter(leads).length;
   const longConflict = [recent100, recent50].filter(opposes).length;
-  // 30/50/60 are entry-timing context only. They must not veto a clear
-  // 200/100/50 dominance reading because short windows are noisy.
-  const timingWindows = [recent30, recent50, recent60];
-  const timingSupport = timingWindows.filter(leads).length;
+  // 30/50/60 samples are collected for timing context, but do not authorize
+  // or veto the longer-window dominance decision.
   const momentumSupport = [recent200, recent100, recent50].filter((window) => window.momentum === side).length;
 
   // Two opposite ticks are exceptional: require a very large 200-tick lead,
