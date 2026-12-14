@@ -40,6 +40,10 @@ export default function Home() {
   const [evenOddBurstEnabled, setEvenOddBurstEnabled] = useState(false);
   const [evenOddEveryTickEnabled, setEvenOddEveryTickEnabled] = useState(false);
   const [autoVolatilityScanEnabled, setAutoVolatilityScanEnabled] = useState(false);
+  const [recoveryEnabled, setRecoveryEnabled] = useState(false);
+  const [recoveryLossLimitPercent, setRecoveryLossLimitPercent] = useState("10");
+  const [recoveryTarget, setRecoveryTarget] = useState("0.05");
+  const [recoveryMarketLock, setRecoveryMarketLock] = useState<{ status: "clear" | "pending" | "paused"; outstandingLoss: number; symbol: string | null }>({ status: "clear", outstandingLoss: 0, symbol: null });
   const [tradeSide, setTradeSide] = useState<"DIGITEVEN" | "DIGITODD">("DIGITEVEN");
   const [contractFamily, setContractFamily] = useState<"even_odd" | "over_under" | "rise_fall">("even_odd");
   const [predictionDigit, setPredictionDigit] = useState("");
@@ -69,6 +73,13 @@ export default function Home() {
       marketChallengeRef.current = null;
       return;
     }
+    // Keep the same market selected while recovery debt remains. A safety-paused
+    // recovery ledger releases this lock so the scanner can find another market.
+    if (contractFamily === "even_odd" && recoveryEnabled && recoveryMarketLock.status === "pending" && recoveryMarketLock.symbol) {
+      marketChallengeRef.current = null;
+      if (market.selectedSymbol !== recoveryMarketLock.symbol) market.setSelectedSymbol(recoveryMarketLock.symbol);
+      return;
+    }
     // Never carry a challenger streak across an active bot/contract boundary.
     if (botRunning || executionUi.contractOpen) {
       marketChallengeRef.current = null;
@@ -94,7 +105,7 @@ export default function Home() {
       market.setSelectedSymbol(best.market.symbol);
       marketChallengeRef.current = null;
     }
-  }, [autoVolatilityScanEnabled, botRunning, executionUi.contractOpen, volatilityScanner.bestMarket, volatilityScanner.results, market.selectedSymbol, market.setSelectedSymbol]);
+  }, [autoVolatilityScanEnabled, botRunning, executionUi.contractOpen, recoveryMarketLock, volatilityScanner.bestMarket, volatilityScanner.results, market.selectedSymbol, market.setSelectedSymbol]);
   const total = market.ticks.length;
   const recent50 = useMemo(() => summarizeParityWindow(market.ticks, 50), [market.ticks]);
   const recent10 = useMemo(() => summarizeParityWindow(market.ticks, 10), [market.ticks]);
@@ -257,7 +268,7 @@ export default function Home() {
         <p className="mt-2 max-w-2xl text-sm text-[var(--muted)]">{activeTab === "analyzer" ? "Live digit patterns and Even/Odd balance." : activeTab === "rise-fall" || contractFamily === "rise_fall" ? "RSI and Bollinger reversal signals on completed 2-minute candles." : "Choose a trade, stake, and limits for your bot."}</p>
       </div>
       {activeTab === "analyzer" && <label className="flex min-w-64 flex-col gap-2 text-xs font-bold uppercase tracking-[0.08em] text-slate-700">ACTIVE VOLATILITY MARKET
-        <select value={market.selectedSymbol} onChange={(e) => market.setSelectedSymbol(e.target.value)} disabled={!market.markets.length || botRunning}
+        <select value={market.selectedSymbol} onChange={(e) => market.setSelectedSymbol(e.target.value)} disabled={!market.markets.length || botRunning || (contractFamily === "even_odd" && recoveryEnabled && recoveryMarketLock.status === "pending")}
           className="min-w-64 rounded-lg border border-slate-300 bg-white px-3 py-3 text-sm font-semibold text-slate-900 shadow-sm outline-none transition hover:border-slate-400 focus:border-emerald-600 focus:ring-2 focus:ring-emerald-100">
           {market.markets.length ? market.markets.map((item) => <option className="bg-white text-slate-900" key={item.symbol} value={item.symbol}>{item.name}</option>) : <option className="bg-white text-slate-900" value="">Discovering available markets…</option>}
         </select>
@@ -381,6 +392,7 @@ export default function Home() {
               </button>
             </div>
             <p className="bot-note">Scans up to 8 supported 1-second Volatility markets using 1,000-tick readiness, 50/10-tick momentum and standard 3/4 entry-pattern frequency (the optional 2-entry remains gated by live dominance conditions). Automatic selection waits until the bot is stopped and all tracked contracts have settled; it never changes the market mid-cycle.</p>
+            {contractFamily === "even_odd" && recoveryEnabled && recoveryMarketLock.status === "pending" && recoveryMarketLock.symbol && <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50 p-2 text-xs text-amber-900">Recovery market lock active: {recoveryMarketLock.symbol}. Outstanding recovery debt: {recoveryMarketLock.outstandingLoss.toFixed(2)} {accountBalance?.currency ?? ""}. The scanner will not switch markets until recovery is complete. A recovery safety pause releases this lock.</p>}
             <div className="bot-row"><span>Scanner connection:</span><strong>{autoVolatilityScanEnabled ? volatilityScanner.connection : "OFF"}</strong></div>
             {volatilityScanner.error && <p role="status" className="text-xs text-rose-700">{volatilityScanner.error}</p>}
             {volatilityScanner.bestMarket && <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3">
@@ -583,6 +595,9 @@ export default function Home() {
               mode={mode}
               burstEnabled={contractFamily === "even_odd" && evenOddBurstEnabled}
               everyTickEnabled={contractFamily === "even_odd" && evenOddEveryTickEnabled}
+              recoveryEnabled={recoveryEnabled}
+              recoveryLossLimitPercent={Number.isFinite(Number(recoveryLossLimitPercent)) ? Number(recoveryLossLimitPercent) : 10}
+              recoveryTarget={Number.isFinite(Number(recoveryTarget)) ? Number(recoveryTarget) : 0.05}
               tradeSide={tradeSide}
               strategyDirection={strategyDirection}
               strategyEntrySignal={strategyEntrySignal}
@@ -594,6 +609,7 @@ export default function Home() {
               strategyMarketContextRef={strategyMarketContextRef}
               runCommand={runCommand}
               onRunStateChange={setBotRunning}
+              onRecoveryStateChange={setRecoveryMarketLock}
               onExecutionUiStateChange={updateExecutionUi}
               onConnectionStatusChange={setDerivConnectionStatus}
               onLoginStateChange={setIsLoggedIn}
@@ -612,7 +628,7 @@ export default function Home() {
           </section>
         </div>
         {contractFamily !== "rise_fall" && <section className="bot-support-panel">
-          <BotPersistencePanel disabled={botRunning} stake={stake} setStake={setStake} stake2={stake2} setStake2={setStake2} maxConsecutiveLosses={maxConsecutiveLosses} setMaxConsecutiveLosses={setMaxConsecutiveLosses} candleInterval={candleInterval} setCandleInterval={setCandleInterval} targetProfit={targetProfit} setTargetProfit={setTargetProfit} stopLoss={stopLoss} setStopLoss={setStopLoss} durationTicks={durationTicks} setDurationTicks={setDurationTicks} contractType={tradeSide} setContractType={setTradeSide} symbol={market.selectedSymbol} setSymbol={market.setSelectedSymbol} mode={mode} setMode={setMode} />
+          <BotPersistencePanel derivAccountId={accountBalance?.accountId ?? null} currency={accountBalance?.currency ?? null} onRecoveryStateChange={setRecoveryMarketLock} disabled={botRunning} stake={stake} setStake={setStake} stake2={stake2} setStake2={setStake2} maxConsecutiveLosses={maxConsecutiveLosses} setMaxConsecutiveLosses={setMaxConsecutiveLosses} candleInterval={candleInterval} setCandleInterval={setCandleInterval} targetProfit={targetProfit} setTargetProfit={setTargetProfit} stopLoss={stopLoss} setStopLoss={setStopLoss} durationTicks={durationTicks} setDurationTicks={setDurationTicks} contractType={tradeSide} setContractType={setTradeSide} symbol={market.selectedSymbol} setSymbol={market.setSelectedSymbol} mode={mode} setMode={setMode} recoveryEnabled={recoveryEnabled} setRecoveryEnabled={setRecoveryEnabled} recoveryLossLimitPercent={recoveryLossLimitPercent} setRecoveryLossLimitPercent={setRecoveryLossLimitPercent} recoveryTarget={recoveryTarget} setRecoveryTarget={setRecoveryTarget} />
         </section>}
         </div>
         </div>
@@ -624,7 +640,7 @@ export default function Home() {
         symbol={market.selectedSymbol}
         markets={market.markets}
         onMarketChange={market.setSelectedSymbol}
-        marketChangeDisabled={botRunning || riseFallExecutionUi.contractOpen}
+        marketChangeDisabled={botRunning || riseFallExecutionUi.contractOpen || (contractFamily === "even_odd" && recoveryEnabled && recoveryMarketLock.status === "pending")}
         connection={market.connection}
         enabled={contractFamily === "rise_fall"}
         signalIntervalMinutes={Number(candleInterval) || 2}

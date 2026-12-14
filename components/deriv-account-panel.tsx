@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createClient as createSupabaseClient } from "@/lib/supabase/client";
 import { classifyOppositeStreak } from "@/lib/even-odd-intelligence";
+import { applyRecoverySettlement, calculateRecoveryStake, canPlaceRecoveryExposure, createRecoveryLedger, type RecoveryLedger } from "@/lib/recovery-strategy";
 import { BuyAttemptGuard, buildDigitProposal, buildOpenContractSubscription, buildProposalBuy, parseAvailableDigitContracts, supportsContractDuration, type AvailableDigitContracts, type DigitContractType } from "@/lib/deriv-trading";
 
 type Account = { account_id: string; account_type: string; currency: string; balance?: number };
@@ -31,8 +32,8 @@ type ExecutionDiagnostics = { entrySignal: TickDiagnosticSnapshot | null; propos
 type PendingBuy = { side: DigitContractType; proposalId: string; price: number; stake: number; currency: string; symbol: string; sentAt: number; rowId: string; sessionId: string; automated: boolean; everyTick?: boolean; entryContext: EntryContext | null; executionDiagnostics: ExecutionDiagnostics | null };
 type RunCommand = { id: number; action: "start" | "stop" | "pause" | "resume" };
 type ExecutionUiState = { started: boolean; running: boolean; paused: boolean; contractOpen: boolean; ticks: number | null; duration: number; result: "won" | "lost" | null };
-type RunConfig = { baseStake: number; secondStake: number; currentStake: number; maxConsecutiveLosses: number; duration: number; mode: "run" | "strategy"; side: DigitContractType; strategySide: DigitContractType | null; strategyEntryTriggered: boolean; strategyLastTickSequence: number; entryContext: EntryContext | null; targetProfit: number | null; stopLoss: number | null; symbol: string; burstEnabled: boolean; everyTickEnabled: boolean; everyTickCycleTicks: number; directionWarningActive: boolean; directionConfirmTicks: number; oppositeSideConsecutiveCount: number };
-type AutoProposal = { side: DigitContractType; stake: number; executionDiagnostics: ExecutionDiagnostics };
+type RunConfig = { baseStake: number; secondStake: number; currentStake: number; maxConsecutiveLosses: number; duration: number; mode: "run" | "strategy"; side: DigitContractType; strategySide: DigitContractType | null; strategyEntryTriggered: boolean; strategyLastTickSequence: number; entryContext: EntryContext | null; targetProfit: number | null; stopLoss: number | null; symbol: string; burstEnabled: boolean; everyTickEnabled: boolean; everyTickCycleTicks: number; directionWarningActive: boolean; directionConfirmTicks: number; oppositeSideConsecutiveCount: number; recoveryEnabled: boolean; recoveryLossLimitPercent: number; recoveryTarget: number };
+type AutoProposal = { side: DigitContractType; stake: number; executionDiagnostics: ExecutionDiagnostics; recoverySizingAttempted?: boolean };
 type TrackedDigitTrade = { rowId: string; sessionId: string; trade: { automated: boolean; stake: number; side: DigitContractType }; subscriptionId: string | null; entryContext: EntryContext | null; executionDiagnostics: ExecutionDiagnostics | null };
 type ConnectionStatus = "connected" | "connecting" | "error" | "disconnected";
 type Props = {
@@ -46,6 +47,9 @@ type Props = {
   mode: "run" | "strategy";
   burstEnabled: boolean;
   everyTickEnabled: boolean;
+  recoveryEnabled: boolean;
+  recoveryLossLimitPercent: number;
+  recoveryTarget: number;
   tradeSide: DigitContractType;
   strategyDirection: DigitContractType | null;
   strategyEntrySignal: DigitContractType | null;
@@ -57,6 +61,7 @@ type Props = {
   strategyMarketContextRef: { current: MarketContextSnapshot };
   runCommand: RunCommand | null;
   onRunStateChange: (running: boolean) => void;
+  onRecoveryStateChange: (state: { status: "clear" | "pending" | "paused"; outstandingLoss: number; symbol: string | null }) => void;
   onExecutionUiStateChange: (state: ExecutionUiState) => void;
   onConnectionStatusChange: (status: ConnectionStatus) => void;
   onLoginStateChange: (loggedIn: boolean) => void;
@@ -69,7 +74,7 @@ function accountTypeLabel(accountType: string): "Demo" | "Real" {
   return accountType.toLowerCase().includes("real") ? "Real" : "Demo";
 }
 
-export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses, targetProfit, stopLoss, durationTicks, mode, burstEnabled, everyTickEnabled, tradeSide, strategyDirection, strategyEntrySignal, strategyTickEpoch, strategyTickSequence, strategyLatestDigit, strategyEntryContext, strategyTickSnapshotRef, strategyMarketContextRef, runCommand, onRunStateChange, onExecutionUiStateChange, onConnectionStatusChange, onLoginStateChange, onChooseAccountRequired, onLoginError, onBalanceChange }: Props) {
+export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses, targetProfit, stopLoss, durationTicks, mode, burstEnabled, everyTickEnabled, recoveryEnabled, recoveryLossLimitPercent, recoveryTarget, tradeSide, strategyDirection, strategyEntrySignal, strategyTickEpoch, strategyTickSequence, strategyLatestDigit, strategyEntryContext, strategyTickSnapshotRef, strategyMarketContextRef, runCommand, onRunStateChange, onRecoveryStateChange, onExecutionUiStateChange, onConnectionStatusChange, onLoginStateChange, onChooseAccountRequired, onLoginError, onBalanceChange }: Props) {
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [accountId, setAccountId] = useState("");
   const derivAppIdRef = useRef("");
@@ -138,6 +143,9 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
   const autoTradeInFlightRef = useRef(false);
   const consecutiveLossesRef = useRef(0);
   const sessionProfitRef = useRef(0);
+  const recoveryLedgerRef = useRef<RecoveryLedger>(createRecoveryLedger());
+  const recoveryRunConfigRef = useRef<{ enabled: boolean; lossLimitPercent: number; recoveryTarget: number; referenceBalance: number; symbol: string } | null>(null);
+  const recoveryPersistRef = useRef<Promise<void>>(Promise.resolve());
   const activeContractRef = useRef("");
   const activeContractSymbolRef = useRef("");
   const activeTradeRef = useRef<{ automated: boolean; stake: number; side: DigitContractType } | null>(null);
@@ -707,6 +715,16 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     const committedExposure = Array.from(openTradesRef.current.values()).reduce((total, trade) => total + trade.trade.stake, 0)
       + Array.from(everyTickReservedStakeRef.current.values()).reduce((total, reserved) => total + reserved, 0)
       + (pendingBuyRef.current?.stake ?? 0);
+    if (config.recoveryEnabled && !canPlaceRecoveryExposure(
+      recoveryLedgerRef.current,
+      committedExposure + plannedExposure,
+      recoveryRunConfigRef.current?.referenceBalance ?? balanceRef.current ?? 0,
+      config.recoveryLossLimitPercent,
+    )) {
+      setExecutionMessage("Recovery safety stop: this purchase could push the outstanding loss beyond the account limit. The current market session is ending; recovery debt remains saved.");
+      void finishAutomaticRun("Recovery safety limit would be exceeded by the next possible loss. No new purchase was sent.", "stopped");
+      return;
+    }
     if (balanceRef.current === null || committedExposure + amount > balanceRef.current) {
       setExecutionMessage("Every Tick stopped for account safety: the next stake plus unsettled and pending purchases would exceed the live balance.");
       void finishAutomaticRun("Insufficient uncommitted balance for the next Every Tick purchase.");
@@ -774,6 +792,33 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
         void finishAutomaticRun(error instanceof Error ? error.message : "Could not get a trade price.", "error");
       } else setExecutionMessage(error instanceof Error ? error.message : "Could not prepare this Every Tick opportunity.");
     }
+  }
+
+  async function persistRecoverySettlement(profit: number): Promise<{ recovered: boolean; safetyLimitReached: boolean; ledger: RecoveryLedger } | null> {
+    const settings = recoveryRunConfigRef.current;
+    if (!settings?.enabled) return null;
+    const operation = recoveryPersistRef.current.then(async () => {
+      const current = recoveryLedgerRef.current;
+      if (current.status === "clear" && current.outstandingLoss === 0 && profit >= 0) return null;
+      const result = applyRecoverySettlement(current, profit, settings.referenceBalance, settings.lossLimitPercent);
+      recoveryLedgerRef.current = result.ledger;
+      const supabase = createSupabaseClient();
+      const { data: { user }, error: userError } = await supabase.auth.getUser();
+      const account = selectedAccountRef.current;
+      if (userError || !user || !account) throw new Error("Could not identify the Deriv account for recovery persistence.");
+      const { error } = await supabase.from("recovery_accounts").upsert({
+        user_id: user.id, deriv_account_id: account.account_id, currency: account.currency,
+        outstanding_loss: result.ledger.outstandingLoss, recovery_profit: result.ledger.recoveryProfit,
+        recovery_target: settings.recoveryTarget, reference_balance: result.ledger.referenceBalance,
+        loss_limit_amount: result.ledger.lossLimitAmount, status: result.ledger.status,
+        last_market_symbol: settings.symbol, last_stop_reason: result.safetyLimitReached ? "Account recovery loss safety limit reached" : null, updated_at: new Date().toISOString(),
+      }, { onConflict: "user_id,deriv_account_id,currency" });
+      if (error) throw error;
+      onRecoveryStateChange({ status: result.ledger.status, outstandingLoss: result.ledger.outstandingLoss, symbol: result.ledger.status === "clear" ? null : settings.symbol });
+      return result;
+    });
+    recoveryPersistRef.current = operation.then(() => undefined, () => undefined);
+    return await operation;
   }
 
   async function finishAutomaticRun(reason: string, status: "stopped" | "completed" | "error" = "stopped") {
@@ -851,7 +896,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       setExecutionMessage("Wait for the bot to stop before starting it again.");
       return;
     }
-    if (autoRunningRef.current || executionBusy || pendingBuyRef.current || activeContractRef.current) {
+    if (autoRunningRef.current || executionBusy || pendingBuyRef.current || activeContractRef.current || everyTickProposalsRef.current.size > 0 || everyTickRowsRef.current.size > 0 || everyTickBuysRef.current.size > 0 || everyTickReservedStakeRef.current.size > 0) {
       setExecutionMessage("Finish the current trade before starting the bot.");
       return;
     }
@@ -875,6 +920,10 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       setExecutionMessage("Enter positive amounts for your target profit and stop loss.");
       return;
     }
+    if (recoveryEnabled && (!Number.isFinite(recoveryLossLimitPercent) || recoveryLossLimitPercent < 1 || recoveryLossLimitPercent > 50 || !Number.isFinite(recoveryTarget) || recoveryTarget < 0)) {
+      setExecutionMessage("Recovery requires a 1–50% account safety limit and a non-negative recovery target.");
+      return;
+    }
     if (!contracts || contractsSymbol !== symbol || !supportsContractDuration(contracts, "DIGITEVEN", duration) ||
       !supportsContractDuration(contracts, "DIGITODD", duration)) {
       setExecutionMessage(`Even and Odd trades aren't available for ${duration} ticks on this market.`);
@@ -889,8 +938,34 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       setExecutionMessage(everyTickEnabled ? "Your balance must cover at least the larger configured stake to begin." : burstEnabled ? "Your balance must cover all 3 contracts in the burst." : "Your stake is higher than your current balance.");
       return;
     }
+    let loadedRecoveryLedger = createRecoveryLedger(recoveryTarget);
+    if (recoveryEnabled) {
+      try {
+        const supabase = createSupabaseClient();
+        const { data: { user }, error: userError } = await supabase.auth.getUser();
+        if (userError || !user) throw new Error("Login again before starting account recovery.");
+        const { data, error } = await supabase.from("recovery_accounts").select("outstanding_loss,recovery_profit,recovery_target,reference_balance,loss_limit_amount,status").eq("user_id", user.id).eq("deriv_account_id", currentAccount.account_id).eq("currency", currentAccount.currency).maybeSingle();
+        if (error) throw error;
+        if (data) {
+          loadedRecoveryLedger = { outstandingLoss: Number(data.outstanding_loss ?? 0), recoveryProfit: Number(data.recovery_profit ?? 0), recoveryTarget, referenceBalance: data.reference_balance == null ? null : Number(data.reference_balance), lossLimitAmount: data.loss_limit_amount == null ? null : Number(data.loss_limit_amount), status: data.status as RecoveryLedger["status"] };
+          if (loadedRecoveryLedger.status === "paused") {
+            const nextLimit = loadedRecoveryLedger.referenceBalance ? loadedRecoveryLedger.referenceBalance * recoveryLossLimitPercent / 100 : 0;
+            if (nextLimit <= loadedRecoveryLedger.outstandingLoss) {
+              setExecutionMessage("Recovery is safety-paused: outstanding loss has reached its account limit. Increase the Recovery loss safety limit deliberately before restarting, or leave recovery disabled.");
+              return;
+            }
+            loadedRecoveryLedger.status = "pending";
+            loadedRecoveryLedger.lossLimitAmount = nextLimit;
+          }
+        }
+      } catch (error) {
+        setExecutionMessage(error instanceof Error ? error.message : "Could not verify the recovery ledger. Trading was not started.");
+        return;
+      }
+    }
     const realAccount = currentAccount.account_type.toLowerCase().includes("real");
-    const confirmation = `Start automatic ${mode === "run" ? "RUN" : "Strategy"} trading on ${realAccount ? "REAL" : "demo"} account ${currentAccount.account_id}?\n\n${realAccount ? "REAL MONEY WILL BE TRADED. " : ""}Stake 1: ${amount} ${currentAccount.currency}\nStake 2 after one loss: ${secondAmount} ${currentAccount.currency}\nStop after: ${lossLimit} consecutive loss(es)\nDuration: ${duration} tick(s)\nMarket: ${symbol}\nBurst buying: ${burstEnabled ? "ON · 3 contracts per signal" : "OFF"}\nEvery Tick: ${everyTickEnabled ? "ON · up to 7 tick opportunities per entry cycle; skipped ticks are not queued" : "OFF"}\nStarting stake reserve: ${requiredStartBalance.toFixed(2)} ${currentAccount.currency}\n\nNo confirmation will be requested for each trade.`;
+    const recoverySummary = recoveryEnabled ? `\nRecovery Strategy: ON · outstanding debt ${loadedRecoveryLedger.outstandingLoss.toFixed(2)} ${currentAccount.currency} · account safety limit ${recoveryLossLimitPercent}% · recovery target ${recoveryTarget.toFixed(2)}` : "\nRecovery Strategy: OFF";
+    const confirmation = `Start automatic ${mode === "run" ? "RUN" : "Strategy"} trading on ${realAccount ? "REAL" : "demo"} account ${currentAccount.account_id}?\n\n${realAccount ? "REAL MONEY WILL BE TRADED. " : ""}Stake 1: ${amount} ${currentAccount.currency}\nStake 2 after one loss: ${secondAmount} ${currentAccount.currency}\nStop after: ${lossLimit} consecutive loss(es)\nDuration: ${duration} tick(s)\nMarket: ${symbol}\nBurst buying: ${burstEnabled ? "ON · 3 contracts per signal" : "OFF"}\nEvery Tick: ${everyTickEnabled ? "ON · up to 7 tick opportunities per entry cycle; skipped ticks are not queued" : "OFF"}${recoverySummary}\nStarting stake reserve: ${requiredStartBalance.toFixed(2)} ${currentAccount.currency}\n\nNo confirmation will be requested for each trade.`;
     if (!window.confirm(confirmation)) return;
 
     sessionIdRef.current = "";
@@ -913,6 +988,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       oppositeSideConsecutiveCount: 0,
       entryContext: null,
       targetProfit: parsedTarget, stopLoss: parsedStop, symbol, burstEnabled, everyTickEnabled, everyTickCycleTicks: 0,
+      recoveryEnabled, recoveryLossLimitPercent, recoveryTarget,
     };
     burstRemainingRef.current = burstEnabled ? 3 : 0;
     burstStakeRef.current = amount;
@@ -922,6 +998,9 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     autoTradeInFlightRef.current = false;
     consecutiveLossesRef.current = 0;
     sessionProfitRef.current = 0;
+    recoveryLedgerRef.current = loadedRecoveryLedger;
+    recoveryRunConfigRef.current = recoveryEnabled ? { enabled: true, lossLimitPercent: recoveryLossLimitPercent, recoveryTarget, referenceBalance: loadedRecoveryLedger.referenceBalance ?? balanceRef.current ?? currentAccount.balance ?? 0, symbol } : null;
+    onRecoveryStateChange({ status: recoveryEnabled ? loadedRecoveryLedger.status : "clear", outstandingLoss: recoveryEnabled ? loadedRecoveryLedger.outstandingLoss : 0, symbol: recoveryEnabled && loadedRecoveryLedger.status !== "clear" ? symbol : null });
     autoPausedRef.current = false;
     setAutoPaused(false);
     setHasStartedRun(true);
@@ -1172,24 +1251,38 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     setExecutionMessage("Trade " + status + ": " + (Number.isFinite(profit) ? profit.toFixed(2) : "—") + " " + (selectedAccountRef.current?.currency ?? "") + ".");
     if (buyGuardRef.current.currentState === "confirmed") buyGuardRef.current.resetAfterSettlement();
 
+    let recoverySettlement: Awaited<ReturnType<typeof persistRecoverySettlement>> = null;
+    if (settledTrade?.automated && recoveryRunConfigRef.current?.enabled && Number.isFinite(profit)) {
+      try { recoverySettlement = await persistRecoverySettlement(profit); }
+      catch (error) {
+        setExecutionMessage("Recovery ledger could not be saved. New purchases are stopped for safety.");
+        if (autoRunningRef.current) await finishAutomaticRun("Recovery ledger persistence failed. Automation stopped for safety.", "error");
+      }
+    }
     if (settledTrade?.automated && autoRunningRef.current) {
       const config = autoConfigRef.current;
       if (!config || !Number.isFinite(profit)) {
         await finishAutomaticRun("Could not determine the contract result.", "error");
       } else {
         sessionProfitRef.current += profit;
-        if (config.targetProfit !== null && sessionProfitRef.current >= config.targetProfit) {
+        if (recoverySettlement?.safetyLimitReached) {
+          burstRemainingRef.current = 0;
+          await finishAutomaticRun("Account recovery safety limit reached. SEMA has ended trading on this market at a loss; the outstanding recovery debt is saved and no new purchases will be made.", "stopped");
+        } else if (recoverySettlement?.recovered) {
+          burstRemainingRef.current = 0;
+          await finishAutomaticRun("Recovery completed: outstanding loss and recovery target have been covered. Waiting for all open contracts to settle before releasing the market.", "completed");
+        } else if (config.targetProfit !== null && sessionProfitRef.current >= config.targetProfit && (!config.recoveryEnabled || recoveryLedgerRef.current.status === "clear")) {
           burstRemainingRef.current = 0;
           await finishAutomaticRun("Target profit reached (" + sessionProfitRef.current.toFixed(2) + " " + (selectedAccountRef.current?.currency ?? "") + ").", "completed");
         } else if (config.stopLoss !== null && sessionProfitRef.current <= -config.stopLoss) {
           burstRemainingRef.current = 0;
-          await finishAutomaticRun("Stop loss reached (" + sessionProfitRef.current.toFixed(2) + " " + (selectedAccountRef.current?.currency ?? "") + ").", "completed");
+          await finishAutomaticRun(config.recoveryEnabled && recoveryLedgerRef.current.status !== "clear" ? "Configured stop-loss reached. SEMA ended this market session; outstanding recovery debt remains saved for a later eligible market." : "Stop loss reached (" + sessionProfitRef.current.toFixed(2) + " " + (selectedAccountRef.current?.currency ?? "") + ").", "stopped");
         } else if (status === "lost") {
           consecutiveLossesRef.current += 1;
           config.currentStake = config.secondStake;
           if (consecutiveLossesRef.current >= config.maxConsecutiveLosses) {
             burstRemainingRef.current = 0;
-            await finishAutomaticRun("Automation stopped after " + config.maxConsecutiveLosses + " consecutive losses.");
+            await finishAutomaticRun(config.recoveryEnabled && recoveryLedgerRef.current.status !== "clear" ? "Market session ended after " + config.maxConsecutiveLosses + " consecutive losses. Outstanding recovery debt remains saved for a later eligible market." : "Automation stopped after " + config.maxConsecutiveLosses + " consecutive losses.");
           }
         } else if (status === "won") {
           consecutiveLossesRef.current = 0;
@@ -1214,7 +1307,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
         }
       }
     }
-    if (settledTrade?.automated && !autoRunningRef.current && openTradesRef.current.size === 0) sessionIdRef.current = "";
+    if (settledTrade?.automated && !autoRunningRef.current && openTradesRef.current.size === 0 && !pendingBuyRef.current && everyTickProposalsRef.current.size === 0 && everyTickRowsRef.current.size === 0 && everyTickBuysRef.current.size === 0) { sessionIdRef.current = ""; recoveryRunConfigRef.current = null; }
     try {
       await settlementPromise;
     } catch (error) {
@@ -1600,6 +1693,89 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
               if (autoConfigRef.current?.everyTickEnabled) setExecutionMessage("Every Tick proposal was incomplete; this opportunity is skipped.");
               else void finishAutomaticRun("Could not get a trade price.", "error");
             } else {
+              const activeConfig = autoConfigRef.current;
+              const currentLedger = recoveryLedgerRef.current;
+              if (activeConfig?.recoveryEnabled && expected.recoverySizingAttempted) {
+                const verifiedSizing = calculateRecoveryStake(currentLedger, askPrice, payout, activeConfig.baseStake, expected.stake, 2, 0.35);
+                if (!verifiedSizing || verifiedSizing.stake > expected.stake + 0.001) {
+                  autoProposalRef.current = null;
+                  autoTradeInFlightRef.current = false;
+                  const prepared = autoPendingRowPromiseRef.current;
+                  autoPendingRowPromiseRef.current = null;
+                  if (prepared) void prepared.then(({ rowId }) => createSupabaseClient().from("trading_contracts").update({
+                    status: "error", details: { recovery_sizing: "The final fresh quote has a lower net payout than the sizing quote; required recovery stake exceeds the approved cap. No purchase was sent." },
+                  }).eq("id", rowId).eq("status", "pending"));
+                  void finishAutomaticRun("Recovery paused: the final live quote cannot cover the outstanding recovery amount within the approved stake cap. Debt remains saved.", "stopped");
+                  return;
+                }
+              }
+              if (activeConfig?.recoveryEnabled && !expected.recoverySizingAttempted &&
+                  (currentLedger.outstandingLoss > 0 || currentLedger.recoveryProfit < currentLedger.recoveryTarget)) {
+                const sized = calculateRecoveryStake(currentLedger, askPrice, payout, activeConfig.baseStake, expected.stake, 2, 0.35);
+                if (!sized) {
+                  autoProposalRef.current = null;
+                  autoTradeInFlightRef.current = false;
+                  const prepared = autoPendingRowPromiseRef.current;
+                  autoPendingRowPromiseRef.current = null;
+                  if (prepared) void prepared.then(({ rowId }) => createSupabaseClient().from("trading_contracts").update({
+                    status: "error", details: { recovery_sizing: "The live quote requires more than the 2x base-stake cap. No purchase was sent." },
+                  }).eq("id", rowId).eq("status", "pending"));
+                  void finishAutomaticRun("Recovery paused: the actual quoted payout would require a stake above the 2x base-stake cap. Outstanding recovery debt remains saved; no purchase was sent.", "stopped");
+                  return;
+                }
+                if (sized.stake > expected.stake + 0.001) {
+                  const committed = Array.from(openTradesRef.current.values()).reduce((total, trade) => total + trade.trade.stake, 0)
+                    + Array.from(everyTickReservedStakeRef.current.values()).reduce((total, reserved) => total + reserved, 0)
+                    + (pendingBuyRef.current?.stake ?? 0);
+                  const referenceBalance = recoveryRunConfigRef.current?.referenceBalance ?? balanceRef.current ?? 0;
+                  const recoveryExposureMultiplier = activeConfig.burstEnabled ? Math.max(1, burstRemainingRef.current) : 1;
+                  const plannedRecoveryExposure = sized.stake * recoveryExposureMultiplier;
+                  if (balanceRef.current === null || committed + plannedRecoveryExposure > balanceRef.current ||
+                      !canPlaceRecoveryExposure(currentLedger, committed + plannedRecoveryExposure, referenceBalance, activeConfig.recoveryLossLimitPercent)) {
+                    autoProposalRef.current = null;
+                    autoTradeInFlightRef.current = false;
+                    const prepared = autoPendingRowPromiseRef.current;
+                    autoPendingRowPromiseRef.current = null;
+                    if (prepared) void prepared.then(({ rowId }) => createSupabaseClient().from("trading_contracts").update({
+                      status: "error", details: { recovery_sizing: "The calculated stake exceeds available balance or the account loss limit." },
+                    }).eq("id", rowId).eq("status", "pending"));
+                    void finishAutomaticRun("Recovery paused: the calculated stake exceeds the remaining account risk allowance or available balance. Debt remains saved.", "stopped");
+                    return;
+                  }
+                  void (async () => {
+                    const prepared = autoPendingRowPromiseRef.current;
+                    if (!prepared) throw new Error("Recovery stake adjustment lost its pending trade record.");
+                    const { rowId } = await prepared;
+                    const { error } = await createSupabaseClient().from("trading_contracts").update({
+                      stake: sized.stake,
+                      details: {
+                        automated: true, recovery_sized: true, recovery_initial_stake: expected.stake,
+                        recovery_net_payout_rate: sized.netPayoutRate, recovery_required_profit: sized.requiredRecoveryProfit,
+                        recovery_outstanding_loss: currentLedger.outstandingLoss, recovery_target: currentLedger.recoveryTarget,
+                      },
+                    }).eq("id", rowId).eq("status", "pending");
+                    if (error) throw error;
+                    const currentAccount = selectedAccountRef.current;
+                    const socket = socketRef.current;
+                    if (!currentAccount?.currency || !socket || socket.readyState !== WebSocket.OPEN) throw new Error("Connection lost while requesting the recovery-sized quote.");
+                    if (!reserveSharedRequestBudget(1)) throw new Error("Deriv request budget is exhausted; recovery-sized purchase was not sent.");
+                    if (activeConfig.burstEnabled) burstStakeRef.current = sized.stake;
+                    autoProposalRef.current = { ...expected, stake: sized.stake, recoverySizingAttempted: true };
+                    const recoveryRequest = buildDigitProposal({
+                      amount: sized.stake, currency: currentAccount.currency, contractType: expected.side,
+                      underlyingSymbol: activeConfig.symbol, duration: activeConfig.duration,
+                    });
+                    socket.send(JSON.stringify({ ...recoveryRequest, req_id: AUTO_PROPOSAL_REQ_ID }));
+                    setExecutionMessage("Recovery sizing: requesting a fresh Deriv quote for " + sized.stake.toFixed(2) +
+                      " using the actual net payout rate of " + (sized.netPayoutRate * 100).toFixed(1) + "%.");
+                  })().catch((error) => {
+                    autoProposalRef.current = null;
+                    autoTradeInFlightRef.current = false;
+                    void finishAutomaticRun(error instanceof Error ? error.message : "Could not request the recovery-sized quote.", "error");
+                  });
+                  return;
+                }
+              }
               autoProposalRef.current = null;
               const quote = { id: String(proposal.id), askPrice, payout, receivedAt: Date.now() };
               const proposalDiagnostics: ExecutionDiagnostics = {
