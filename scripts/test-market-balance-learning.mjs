@@ -10,3 +10,17 @@ assert.equal(summarizeShortTermParity(ticks(5,5), ticks(40,10)).score, 0.7);
 const insufficient = summarizeShortTermParity(ticks(3,2), ticks(3,2));
 assert.equal(insufficient.sampleSize, 5); assert.equal(insufficient.score, 0);
 console.log("Short-term market balance learning tests passed.");
+
+import { recommendMarketRunAllowance } from "../lib/market-balance-learning.ts";
+assert.equal(recommendMarketRunAllowance(35, true), 1);
+assert.equal(recommendMarketRunAllowance(45, true), 2);
+assert.equal(recommendMarketRunAllowance(55, true), 3);
+assert.equal(recommendMarketRunAllowance(62, true), 4);
+assert.equal(recommendMarketRunAllowance(68, true), 5);
+assert.equal(recommendMarketRunAllowance(72, true), 6);
+assert.equal(recommendMarketRunAllowance(77, true), 7);
+assert.equal(recommendMarketRunAllowance(82, true), 8);
+assert.equal(recommendMarketRunAllowance(87, true), 9);
+assert.equal(recommendMarketRunAllowance(95, true), 10);
+assert.equal(recommendMarketRunAllowance(95, false), 1);
+console.log("Adaptive market run allowance tests passed.");
