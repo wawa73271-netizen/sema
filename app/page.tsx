@@ -8,7 +8,7 @@ import { BotPerformanceSidebar } from "@/components/bot-performance-sidebar";
 import { BotBuilderWorkspace, BotWidget } from "@/components/bot-builder-workspace";
 import { RiseFallWorkspace } from "@/components/rise-fall-workspace";
 import { RiseFallExecutionPanel } from "@/components/rise-fall-execution-panel";
-import { detectDominanceEntrySide, detectExactParityEntry, summarizeParityWindow } from "@/lib/even-odd-intelligence";
+import { classifyShortTermDominance, detectExactParityEntry, summarizeParityWindow } from "@/lib/even-odd-intelligence";
 import { EvenOddHistoricalPerformance } from "@/components/even-odd-historical-performance";
 import { useVolatilityScanner } from "@/hooks/use-volatility-scanner";
 import { recommendMarketRunAllowance } from "@/lib/market-balance-learning";
@@ -156,7 +156,9 @@ export default function Home() {
   }, [autoVolatilityScanEnabled, botRunning, executionUi.contractOpen, recoveryMarketLock, volatilityScanner.bestMarket, volatilityScanner.results, market.selectedSymbol, market.setSelectedSymbol]);
   const total = market.ticks.length;
   const recent50 = useMemo(() => summarizeParityWindow(market.ticks, 50), [market.ticks]);
+  const recent20 = useMemo(() => summarizeParityWindow(market.ticks, 20), [market.ticks]);
   const recent10 = useMemo(() => summarizeParityWindow(market.ticks, 10), [market.ticks]);
+  const recent5 = useMemo(() => summarizeParityWindow(market.ticks, 5), [market.ticks]);
   const evenPercent = total ? (market.evenCount / total * 100).toFixed(1) : "—";
   const oddPercent = total ? (market.oddCount / total * 100).toFixed(1) : "—";
   type ParityTrend = "DIGITEVEN" | "DIGITODD" | "NEUTRAL";
@@ -211,11 +213,10 @@ export default function Home() {
     if (sideStrong <= oppositeStrong) return null;
     return greenSide;
   }, [ranked, strongEven, strongOdd, strongDigitMinimum, total, parityTrend]);
-  // Standard entry is 3/4 opposite digits. A 2-digit pullback is enabled
-  // only when both short and 50-tick momentum, plus parity trend, favour the
-  // side that appears immediately after the two opposite digits.
-  const dominanceEntrySide = detectDominanceEntrySide(recent10, recent50, parityTrend);
-  const strategyEntry = useMemo(() => detectExactParityEntry(market.ticks, dominanceEntrySide), [market.ticks, dominanceEntrySide]);
+  // Dominance selects exactly one entry threshold: 2 (very strong), 3 (strong),
+  // or 4 (moderate). Unclear/conflicting dominance produces no entry.
+  const dominanceEntryPlan = classifyShortTermDominance(recent5, recent10, recent20);
+  const strategyEntry = useMemo(() => detectExactParityEntry(market.ticks, dominanceEntryPlan), [market.ticks, dominanceEntryPlan]);
   const strategyEntrySignal = strategyEntry?.side ?? null;
   const strategyEntryContext = useMemo<EntryContext | null>(() => {
     if (!strategyEntry) return null;

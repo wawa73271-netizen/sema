@@ -1,11 +1,37 @@
 export type Parity = "EVEN" | "ODD" | "NEUTRAL";
 
 export type ParityEntrySignal = { side: "DIGITEVEN" | "DIGITODD"; oppositeRunLength: 2 | 3 | 4 };
+export type DominanceEntryPlan = { side: "EVEN" | "ODD"; triggerRunLength: 2 | 3 | 4; strength: "very_strong" | "strong" | "moderate" };
+
+/** Selects an entry threshold from short rolling windows; percentages alone never establish dominance. */
+export function classifyShortTermDominance(
+  recent5: ParityWindowSummary,
+  recent10: ParityWindowSummary,
+  recent20: ParityWindowSummary,
+): DominanceEntryPlan | null {
+  if (recent5.sampleSize < 5 || recent10.sampleSize < 10 || recent20.sampleSize < 20) return null;
+  const side: "EVEN" | "ODD" | null = recent5.evenCount > recent5.oddCount ? "EVEN" : recent5.oddCount > recent5.evenCount ? "ODD" : null;
+  if (!side) return null;
+  const lead10 = side === "EVEN" ? recent10.evenPercent! > recent10.oddPercent! : recent10.oddPercent! > recent10.evenPercent!;
+  const lead20 = side === "EVEN" ? recent20.evenPercent! > recent20.oddPercent! : recent20.oddPercent! > recent20.evenPercent!;
+  const momentum10 = recent10.momentum === side;
+  const momentum20 = recent20.momentum === side;
+  if (recent5.sampleSize === 5 && Math.max(recent5.evenCount, recent5.oddCount) === 5 && lead10 && lead20 && momentum10 && momentum20) {
+    return { side, triggerRunLength: 2, strength: "very_strong" };
+  }
+  if (Math.max(recent5.evenCount, recent5.oddCount) === 4 && (lead10 || lead20) && (momentum10 || momentum20)) {
+    return { side, triggerRunLength: 3, strength: "strong" };
+  }
+  if (Math.max(recent5.evenCount, recent5.oddCount) === 3 && lead10 && lead20 && (momentum10 || momentum20)) {
+    return { side, triggerRunLength: 4, strength: "moderate" };
+  }
+  return null;
+}
 
 /** The standard trigger is 3 or 4 opposite bits; 2 is allowed only when dominance gates agree. Five or more rejects. */
 export function detectExactParityEntry(
   ticks: ReadonlyArray<{ digit: number }>,
-  earlyEntrySide: "EVEN" | "ODD" | null = null,
+  dominancePlan: DominanceEntryPlan | null,
 ): ParityEntrySignal | null {
   if (ticks.length < 3) return null;
   const currentDigit = ticks[ticks.length - 1]?.digit;
@@ -19,7 +45,7 @@ export function detectExactParityEntry(
     oppositeRunLength += 1;
   }
   const entrySide = currentParity === 0 ? "EVEN" : "ODD";
-  if (oppositeRunLength !== 3 && oppositeRunLength !== 4 && !(oppositeRunLength === 2 && earlyEntrySide === entrySide)) return null;
+  if (!dominancePlan || dominancePlan.side !== entrySide || oppositeRunLength !== dominancePlan.triggerRunLength) return null;
   return { side: currentParity === 0 ? "DIGITEVEN" : "DIGITODD", oppositeRunLength: oppositeRunLength as 2 | 3 | 4 };
 }
 

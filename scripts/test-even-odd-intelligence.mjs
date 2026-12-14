@@ -1,14 +1,22 @@
 import assert from "node:assert/strict";
-import { calculateExpectedValue, classifyOppositeStreak, detectDominanceEntrySide, detectExactParityEntry, summarizeHistoricalPerformance, summarizeParityWindow } from "../lib/even-odd-intelligence.ts";
+import { calculateExpectedValue, classifyOppositeStreak, classifyShortTermDominance, detectExactParityEntry, summarizeHistoricalPerformance, summarizeParityWindow } from "../lib/even-odd-intelligence.ts";
 
 const digits = (values) => values.map((digit) => ({ digit }));
-assert.deepEqual(detectExactParityEntry(digits([1, 3, 5, 2])), { side: "DIGITEVEN", oppositeRunLength: 3 });
-assert.deepEqual(detectExactParityEntry(digits([0, 2, 4, 6, 9])), { side: "DIGITODD", oppositeRunLength: 4 });
-assert.equal(detectExactParityEntry(digits([1, 3, 2])), null);
-assert.deepEqual(detectExactParityEntry(digits([1, 3, 2]), "EVEN"), { side: "DIGITEVEN", oppositeRunLength: 2 });
-assert.equal(detectExactParityEntry(digits([1, 3, 2]), "ODD"), null);
-assert.deepEqual(detectExactParityEntry(digits([2, 4, 1]), "ODD"), { side: "DIGITODD", oppositeRunLength: 2 });
-assert.equal(detectExactParityEntry(digits([1, 3, 5, 7, 9, 2])), null);
+const plan = (side, triggerRunLength, strength) => ({ side, triggerRunLength, strength });
+assert.deepEqual(detectExactParityEntry(digits([1, 3, 5, 2]), plan("EVEN", 3, "strong")), { side: "DIGITEVEN", oppositeRunLength: 3 });
+assert.deepEqual(detectExactParityEntry(digits([0, 2, 4, 6, 9]), plan("ODD", 4, "moderate")), { side: "DIGITODD", oppositeRunLength: 4 });
+assert.equal(detectExactParityEntry(digits([1, 3, 2]), plan("EVEN", 3, "strong")), null);
+assert.deepEqual(detectExactParityEntry(digits([1, 3, 2]), plan("EVEN", 2, "very_strong")), { side: "DIGITEVEN", oppositeRunLength: 2 });
+assert.equal(detectExactParityEntry(digits([1, 3, 2]), plan("ODD", 2, "very_strong")), null);
+assert.equal(detectExactParityEntry(digits([1, 3, 5, 7, 9, 2]), plan("EVEN", 2, "very_strong")), null);
+
+const window = (even, odd, momentum) => ({ sampleSize: even + odd, evenCount: even, oddCount: odd, evenPercent: even / (even + odd) * 100, oddPercent: odd / (even + odd) * 100, evenMomentumPoints: null, momentum });
+assert.deepEqual(classifyShortTermDominance(window(5, 0, "EVEN"), window(7, 3, "EVEN"), window(13, 7, "EVEN")), { side: "EVEN", triggerRunLength: 2, strength: "very_strong" });
+assert.deepEqual(classifyShortTermDominance(window(4, 1, "EVEN"), window(6, 4, "EVEN"), window(11, 9, "NEUTRAL")), { side: "EVEN", triggerRunLength: 3, strength: "strong" });
+assert.deepEqual(classifyShortTermDominance(window(3, 2, "EVEN"), window(6, 4, "EVEN"), window(11, 9, "EVEN")), { side: "EVEN", triggerRunLength: 4, strength: "moderate" });
+assert.equal(classifyShortTermDominance(window(3, 2, "EVEN"), window(4, 6, "ODD"), window(9, 11, "ODD")), null);
+assert.equal(classifyShortTermDominance(window(2, 3, "ODD"), window(5, 5, "NEUTRAL"), window(10, 10, "NEUTRAL")), null);
+
 
 const dominanceWindow = (momentum, evenPercent, oddPercent) => ({
   sampleSize: 50, evenCount: 0, oddCount: 0, evenPercent, oddPercent,
