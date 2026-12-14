@@ -75,7 +75,7 @@ export default function Home() {
     }
     // Keep the same market selected while recovery debt remains. A safety-paused
     // recovery ledger releases this lock so the scanner can find another market.
-    if (recoveryMarketLock.status === "pending" && recoveryMarketLock.symbol) {
+    if (recoveryEnabled && recoveryMarketLock.status === "pending" && recoveryMarketLock.symbol) {
       marketChallengeRef.current = null;
       if (market.selectedSymbol !== recoveryMarketLock.symbol) market.setSelectedSymbol(recoveryMarketLock.symbol);
       return;
@@ -392,7 +392,7 @@ export default function Home() {
               </button>
             </div>
             <p className="bot-note">Scans up to 8 supported 1-second Volatility markets using 1,000-tick readiness, 50/10-tick momentum and standard 3/4 entry-pattern frequency (the optional 2-entry remains gated by live dominance conditions). Automatic selection waits until the bot is stopped and all tracked contracts have settled; it never changes the market mid-cycle.</p>
-            {recoveryMarketLock.status === "pending" && recoveryMarketLock.symbol && <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50 p-2 text-xs text-amber-900">Recovery market lock active: {recoveryMarketLock.symbol}. Outstanding recovery debt: {recoveryMarketLock.outstandingLoss.toFixed(2)} {accountBalance?.currency ?? ""}. The scanner will not switch markets until recovery is complete. A recovery safety pause releases this lock.</p>}
+            {recoveryEnabled && recoveryMarketLock.status === "pending" && recoveryMarketLock.symbol && <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50 p-2 text-xs text-amber-900">Recovery market lock active: {recoveryMarketLock.symbol}. Outstanding recovery debt: {recoveryMarketLock.outstandingLoss.toFixed(2)} {accountBalance?.currency ?? ""}. The scanner will not switch markets until recovery is complete. A recovery safety pause releases this lock.</p>}
             <div className="bot-row"><span>Scanner connection:</span><strong>{autoVolatilityScanEnabled ? volatilityScanner.connection : "OFF"}</strong></div>
             {volatilityScanner.error && <p role="status" className="text-xs text-rose-700">{volatilityScanner.error}</p>}
             {volatilityScanner.bestMarket && <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3">
