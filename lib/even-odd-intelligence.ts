@@ -9,7 +9,7 @@ export function detectExactParityEntry(
   ticks: ReadonlyArray<{ digit: number }>,
   earlyEntrySide: "EVEN" | "ODD" | null = null,
 ): ParityEntrySignal | null {
-  if (ticks.length < 4) return null;
+  if (ticks.length < 3) return null;
   const currentDigit = ticks[ticks.length - 1]?.digit;
   if (!Number.isInteger(currentDigit) || currentDigit < 0 || currentDigit > 9) return null;
   const currentParity = currentDigit % 2;
