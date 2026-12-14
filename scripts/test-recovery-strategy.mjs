@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
-import { applyRecoverySettlement, createRecoveryLedger, recoveryLossLimit } from "../lib/recovery-strategy.ts";
+import { applyRecoverySettlement, canPlaceRecoveryExposure, createRecoveryLedger, recoveryLossLimit } from "../lib/recovery-strategy.ts";
 
 assert.equal(recoveryLossLimit(10, 10), 1);
+const sampleDebt = { ...createRecoveryLedger(0.05), outstandingLoss: 0.35, referenceBalance: 10, lossLimitAmount: 1, status: "pending" };
+assert.equal(canPlaceRecoveryExposure(sampleDebt, 0.35, 10, 10), true);
+assert.equal(canPlaceRecoveryExposure({ ...sampleDebt, outstandingLoss: 0.70 }, 0.35, 10, 10), false);
+assert.equal(canPlaceRecoveryExposure(sampleDebt, 0.70, 10, 10), false);
 let ledger = createRecoveryLedger(0.05);
 let result = applyRecoverySettlement(ledger, -0.35, 10, 10);
 ledger = result.ledger;
