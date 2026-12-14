@@ -31,7 +31,7 @@ type ExecutionDiagnostics = { entrySignal: TickDiagnosticSnapshot | null; propos
 type PendingBuy = { side: DigitContractType; proposalId: string; price: number; stake: number; currency: string; symbol: string; sentAt: number; rowId: string; sessionId: string; automated: boolean; everyTick?: boolean; entryContext: EntryContext | null; executionDiagnostics: ExecutionDiagnostics | null };
 type RunCommand = { id: number; action: "start" | "stop" | "pause" | "resume" };
 type ExecutionUiState = { started: boolean; running: boolean; paused: boolean; contractOpen: boolean; ticks: number | null; duration: number; result: "won" | "lost" | null };
-type RunConfig = { baseStake: number; secondStake: number; currentStake: number; maxConsecutiveLosses: number; duration: number; mode: "run" | "strategy"; side: DigitContractType; strategySide: DigitContractType | null; strategyEntryTriggered: boolean; strategyLastTickSequence: number; entryContext: EntryContext | null; targetProfit: number | null; stopLoss: number | null; symbol: string; burstEnabled: boolean; everyTickEnabled: boolean; everyTickCycleTicks: number; everyTickRunBuyLimit: number; everyTickRunsCompleted: number; everyTickCycleHadLoss: boolean; directionWarningActive: boolean; directionConfirmTicks: number; oppositeSideConsecutiveCount: number; recoveryEnabled: boolean; recoveryLossLimitPercent: number; recoveryTarget: number };
+type RunConfig = { baseStake: number; secondStake: number; currentStake: number; maxConsecutiveLosses: number; duration: number; mode: "run" | "strategy"; side: DigitContractType; strategySide: DigitContractType | null; strategyEntryTriggered: boolean; strategyLastTickSequence: number; entryContext: EntryContext | null; targetProfit: number | null; stopLoss: number | null; symbol: string; burstEnabled: boolean; everyTickEnabled: boolean; everyTickCycleTicks: number; everyTickRunBuyLimit: number; everyTickRunsCompleted: number; everyTickCycleHadLoss: boolean; everyTickPreviousRunHadLoss: boolean; directionWarningActive: boolean; directionConfirmTicks: number; oppositeSideConsecutiveCount: number; recoveryEnabled: boolean; recoveryLossLimitPercent: number; recoveryTarget: number };
 type AutoProposal = { side: DigitContractType; stake: number; executionDiagnostics: ExecutionDiagnostics; recoverySizingAttempted?: boolean };
 type TrackedDigitTrade = { rowId: string; sessionId: string; trade: { automated: boolean; stake: number; side: DigitContractType }; subscriptionId: string | null; entryContext: EntryContext | null; executionDiagnostics: ExecutionDiagnostics | null };
 type ConnectionStatus = "connected" | "connecting" | "error" | "disconnected";
@@ -162,7 +162,8 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
   useEffect(() => {
     const config = autoConfigRef.current;
     if (!everyTickEnabled || !config?.everyTickEnabled || !autoRunningRef.current) return;
-    const suggested = Math.max(1, Math.min(10, Math.floor(adaptiveRunBuyLimit || 3)));
+    const rawSuggested = Math.max(1, Math.min(10, Math.floor(adaptiveRunBuyLimit || 3)));
+    const suggested = Math.max(1, rawSuggested - (config.everyTickPreviousRunHadLoss ? 1 : 0));
     const cycleInProgress = config.strategyEntryTriggered || config.everyTickCycleTicks > 0;
     if (!cycleInProgress && config.everyTickRunBuyLimit !== suggested) {
       const previous = config.everyTickRunBuyLimit;
@@ -1009,7 +1010,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       oppositeSideConsecutiveCount: 0,
       entryContext: null,
       targetProfit: parsedTarget, stopLoss: parsedStop, symbol, burstEnabled, everyTickEnabled, everyTickCycleTicks: 0,
-      everyTickRunBuyLimit: Math.max(1, Math.min(10, Math.floor(adaptiveRunBuyLimit || 3))), everyTickRunsCompleted: 0, everyTickCycleHadLoss: false,
+      everyTickRunBuyLimit: Math.max(1, Math.min(10, Math.floor(adaptiveRunBuyLimit || 3))), everyTickRunsCompleted: 0, everyTickCycleHadLoss: false, everyTickPreviousRunHadLoss: false,
       recoveryEnabled, recoveryLossLimitPercent, recoveryTarget,
     };
     burstRemainingRef.current = burstEnabled ? 3 : 0;
@@ -1163,6 +1164,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
           const nextBuyLimit = Math.max(1, Math.min(10, Math.floor(adaptiveRunBuyLimit || 3) - (cycleHadLoss ? 1 : 0)));
           config.everyTickRunBuyLimit = nextBuyLimit;
           config.everyTickRunsCompleted = completedRuns;
+          config.everyTickPreviousRunHadLoss = cycleHadLoss;
           config.everyTickCycleHadLoss = false;
           void recordStrategyEvent(
             "every_tick_cycle_completed",
@@ -1175,6 +1177,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
           config.entryContext = null;
           setEveryTickProgress(0);
           if (strategyEntrySignal === config.strategySide) {
+            config.everyTickPreviousRunHadLoss = false;
             config.entryContext = strategyEntryContext;
             entrySignalSnapshotRef.current = currentTickSnapshotRef.current;
             config.strategyEntryTriggered = true;
@@ -1207,6 +1210,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       { entry_context: strategyEntryContext, every_tick_enabled: config.everyTickEnabled, every_tick_opportunity: config.everyTickEnabled ? 1 : null },
     );
     if (config.everyTickEnabled) {
+      config.everyTickPreviousRunHadLoss = false;
       config.everyTickCycleTicks = 1;
       setEveryTickProgress(1);
       setExecutionMessage(`Entry confirmed. EVERY TICK run ${config.everyTickRunsCompleted + 1} started · 1/${config.everyTickRunBuyLimit} purchases · ${config.strategySide === "DIGITEVEN" ? "EVEN" : "ODD"}.`);
