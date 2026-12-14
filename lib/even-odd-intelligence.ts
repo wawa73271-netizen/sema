@@ -27,17 +27,17 @@ export function classifyShortTermDominance(
     (side === "EVEN" ? window.oddPercent! > window.evenPercent! : window.evenPercent! > window.oddPercent!);
   const longSupport = [recent100, recent50].filter(leads).length;
   const longConflict = [recent100, recent50].filter(opposes).length;
-  const momentumSupport = [recent200, recent100, recent50].filter((window) => window.momentum === side).length;
+  const longMomentumSupport = [recent100, recent50].filter((window) => window.momentum === side).length;
 
   if (!nearBalanced && leads(recent100) && leads(recent50) && recent200.evenPercent !== null &&
       (side === "EVEN" ? recent200.evenPercent : recent200.oddPercent)! >= 70 &&
-      momentumSupport >= 2 && longConflict === 0) {
+      longMomentumSupport === 2 && longConflict === 0) {
     return { side, triggerRunLength: 2, strength: "very_strong" };
   }
-  if (longSupport === 2 && longConflict === 0 && momentumSupport >= 2) {
+  if (longSupport === 2 && longConflict === 0 && longMomentumSupport === 2) {
     return { side, triggerRunLength: 3, strength: "strong" };
   }
-  if (longSupport >= 1 && longConflict === 0 && momentumSupport >= 1) {
+  if (longSupport >= 1 && longConflict === 0 && longMomentumSupport >= 1) {
     return { side, triggerRunLength: 4, strength: "moderate" };
   }
   return null;
