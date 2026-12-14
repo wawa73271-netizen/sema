@@ -56,7 +56,8 @@ export function applyRecoverySettlement(
 
   const safetyLimitReached = next.lossLimitAmount !== null && next.outstandingLoss >= next.lossLimitAmount;
   if (safetyLimitReached) next.status = "paused";
-  const recovered = next.status !== "paused" && next.outstandingLoss === 0 && next.recoveryProfit >= next.recoveryTarget;
+  else if (next.outstandingLoss > 0 || next.recoveryProfit < next.recoveryTarget) next.status = "pending";
+  const recovered = !safetyLimitReached && next.outstandingLoss === 0 && next.recoveryProfit >= next.recoveryTarget;
   if (recovered) {
     next.outstandingLoss = 0;
     next.recoveryProfit = 0;
