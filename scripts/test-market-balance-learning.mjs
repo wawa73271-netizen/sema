@@ -17,7 +17,7 @@ assert.equal(threeAndThree.oddCount, 3);
 assert.equal(threeAndThree.score, 0); // Incomplete windows are not scored.
 
 assert.equal(summarizeShortTermParity(ticks(8, 2), ticks(25, 25)).score, 0.76);
-assert.equal(summarizeShortTermParity(ticks(5, 5), ticks(40, 10)).score, 0.64);
+assert.ok(Math.abs(summarizeShortTermParity(ticks(5, 5), ticks(40, 10)).score - 0.64) < 1e-12);
 
 const insufficient = summarizeShortTermParity(ticks(3, 2), ticks(3, 2));
 assert.equal(insufficient.sampleSize, 5);
