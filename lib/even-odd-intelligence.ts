@@ -29,28 +29,27 @@ export function classifyShortTermDominance(
     (side === "EVEN" ? window.oddPercent! > window.evenPercent! : window.evenPercent! > window.oddPercent!);
   const longSupport = [recent100, recent50].filter(leads).length;
   const longConflict = [recent100, recent50].filter(opposes).length;
+  // 30/50/60 are entry-timing context only. They must not veto a clear
+  // 200/100/50 dominance reading because short windows are noisy.
   const timingWindows = [recent30, recent50, recent60];
   const timingSupport = timingWindows.filter(leads).length;
-  const timingConflict = timingWindows.filter(opposes).length;
   const momentumSupport = [recent200, recent100, recent50].filter((window) => window.momentum === side).length;
 
-  // 2-tick entry is reserved for unusually consistent evidence across both
-  // the longer dominance windows and all three entry-timing windows.
+  // Two opposite ticks are exceptional: require a very large 200-tick lead,
+  // all three longer windows aligned, and at least two momentum readings.
   if (!nearBalanced && leads(recent100) && leads(recent50) && recent200.evenPercent !== null &&
       (side === "EVEN" ? recent200.evenPercent : recent200.oddPercent)! >= 70 &&
-      timingSupport === 3 && momentumSupport >= 2 && longConflict === 0) {
+      momentumSupport >= 2 && longConflict === 0) {
     return { side, triggerRunLength: 2, strength: "very_strong" };
   }
-  // 3-tick entry requires both longer windows to support the 200-tick leader,
-  // plus at least two of the three entry windows.
-  if (leads(recent100) && longSupport === 2 && timingSupport === 3 &&
-      timingConflict === 0 && momentumSupport >= 2) {
+  // Three opposite ticks are the normal entry when the full 200/100/50
+  // dominance hierarchy agrees. Timing windows refine timing but do not veto.
+  if (longSupport === 2 && longConflict === 0 && momentumSupport >= 2) {
     return { side, triggerRunLength: 3, strength: "strong" };
   }
-  // 4-tick entry is the cautious option: the 200-tick leader must retain
-  // support from at least one longer window and two timing windows.
-  if (longSupport >= 1 && longConflict === 0 && timingSupport >= 2 &&
-      timingConflict <= 1 && momentumSupport >= 1) {
+  // Four opposite ticks are the cautious entry when at least one supporting
+  // longer window remains and there is no direct conflict from the other.
+  if (longSupport >= 1 && longConflict === 0 && momentumSupport >= 1) {
     return { side, triggerRunLength: 4, strength: "moderate" };
   }
   return null;
@@ -73,7 +72,12 @@ export function detectExactParityEntry(
     oppositeRunLength += 1;
   }
   const entrySide = currentParity === 0 ? "EVEN" : "ODD";
-  if (!dominancePlan || dominancePlan.side !== entrySide || oppositeRunLength !== dominancePlan.triggerRunLength) return null;
+  if (!dominancePlan || dominancePlan.side !== entrySide) return null;
+  // Both 3 and 4 are valid standard triggers. A 2-tick trigger is allowed
+  // only when the dominance classifier explicitly grants the exceptional plan.
+  if (oppositeRunLength === 2 && dominancePlan.triggerRunLength !== 2) return null;
+  if (oppositeRunLength === 3 && dominancePlan.triggerRunLength === 4) return null;
+  if (oppositeRunLength === 4 && dominancePlan.triggerRunLength === 2) return null;
   return { side: currentParity === 0 ? "DIGITEVEN" : "DIGITODD", oppositeRunLength: oppositeRunLength as 2 | 3 | 4 };
 }
 
@@ -95,9 +99,29 @@ export function classifyOppositeStreak(consecutiveOppositeDigits: number): Oppos
   if (!Number.isSafeInteger(consecutiveOppositeDigits) || consecutiveOppositeDigits < 0) {
     throw new Error("Opposite streak length must be a non-negative integer.");
   }
-  if (consecutiveOppositeDigits >= 7) return "shift";
+  // Seven-plus starts an extreme-imbalance review; it is not proof of a
+  // direction change. The caller must separately confirm momentum reversal.
   if (consecutiveOppositeDigits >= 4) return "warning";
   return "normal";
+}
+
+/** Confirms a 7+ opposite streak only when the old side is weakening and
+ * the opposite side is gaining across the longer windows and rolling trend.
+ * A streak alone never authorizes a direction switch. */
+export function confirmsExtremeImbalance(input: {
+  oppositeRunLength: number;
+  oldSide: "EVEN" | "ODD";
+  momentum200: Parity;
+  momentum100: Parity;
+  momentum50: Parity;
+  parityTrend: "DIGITEVEN" | "DIGITODD" | "NEUTRAL";
+}): boolean {
+  if (!Number.isSafeInteger(input.oppositeRunLength) || input.oppositeRunLength < 7) return false;
+  const oppositeSide = input.oldSide === "EVEN" ? "ODD" : "EVEN";
+  const momentumVotes = [input.momentum200, input.momentum100, input.momentum50]
+    .filter((momentum) => momentum === oppositeSide).length;
+  const trendMatches = input.parityTrend === (oppositeSide === "EVEN" ? "DIGITEVEN" : "DIGITODD");
+  return momentumVotes >= 2 && input.momentum50 === oppositeSide && trendMatches;
 }
 
 /** Enable the optional 2-digit entry only when every agreed dominance gate agrees. */
