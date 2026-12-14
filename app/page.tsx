@@ -40,6 +40,9 @@ export default function Home() {
   const [evenOddBurstEnabled, setEvenOddBurstEnabled] = useState(false);
   const [evenOddEveryTickEnabled, setEvenOddEveryTickEnabled] = useState(false);
   const [autoVolatilityScanEnabled, setAutoVolatilityScanEnabled] = useState(false);
+  const [recoveryEnabled, setRecoveryEnabled] = useState(false);
+  const [recoveryLossLimitPercent, setRecoveryLossLimitPercent] = useState("10");
+  const [recoveryTarget, setRecoveryTarget] = useState("0.05");
   const [tradeSide, setTradeSide] = useState<"DIGITEVEN" | "DIGITODD">("DIGITEVEN");
   const [contractFamily, setContractFamily] = useState<"even_odd" | "over_under" | "rise_fall">("even_odd");
   const [predictionDigit, setPredictionDigit] = useState("");
@@ -583,6 +586,9 @@ export default function Home() {
               mode={mode}
               burstEnabled={contractFamily === "even_odd" && evenOddBurstEnabled}
               everyTickEnabled={contractFamily === "even_odd" && evenOddEveryTickEnabled}
+              recoveryEnabled={recoveryEnabled}
+              recoveryLossLimitPercent={Number(recoveryLossLimitPercent) || 10}
+              recoveryTarget={Number(recoveryTarget) || 0.05}
               tradeSide={tradeSide}
               strategyDirection={strategyDirection}
               strategyEntrySignal={strategyEntrySignal}
@@ -612,7 +618,7 @@ export default function Home() {
           </section>
         </div>
         {contractFamily !== "rise_fall" && <section className="bot-support-panel">
-          <BotPersistencePanel disabled={botRunning} stake={stake} setStake={setStake} stake2={stake2} setStake2={setStake2} maxConsecutiveLosses={maxConsecutiveLosses} setMaxConsecutiveLosses={setMaxConsecutiveLosses} candleInterval={candleInterval} setCandleInterval={setCandleInterval} targetProfit={targetProfit} setTargetProfit={setTargetProfit} stopLoss={stopLoss} setStopLoss={setStopLoss} durationTicks={durationTicks} setDurationTicks={setDurationTicks} contractType={tradeSide} setContractType={setTradeSide} symbol={market.selectedSymbol} setSymbol={market.setSelectedSymbol} mode={mode} setMode={setMode} />
+          <BotPersistencePanel disabled={botRunning} stake={stake} setStake={setStake} stake2={stake2} setStake2={setStake2} maxConsecutiveLosses={maxConsecutiveLosses} setMaxConsecutiveLosses={setMaxConsecutiveLosses} candleInterval={candleInterval} setCandleInterval={setCandleInterval} targetProfit={targetProfit} setTargetProfit={setTargetProfit} stopLoss={stopLoss} setStopLoss={setStopLoss} durationTicks={durationTicks} setDurationTicks={setDurationTicks} contractType={tradeSide} setContractType={setTradeSide} symbol={market.selectedSymbol} setSymbol={market.setSelectedSymbol} mode={mode} setMode={setMode} recoveryEnabled={recoveryEnabled} setRecoveryEnabled={setRecoveryEnabled} recoveryLossLimitPercent={recoveryLossLimitPercent} setRecoveryLossLimitPercent={setRecoveryLossLimitPercent} recoveryTarget={recoveryTarget} setRecoveryTarget={setRecoveryTarget} />
         </section>}
         </div>
         </div>
