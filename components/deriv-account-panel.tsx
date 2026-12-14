@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createClient as createSupabaseClient } from "@/lib/supabase/client";
 import { classifyOppositeStreak } from "@/lib/even-odd-intelligence";
-import { applyRecoverySettlement, createRecoveryLedger, type RecoveryLedger } from "@/lib/recovery-strategy";
+import { applyRecoverySettlement, canPlaceRecoveryExposure, createRecoveryLedger, type RecoveryLedger } from "@/lib/recovery-strategy";
 import { BuyAttemptGuard, buildDigitProposal, buildOpenContractSubscription, buildProposalBuy, parseAvailableDigitContracts, supportsContractDuration, type AvailableDigitContracts, type DigitContractType } from "@/lib/deriv-trading";
 
 type Account = { account_id: string; account_type: string; currency: string; balance?: number };
@@ -714,6 +714,16 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     const committedExposure = Array.from(openTradesRef.current.values()).reduce((total, trade) => total + trade.trade.stake, 0)
       + Array.from(everyTickReservedStakeRef.current.values()).reduce((total, reserved) => total + reserved, 0)
       + (pendingBuyRef.current?.stake ?? 0);
+    if (config.recoveryEnabled && !canPlaceRecoveryExposure(
+      recoveryLedgerRef.current,
+      committedExposure + plannedExposure,
+      recoveryRunConfigRef.current?.referenceBalance ?? balanceRef.current ?? 0,
+      config.recoveryLossLimitPercent,
+    )) {
+      setExecutionMessage("Recovery safety stop: this purchase could push the outstanding loss beyond the account limit. The current market session is ending; recovery debt remains saved.");
+      void finishAutomaticRun("Recovery safety limit would be exceeded by the next possible loss. No new purchase was sent.", "stopped");
+      return;
+    }
     if (balanceRef.current === null || committedExposure + amount > balanceRef.current) {
       setExecutionMessage("Every Tick stopped for account safety: the next stake plus unsettled and pending purchases would exceed the live balance.");
       void finishAutomaticRun("Insufficient uncommitted balance for the next Every Tick purchase.");
