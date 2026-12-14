@@ -111,7 +111,9 @@ export default function Home() {
   const showAccountPicker = useCallback(() => setActiveTab("bot-builder"), []);
   const showLoginError = useCallback((message: string) => setLoginError(message), []);
   const market = useDerivMarket();
-  // Every Tick always activates the background scanner; the optional scanner toggle also enables it for manual market selection.\n  const backgroundMarketMonitorEnabled = autoVolatilityScanEnabled || (evenOddEveryTickEnabled && mode === "strategy");\n  const volatilityScanner = useVolatilityScanner(backgroundMarketMonitorEnabled);
+  // Every Tick always activates the background scanner; the optional scanner toggle also enables it for manual market selection.
+  const backgroundMarketMonitorEnabled = autoVolatilityScanEnabled || (evenOddEveryTickEnabled && mode === "strategy");
+  const volatilityScanner = useVolatilityScanner(backgroundMarketMonitorEnabled);
   const selectedMarketScan = volatilityScanner.results.find((item) => item.market.symbol === market.selectedSymbol) ?? null;
   // Default to 3 runs until the selected market has a complete 1,000-tick scan.
   const adaptiveRunAllowance = selectedMarketScan?.status === "READY"
