@@ -44,6 +44,7 @@ export default function Home() {
   const [recoveryLossLimitPercent, setRecoveryLossLimitPercent] = useState("10");
   const [recoveryTarget, setRecoveryTarget] = useState("0.05");
   const [recoveryMarketLock, setRecoveryMarketLock] = useState<{ status: "clear" | "pending" | "paused"; outstandingLoss: number; symbol: string | null }>({ status: "clear", outstandingLoss: 0, symbol: null });
+  const [recoveryTargetRemaining, setRecoveryTargetRemaining] = useState<number | null>(null);
   const [tradeSide, setTradeSide] = useState<"DIGITEVEN" | "DIGITODD">("DIGITEVEN");
   const [contractFamily, setContractFamily] = useState<"even_odd" | "over_under" | "rise_fall">("even_odd");
   const [predictionDigit, setPredictionDigit] = useState("");
@@ -628,7 +629,7 @@ export default function Home() {
           </section>
         </div>
         {contractFamily !== "rise_fall" && <section className="bot-support-panel">
-          <BotPersistencePanel derivAccountId={accountBalance?.accountId ?? null} currency={accountBalance?.currency ?? null} onRecoveryStateChange={setRecoveryMarketLock} disabled={botRunning} stake={stake} setStake={setStake} stake2={stake2} setStake2={setStake2} maxConsecutiveLosses={maxConsecutiveLosses} setMaxConsecutiveLosses={setMaxConsecutiveLosses} candleInterval={candleInterval} setCandleInterval={setCandleInterval} targetProfit={targetProfit} setTargetProfit={setTargetProfit} stopLoss={stopLoss} setStopLoss={setStopLoss} durationTicks={durationTicks} setDurationTicks={setDurationTicks} contractType={tradeSide} setContractType={setTradeSide} symbol={market.selectedSymbol} setSymbol={market.setSelectedSymbol} mode={mode} setMode={setMode} recoveryEnabled={recoveryEnabled} setRecoveryEnabled={setRecoveryEnabled} recoveryLossLimitPercent={recoveryLossLimitPercent} setRecoveryLossLimitPercent={setRecoveryLossLimitPercent} recoveryTarget={recoveryTarget} setRecoveryTarget={setRecoveryTarget} />
+          <BotPersistencePanel derivAccountId={accountBalance?.accountId ?? null} currency={accountBalance?.currency ?? null} onRecoveryStateChange={setRecoveryMarketLock} onRecoverySummaryChange={setRecoveryTargetRemaining} disabled={botRunning} stake={stake} setStake={setStake} stake2={stake2} setStake2={setStake2} maxConsecutiveLosses={maxConsecutiveLosses} setMaxConsecutiveLosses={setMaxConsecutiveLosses} candleInterval={candleInterval} setCandleInterval={setCandleInterval} targetProfit={targetProfit} setTargetProfit={setTargetProfit} stopLoss={stopLoss} setStopLoss={setStopLoss} durationTicks={durationTicks} setDurationTicks={setDurationTicks} contractType={tradeSide} setContractType={setTradeSide} symbol={market.selectedSymbol} setSymbol={market.setSelectedSymbol} mode={mode} setMode={setMode} recoveryEnabled={recoveryEnabled} setRecoveryEnabled={setRecoveryEnabled} recoveryLossLimitPercent={recoveryLossLimitPercent} setRecoveryLossLimitPercent={setRecoveryLossLimitPercent} recoveryTarget={recoveryTarget} setRecoveryTarget={setRecoveryTarget} />
         </section>}
         </div>
         </div>
@@ -660,6 +661,12 @@ export default function Home() {
       observedTicks={activeObservedCount}
       observedTarget={activeObservedTarget}
       observedUnit={activeObservedUnit}
+      accountBalance={accountBalance?.balance ?? null}
+      accountCurrency={accountBalance?.currency ?? null}
+      recoveryDebt={recoveryMarketLock.outstandingLoss}
+      recoveryStatus={recoveryMarketLock.status}
+      recoveryTargetRemaining={recoveryTargetRemaining}
+      recoveryEnabled={recoveryEnabled}
       onStartRun={() => riseFallSelected ? issueRiseFallRunAction("start") : issueRunAction("start")}
       onStopRun={() => riseFallSelected ? issueRiseFallRunAction("stop") : issueRunAction("stop")}
       onTogglePause={() => riseFallSelected
