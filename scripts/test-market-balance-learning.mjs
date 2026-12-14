@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { summarizeShortTermParity, recommendMarketRunAllowance, recommendMarketBuyCount } from "../lib/market-balance-learning.ts";
+import { summarizeShortTermParity, recommendMarketRunAllowance, recommendMarketBuyCount, isNearBalancedParity, capBalancedMarketBuyCount } from "../lib/market-balance-learning.ts";
 
 const ticks = (even, odd) => [
   ...Array.from({ length: even }, () => ({ digit: 2 })),
@@ -48,3 +48,13 @@ assert.equal(recommendMarketBuyCount(35, true, true), 1);
 assert.equal(recommendMarketBuyCount(95, false), 1);
 assert.equal(recommendMarketBuyCount(Number.NaN, true), 1);
 console.log("Adaptive next-run purchase count tests passed.");
+
+assert.equal(isNearBalancedParity(1, true), true);
+assert.equal(isNearBalancedParity(0.8, true), true);
+assert.equal(isNearBalancedParity(0.79, true), false);
+assert.equal(isNearBalancedParity(1, false), false, "a full 50-tick sample is required");
+assert.equal(capBalancedMarketBuyCount(10, 1, true), 3);
+assert.equal(capBalancedMarketBuyCount(3, 1, true), 3);
+assert.equal(capBalancedMarketBuyCount(2, 1, true), 2, "balanced cap must not increase the adaptive recommendation");
+assert.equal(capBalancedMarketBuyCount(8, 0.79, true), 8);
+assert.equal(capBalancedMarketBuyCount(8, 1, false), 8);

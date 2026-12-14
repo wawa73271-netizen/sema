@@ -51,3 +51,25 @@ export function recommendMarketBuyCount(score: number, eligible: boolean, previo
   const raw = score >= 90 ? 10 : score >= 85 ? 9 : score >= 80 ? 8 : score >= 75 ? 7 : score >= 70 ? 6 : score >= 65 ? 5 : score >= 60 ? 4 : score >= 50 ? 3 : score >= 40 ? 2 : 1;
   return Math.max(1, Math.min(10, raw - (previousRunHadLoss ? 1 : 0)));
 }
+
+
+/** A market is considered near-balanced only after a complete 50-tick sample.
+ * The weighted 10/50-tick parity-balance score must be at least 0.80. */
+export function isNearBalancedParity(score: number, hasFull50TickWindow: boolean): boolean {
+  return hasFull50TickWindow && Number.isFinite(score) && score >= 0.8;
+}
+
+/** Balanced markets may use at most three purchases in the next Every Tick run.
+ * The adaptive recommendation can still reduce that number below three. */
+export function capBalancedMarketBuyCount(
+  recommendedCount: number,
+  balanceScore: number,
+  hasFull50TickWindow: boolean,
+): number {
+  const safeRecommendation = Number.isFinite(recommendedCount)
+    ? Math.max(1, Math.min(10, Math.floor(recommendedCount)))
+    : 1;
+  return isNearBalancedParity(balanceScore, hasFull50TickWindow)
+    ? Math.min(3, safeRecommendation)
+    : safeRecommendation;
+}
