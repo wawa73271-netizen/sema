@@ -111,7 +111,7 @@ export default function Home() {
   const showAccountPicker = useCallback(() => setActiveTab("bot-builder"), []);
   const showLoginError = useCallback((message: string) => setLoginError(message), []);
   const market = useDerivMarket();
-  const volatilityScanner = useVolatilityScanner(autoVolatilityScanEnabled);
+  // Every Tick always activates the background scanner; the optional scanner toggle also enables it for manual market selection.\n  const backgroundMarketMonitorEnabled = autoVolatilityScanEnabled || (evenOddEveryTickEnabled && mode === "strategy");\n  const volatilityScanner = useVolatilityScanner(backgroundMarketMonitorEnabled);
   const selectedMarketScan = volatilityScanner.results.find((item) => item.market.symbol === market.selectedSymbol) ?? null;
   // Default to 3 runs until the selected market has a complete 1,000-tick scan.
   const adaptiveRunAllowance = selectedMarketScan?.status === "READY"
@@ -439,9 +439,9 @@ export default function Home() {
             </div>
             <p className="bot-note">Scans up to 8 supported 1-second Volatility markets using 1,000-tick readiness, 50/10-tick momentum and standard 3/4 entry-pattern frequency (the optional 2-entry remains gated by live dominance conditions). Automatic selection waits until the bot is stopped and all tracked contracts have settled; it never changes the market mid-cycle.</p>
             {contractFamily === "even_odd" && recoveryEnabled && recoveryMarketLock.status === "pending" && recoveryMarketLock.symbol && <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50 p-2 text-xs text-amber-900">Recovery debt originated on: {recoveryMarketLock.symbol}. Outstanding recovery debt: {recoveryMarketLock.outstandingLoss.toFixed(2)} {accountBalance?.currency ?? ""}. The debt remains account-wide; automatic scanning may select another eligible market before the next run.</p>}
-            <div className="bot-row"><span>Scanner connection:</span><strong>{autoVolatilityScanEnabled ? volatilityScanner.connection : "OFF"}</strong></div>
-            <div className="bot-row"><span>Adaptive run allowance for selected market:</span><strong>{adaptiveRunAllowance} / 10 runs</strong></div>
-            <p className="bot-note">The initial fallback is 3 runs until a full scan is ready. Once ready, SEMA selects 1–10 runs from the market pattern score. Each Every Tick run contains up to 7 tick opportunities.</p>
+            <div className="bot-row"><span>Scanner connection:</span><strong>{backgroundMarketMonitorEnabled ? volatilityScanner.connection : "OFF"}</strong></div>
+            <div className="bot-row"><span>Live adaptive run allowance for selected market:</span><strong>{adaptiveRunAllowance} / 10 runs</strong></div>
+            <p className="bot-note">The background monitor runs automatically during Every Tick. It updates the market pattern score from rolling 10/50-tick windows and can reduce the remaining run allowance while trading. Initial fallback is 3 until a full scan is ready. Maximum 10 runs; each run has up to 7 tick opportunities.</p>
             {volatilityScanner.error && <p role="status" className="text-xs text-rose-700">{volatilityScanner.error}</p>}
             {volatilityScanner.bestMarket && <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3">
               <p className="text-xs font-semibold uppercase tracking-wide text-emerald-800">Top eligible market</p>
