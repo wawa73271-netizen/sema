@@ -24,3 +24,22 @@ export function summarizeShortTermParity(recent10: TickPoint[], recent50: TickPo
     evenPercent: window.length ? evenCount / window.length * 100 : null,
     oddPercent: window.length ? oddCount / window.length * 100 : null, score };
 }
+
+/**
+ * Converts the scanner's observed short-term pattern score into a conservative
+ * per-market run allowance. This is a pattern/readiness allowance, not a win
+ * probability. The caller uses 3 as the fallback while scanner data is unavailable.
+ */
+export function recommendMarketRunAllowance(score: number, eligible: boolean): number {
+  if (!eligible || !Number.isFinite(score)) return 1;
+  if (score >= 90) return 10;
+  if (score >= 85) return 9;
+  if (score >= 80) return 8;
+  if (score >= 75) return 7;
+  if (score >= 70) return 6;
+  if (score >= 65) return 5;
+  if (score >= 60) return 4;
+  if (score >= 50) return 3;
+  if (score >= 40) return 2;
+  return 1;
+}
