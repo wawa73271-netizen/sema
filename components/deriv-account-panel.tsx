@@ -1692,6 +1692,20 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
             } else {
               const activeConfig = autoConfigRef.current;
               const currentLedger = recoveryLedgerRef.current;
+              if (activeConfig?.recoveryEnabled && expected.recoverySizingAttempted) {
+                const verifiedSizing = calculateRecoveryStake(currentLedger, askPrice, payout, activeConfig.baseStake, expected.stake, 2, 0.35);
+                if (!verifiedSizing || verifiedSizing.stake > expected.stake + 0.001) {
+                  autoProposalRef.current = null;
+                  autoTradeInFlightRef.current = false;
+                  const prepared = autoPendingRowPromiseRef.current;
+                  autoPendingRowPromiseRef.current = null;
+                  if (prepared) void prepared.then(({ rowId }) => createSupabaseClient().from("trading_contracts").update({
+                    status: "error", details: { recovery_sizing: "The final fresh quote has a lower net payout than the sizing quote; required recovery stake exceeds the approved cap. No purchase was sent." },
+                  }).eq("id", rowId).eq("status", "pending"));
+                  void finishAutomaticRun("Recovery paused: the final live quote cannot cover the outstanding recovery amount within the approved stake cap. Debt remains saved.", "stopped");
+                  return;
+                }
+              }
               if (activeConfig?.recoveryEnabled && !expected.recoverySizingAttempted &&
                   (currentLedger.outstandingLoss > 0 || currentLedger.recoveryProfit < currentLedger.recoveryTarget)) {
                 const sized = calculateRecoveryStake(currentLedger, askPrice, payout, activeConfig.baseStake, expected.stake, 2, 0.35);
