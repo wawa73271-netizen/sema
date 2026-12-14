@@ -67,3 +67,15 @@ export function applyRecoverySettlement(
   }
   return { ledger: next, recovered, safetyLimitReached };
 }
+
+export function canPlaceRecoveryExposure(
+  current: RecoveryLedger,
+  nextAndCommittedExposure: number,
+  referenceBalance: number,
+  lossLimitPercent: number,
+): boolean {
+  if (!Number.isFinite(nextAndCommittedExposure) || nextAndCommittedExposure < 0) return false;
+  if (current.status === "paused") return false;
+  const limit = current.lossLimitAmount ?? recoveryLossLimit(current.referenceBalance ?? referenceBalance, lossLimitPercent);
+  return current.outstandingLoss + nextAndCommittedExposure <= limit + 1e-8;
+}
