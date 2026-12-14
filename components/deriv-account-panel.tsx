@@ -156,7 +156,6 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
   // Read the market hook's source-updated ref directly, not through React renders.
   const currentTickSnapshotRef = strategyTickSnapshotRef;
   const entrySignalSnapshotRef = useRef<TickDiagnosticSnapshot | null>(null);
-  const lastMonitorAllowanceRef = useRef<number | null>(null);
 
   // Refresh the next-run recommendation continuously. Never alter the
   // purchase limit of a run already in progress.
