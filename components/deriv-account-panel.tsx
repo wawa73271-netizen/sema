@@ -846,7 +846,6 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       sessionIdRef.current = "";
     }
     setExecutionMessage(reason);
-    if (!pendingBuyRef.current && openTradesRef.current.size === 0) recoveryRunConfigRef.current = null;
     autoStopInProgressRef.current = false;
   }
 
@@ -1305,7 +1304,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
         }
       }
     }
-    if (settledTrade?.automated && !autoRunningRef.current && openTradesRef.current.size === 0) { sessionIdRef.current = ""; recoveryRunConfigRef.current = null; }
+    if (settledTrade?.automated && !autoRunningRef.current && openTradesRef.current.size === 0) sessionIdRef.current = "";
     try {
       await settlementPromise;
     } catch (error) {
