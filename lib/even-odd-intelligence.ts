@@ -42,7 +42,7 @@ export function classifyShortTermDominance(
   }
   // 3-tick entry requires both longer windows to support the 200-tick leader,
   // plus at least two of the three entry windows.
-  if (leads(recent100) && longSupport === 2 && timingSupport >= 2 &&
+  if (leads(recent100) && longSupport === 2 && timingSupport === 3 &&
       timingConflict === 0 && momentumSupport >= 2) {
     return { side, triggerRunLength: 3, strength: "strong" };
   }
