@@ -909,6 +909,10 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       setExecutionMessage("Enter positive amounts for your target profit and stop loss.");
       return;
     }
+    if (recoveryEnabled && (!Number.isFinite(recoveryLossLimitPercent) || recoveryLossLimitPercent < 1 || recoveryLossLimitPercent > 50 || !Number.isFinite(recoveryTarget) || recoveryTarget < 0)) {
+      setExecutionMessage("Recovery requires a 1–50% account safety limit and a non-negative recovery target.");
+      return;
+    }
     if (!contracts || contractsSymbol !== symbol || !supportsContractDuration(contracts, "DIGITEVEN", duration) ||
       !supportsContractDuration(contracts, "DIGITODD", duration)) {
       setExecutionMessage(`Even and Odd trades aren't available for ${duration} ticks on this market.`);
