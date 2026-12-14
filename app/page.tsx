@@ -215,7 +215,11 @@ export default function Home() {
   }, [ranked, strongEven, strongOdd, strongDigitMinimum, total, parityTrend]);
   // Dominance selects exactly one entry threshold: 2 (very strong), 3 (strong),
   // or 4 (moderate). Unclear/conflicting dominance produces no entry.
-  const dominanceEntryPlan = classifyShortTermDominance(recent5, recent10, recent20);
+  const recent200 = useMemo(() => summarizeParityWindow(market.ticks, 200), [market.ticks]);
+  const recent100 = useMemo(() => summarizeParityWindow(market.ticks, 100), [market.ticks]);
+  const recent60 = useMemo(() => summarizeParityWindow(market.ticks, 60), [market.ticks]);
+  const recent30 = useMemo(() => summarizeParityWindow(market.ticks, 30), [market.ticks]);
+  const dominanceEntryPlan = classifyShortTermDominance(recent200, recent100, recent50, recent30, recent60);
   const strategyEntry = useMemo(() => detectExactParityEntry(market.ticks, dominanceEntryPlan), [market.ticks, dominanceEntryPlan]);
   const strategyEntrySignal = strategyEntry?.side ?? null;
   const strategyEntryContext = useMemo<EntryContext | null>(() => {

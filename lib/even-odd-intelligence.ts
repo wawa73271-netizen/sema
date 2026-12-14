@@ -3,26 +3,53 @@ export type Parity = "EVEN" | "ODD" | "NEUTRAL";
 export type ParityEntrySignal = { side: "DIGITEVEN" | "DIGITODD"; oppositeRunLength: 2 | 3 | 4 };
 export type DominanceEntryPlan = { side: "EVEN" | "ODD"; triggerRunLength: 2 | 3 | 4; strength: "very_strong" | "strong" | "moderate" };
 
-/** Selects an entry threshold from short rolling windows; percentages alone never establish dominance. */
+/** Uses 200/100/50 ticks for stable dominance and 30/50/60 ticks for entry timing.
+ * The 200-tick window has the greatest weight; shorter windows cannot establish
+ * dominance on their own. */
 export function classifyShortTermDominance(
-  recent5: ParityWindowSummary,
-  recent10: ParityWindowSummary,
-  recent20: ParityWindowSummary,
+  recent200: ParityWindowSummary,
+  recent100: ParityWindowSummary,
+  recent50: ParityWindowSummary,
+  recent30: ParityWindowSummary,
+  recent60: ParityWindowSummary,
 ): DominanceEntryPlan | null {
-  if (recent5.sampleSize < 5 || recent10.sampleSize < 10 || recent20.sampleSize < 20) return null;
-  const side: "EVEN" | "ODD" | null = recent5.evenCount > recent5.oddCount ? "EVEN" : recent5.oddCount > recent5.evenCount ? "ODD" : null;
+  const windows = [recent200, recent100, recent50, recent30, recent60];
+  const sizes = [200, 100, 50, 30, 60];
+  if (windows.some((window, index) => window.sampleSize < sizes[index])) return null;
+
+  const side: "EVEN" | "ODD" | null =
+    recent200.evenCount > recent200.oddCount ? "EVEN" :
+    recent200.oddCount > recent200.evenCount ? "ODD" : null;
   if (!side) return null;
-  const lead10 = side === "EVEN" ? recent10.evenPercent! > recent10.oddPercent! : recent10.oddPercent! > recent10.evenPercent!;
-  const lead20 = side === "EVEN" ? recent20.evenPercent! > recent20.oddPercent! : recent20.oddPercent! > recent20.evenPercent!;
-  const momentum10 = recent10.momentum === side;
-  const momentum20 = recent20.momentum === side;
-  if (recent5.sampleSize === 5 && Math.max(recent5.evenCount, recent5.oddCount) === 5 && lead10 && lead20 && momentum10 && momentum20) {
+
+  const leads = (window: ParityWindowSummary) =>
+    side === "EVEN" ? window.evenPercent! > window.oddPercent! : window.oddPercent! > window.evenPercent!;
+  const opposes = (window: ParityWindowSummary) => !leads(window) &&
+    (side === "EVEN" ? window.oddPercent! > window.evenPercent! : window.evenPercent! > window.oddPercent!);
+  const longSupport = [recent100, recent50].filter(leads).length;
+  const longConflict = [recent100, recent50].filter(opposes).length;
+  const timingWindows = [recent30, recent50, recent60];
+  const timingSupport = timingWindows.filter(leads).length;
+  const timingConflict = timingWindows.filter(opposes).length;
+  const momentumSupport = [recent200, recent100, recent50].filter((window) => window.momentum === side).length;
+
+  // 2-tick entry is reserved for unusually consistent evidence across both
+  // the longer dominance windows and all three entry-timing windows.
+  if (leads(recent100) && leads(recent50) && recent200.evenPercent !== null &&
+      (side === "EVEN" ? recent200.evenPercent : recent200.oddPercent)! >= 70 &&
+      timingSupport === 3 && momentumSupport >= 2 && longConflict === 0) {
     return { side, triggerRunLength: 2, strength: "very_strong" };
   }
-  if (Math.max(recent5.evenCount, recent5.oddCount) === 4 && (lead10 || lead20) && (momentum10 || momentum20)) {
+  // 3-tick entry requires both longer windows to support the 200-tick leader,
+  // plus at least two of the three entry windows.
+  if (leads(recent100) && longSupport === 2 && timingSupport === 3 &&
+      timingConflict === 0 && momentumSupport >= 2) {
     return { side, triggerRunLength: 3, strength: "strong" };
   }
-  if (Math.max(recent5.evenCount, recent5.oddCount) === 3 && lead10 && lead20 && (momentum10 || momentum20)) {
+  // 4-tick entry is the cautious option: the 200-tick leader must retain
+  // support from at least one longer window and two timing windows.
+  if (longSupport >= 1 && longConflict === 0 && timingSupport >= 2 &&
+      timingConflict <= 1 && momentumSupport >= 1) {
     return { side, triggerRunLength: 4, strength: "moderate" };
   }
   return null;
