@@ -168,10 +168,10 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     if (!cycleInProgress && config.everyTickRunBuyLimit !== suggested) {
       const previous = config.everyTickRunBuyLimit;
       config.everyTickRunBuyLimit = suggested;
-      setExecutionMessage(`Background monitor selected ${suggested} purchases for the next run (previous recommendation: ${previous}).`);
+      setExecutionMessage(`Pending run purchase limit updated: ${suggested} (previous recommendation: ${previous}). No run is active.`);
       void recordStrategyEvent(
         "adaptive_next_run_buy_count_updated",
-        `Background market reassessment selected ${suggested} purchases for the next run.`,
+        `Background market reassessment selected ${suggested} purchases for the pending run.`,
         config.strategySide,
         { previous_buy_limit: previous, next_buy_limit: suggested, completed_runs: config.everyTickRunsCompleted },
       );
@@ -987,7 +987,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     }
     const realAccount = currentAccount.account_type.toLowerCase().includes("real");
     const recoverySummary = recoveryEnabled ? `\nRecovery Strategy: ON · outstanding debt ${loadedRecoveryLedger.outstandingLoss.toFixed(2)} ${currentAccount.currency} · account safety limit ${recoveryLossLimitPercent}% · recovery target ${recoveryTarget.toFixed(2)}` : "\nRecovery Strategy: OFF";
-    const confirmation = `Start automatic ${mode === "run" ? "RUN" : "Strategy"} trading on ${realAccount ? "REAL" : "demo"} account ${currentAccount.account_id}?\n\n${realAccount ? "REAL MONEY WILL BE TRADED. " : ""}Stake 1: ${amount} ${currentAccount.currency}\nStake 2 after one loss: ${secondAmount} ${currentAccount.currency}\nStop after: ${lossLimit} consecutive loss(es)\nDuration: ${duration} tick(s)\nMarket: ${symbol}\nBurst buying: ${burstEnabled ? "ON · 3 contracts per signal" : "OFF"}\nEvery Tick: ${everyTickEnabled ? `ON · ${Math.max(1, Math.min(10, adaptiveRunBuyLimit))} purchases recommended for the next run (1–10)` : "OFF"}${recoverySummary}\nStarting stake reserve: ${requiredStartBalance.toFixed(2)} ${currentAccount.currency}\n\nNo confirmation will be requested for each trade.`;
+    const confirmation = `Start automatic ${mode === "run" ? "RUN" : "Strategy"} trading on ${realAccount ? "REAL" : "demo"} account ${currentAccount.account_id}?\n\n${realAccount ? "REAL MONEY WILL BE TRADED. " : ""}Stake 1: ${amount} ${currentAccount.currency}\nStake 2 after one loss: ${secondAmount} ${currentAccount.currency}\nStop after: ${lossLimit} consecutive loss(es)\nDuration: ${duration} tick(s)\nMarket: ${symbol}\nBurst buying: ${burstEnabled ? "ON · 3 contracts per signal" : "OFF"}\nEvery Tick: ${everyTickEnabled ? `ON · ${Math.max(1, Math.min(10, adaptiveRunBuyLimit))} purchases selected for the pending run (1–10)` : "OFF"}${recoverySummary}\nStarting stake reserve: ${requiredStartBalance.toFixed(2)} ${currentAccount.currency}\n\nNo confirmation will be requested for each trade.`;
     if (!window.confirm(confirmation)) return;
 
     sessionIdRef.current = "";
@@ -1168,7 +1168,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
           config.everyTickCycleHadLoss = false;
           void recordStrategyEvent(
             "every_tick_cycle_completed",
-            `Run ${completedRuns} completed: ${config.everyTickCycleTicks} purchases submitted and all contracts settled. Next run allows ${nextBuyLimit} purchases.`,
+            `Run ${completedRuns} completed: ${config.everyTickCycleTicks} purchases submitted and all contracts settled. Pending run limit: ${nextBuyLimit} purchases.`,
             config.strategySide,
             { purchases_in_run: config.everyTickCycleTicks, completed_runs: completedRuns, previous_buy_limit: previousBuyLimit, next_buy_limit: nextBuyLimit, cycle_had_loss: cycleHadLoss, settled_contracts_in_cycle: "see linked trading_contracts for this session" },
           );
@@ -1183,10 +1183,10 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
             config.strategyEntryTriggered = true;
             config.everyTickCycleTicks = 1;
             setEveryTickProgress(1);
-            setExecutionMessage(`Run ${completedRuns + 1}: fresh ${strategyEntryContext?.triggerRunLength ?? "3/4"}-opposite entry confirmed · 1/${config.everyTickRunBuyLimit} purchases.`);
+            setExecutionMessage(`Entry confirmed. Run ${completedRuns + 1} is active · 1/${config.everyTickRunBuyLimit} purchases · ${config.strategySide === "DIGITEVEN" ? "EVEN" : "ODD"}.`);
             requestAutomaticProposalRef.current(config.strategySide, config.currentStake);
           } else {
-            setExecutionMessage(`Run ${completedRuns} complete. ${cycleHadLoss ? "A loss occurred; the next run purchase count was reduced by one." : "The market pattern was reassessed;"} waiting for a fresh valid entry.`);
+            setExecutionMessage(`Run ${completedRuns} complete. ${cycleHadLoss ? "A loss occurred; the pending run purchase limit was reduced by one." : "The market pattern was reassessed;"} waiting for a fresh valid entry.`);
           }
         }
         return;
@@ -1213,7 +1213,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       config.everyTickPreviousRunHadLoss = false;
       config.everyTickCycleTicks = 1;
       setEveryTickProgress(1);
-      setExecutionMessage(`Entry confirmed. EVERY TICK run ${config.everyTickRunsCompleted + 1} started · 1/${config.everyTickRunBuyLimit} purchases · ${config.strategySide === "DIGITEVEN" ? "EVEN" : "ODD"}.`);
+      setExecutionMessage(`Entry confirmed. EVERY TICK run ${config.everyTickRunsCompleted + 1} is active · 1/${config.everyTickRunBuyLimit} purchases · ${config.strategySide === "DIGITEVEN" ? "EVEN" : "ODD"}.`);
     } else {
       setExecutionMessage(`Entry confirmed. Starting continuous ${config.strategySide === "DIGITEVEN" ? "EVEN" : "ODD"} trading.`);
     }
@@ -2051,7 +2051,16 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     <div className="mt-4 rounded-lg border border-amber-400/25 bg-[var(--panel-soft)] p-4">
       <div>
         <h4 className="text-sm font-semibold">Trade</h4>
-        <p className="mt-1 text-xs text-[var(--muted)]">{autoRunning ? (autoPaused ? "Bot paused · open contracts will still be monitored." : autoConfigRef.current?.everyTickEnabled ? `EVERY TICK · ${everyTickProgress}/${autoConfigRef.current?.everyTickRunBuyLimit ?? 3} purchases this run.` : autoConfigRef.current?.burstEnabled ? "Bot is running · up to 3 contracts per burst." : "Bot is running · one trade at a time.") : activeContractId ? "Automation stopped · monitoring open contracts." : "Ready for the next trade."}</p>
+        <p className="mt-1 text-xs text-[var(--muted)]">{autoRunning ? (autoPaused ? "Bot paused · open contracts will still be monitored." : autoConfigRef.current?.everyTickEnabled ? (autoConfigRef.current?.strategyEntryTriggered ? `EVERY TICK · active run · ${everyTickProgress}/${autoConfigRef.current?.everyTickRunBuyLimit ?? 3} purchases.` : "EVERY TICK · waiting for a valid entry · no run is active.") : autoConfigRef.current?.burstEnabled ? "Bot is running · up to 3 contracts per burst." : "Bot is running · one trade at a time.") : activeContractId ? "Automation stopped · monitoring open contracts." : "Automation is stopped · ready to start."}</p>
+        {mode === "strategy" && <div className="mt-3 rounded-lg border border-[var(--border)] bg-[var(--panel-soft)] p-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs text-[var(--muted)]">Trading direction</span>
+            {autoRunning && autoConfigRef.current?.strategySide ? <span className="rounded-full bg-emerald-500/15 px-2.5 py-1 text-xs font-bold text-emerald-300">LOCKED · {autoConfigRef.current.strategySide === "DIGITEVEN" ? "EVEN" : "ODD"}</span> : autoRunning ? <span className="text-xs font-semibold text-amber-300">ANALYZING · NOT LOCKED</span> : <span className="text-xs font-semibold text-[var(--muted)]">NOT LOCKED</span>}
+          </div>
+          <p className="mt-2 text-xs text-[var(--muted)]">{autoRunning && autoConfigRef.current?.strategySide ? `Automatic purchases stay on ${autoConfigRef.current.strategySide === "DIGITEVEN" ? "EVEN" : "ODD"} until a confirmed direction shift. EVEN and ODD do not alternate.` : "The direction is selected from the initial 1,000-tick analysis after RUN starts."}</p>
+          <p className="mt-1 text-xs text-[var(--muted)]">Entry: exact opposite-parity streak, then the first digit on the locked side (2, 3 or 4 opposite digits according to live dominance; 5 or more is rejected).</p>
+        </div>}
+        {autoRunning && autoConfigRef.current?.everyTickEnabled && <p className="mt-2 text-xs font-semibold text-sky-300">Pending run · {autoConfigRef.current.strategyEntryTriggered ? "active run has started" : "no run active"} · {autoConfigRef.current.everyTickRunBuyLimit} purchases selected</p>}
       </div>
       <div className="mt-3 flex items-center gap-3">
         {!autoRunning ? (
@@ -2072,7 +2081,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
                 style={{ width: activeContractId && executionProgress.ticks === null ? undefined : `${executionProgress.result ? 100 : Math.round((executionProgress.ticks ?? 0) / Math.max(1, executionProgress.duration) * 100)}%` }} />
             </div>
             <p className="mt-1 text-center text-[10px] text-[var(--muted)]">
-              {executionProgress.result ? (executionProgress.result === "won" ? "Contract settled · profit" : "Contract settled · loss") : activeContractId ? `Contract progress · ${executionProgress.ticks ?? 0}/${executionProgress.duration} ticks` : "Waiting for next contract"}
+              {executionProgress.result ? (executionProgress.result === "won" ? "Contract settled · profit" : "Contract settled · loss") : activeContractId ? `Contract progress · ${executionProgress.ticks ?? 0}/${executionProgress.duration} ticks` : mode === "strategy" ? "Waiting for a valid entry · no contract is active" : "Waiting for a contract"}
             </p>
           </div>
         )}
@@ -2092,7 +2101,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
         </button>
       </div>
       {activeContractId && <p className="mt-3 text-xs text-emerald-200">Trade in progress. Waiting for the result.</p>}
-      {autoRunning && autoConfigRef.current?.everyTickEnabled && <p className="mt-2 text-xs font-semibold text-sky-300">EVERY TICK run: {everyTickProgress}/{autoConfigRef.current?.everyTickRunBuyLimit ?? 3} purchases · request safety ceiling: 60/80 per rolling minute</p>}
+      {autoRunning && autoConfigRef.current?.everyTickEnabled && autoConfigRef.current.strategyEntryTriggered && <p className="mt-2 text-xs font-semibold text-sky-300">Active run: {everyTickProgress}/{autoConfigRef.current.everyTickRunBuyLimit} purchases · request safety ceiling: 60/80 per rolling minute</p>}
       {executionMessage && <p role="status" className="mt-3 text-xs text-[var(--muted)]">{executionMessage}</p>}
       {executionBusy && (executionMessage.toLowerCase().includes("unclear") || executionMessage.toLowerCase().includes("uncertain") || executionMessage.toLowerCase().includes("blocked")) &&
         <button onClick={() => void reconcileUncertainBuy()} className="mt-2 text-xs text-amber-200 underline">Check trade status</button>}
