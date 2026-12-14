@@ -30,7 +30,7 @@ assert.equal(classifyShortTermDominance(
 ), null);
 assert.deepEqual(classifyShortTermDominance(
   window(120, 80, "EVEN"), window(60, 40, "EVEN"), window(30, 20, "EVEN"),
-  window(18, 12, "EVEN"), window(29, 30, "NEUTRAL"),
+  window(18, 12, "EVEN"), window(30, 30, "NEUTRAL"),
 ), { side: "EVEN", triggerRunLength: 3, strength: "strong" }, "neutral short timing windows must not veto aligned 200/100/50 dominance");
 
 assert.deepEqual([0, 3, 4, 6, 7, 12].map(classifyOppositeStreak), ["normal", "normal", "warning", "warning", "warning", "warning"]);
