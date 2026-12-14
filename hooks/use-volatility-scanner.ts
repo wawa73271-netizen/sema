@@ -68,7 +68,7 @@ function scoreMarket(market: VolatilityMarket, ticks: TickPoint[]): VolatilitySc
 
   // 2) Tick-speed consistency: 15 points. Use timestamp intervals, not digit outcomes.
   const intervals = sample.slice(1).map((tick, index) => (tick.epoch - sample[index].epoch) * 1000)
-    .filter((interval) => Number.isFinite(interval) && interval > 0);
+    .filter((interval) => Number.isFinite(interval) && interval >= 0);
   const meanInterval = intervals.length ? intervals.reduce((sum, value) => sum + value, 0) / intervals.length : null;
   const variance = meanInterval !== null && intervals.length
     ? intervals.reduce((sum, value) => sum + (value - meanInterval) ** 2, 0) / intervals.length
