@@ -16,7 +16,6 @@ const STATEMENT_REQ_ID = 9202;
 const OPEN_CONTRACT_REQ_ID = 9203;
 const AUTO_PROPOSAL_REQ_ID = 9301;
 const EVERY_TICK_PROPOSAL_REQ_ID_BASE = 10000;
-const EVERY_TICK_MAX_OPPORTUNITIES = 7;
 export type EntryContext = { triggerRunLength: 2 | 3 | 4; lockedSide: "EVEN" | "ODD"; overallEvenPercent: number | null; overallOddPercent: number | null; strongEven: number; strongOdd: number; greenDigit: number | null; blueDigit: number | null; momentum50: string; evenPercent50: number | null; oddPercent50: number | null; momentum10: string; evenPercent10: number | null; oddPercent10: number | null; parityTrend: string };
 export type LiveTickSnapshot = { sequence: number; epoch: number; digit: number | null; sampledAt: string };
 export type MarketContextSnapshot = {
@@ -32,7 +31,7 @@ type ExecutionDiagnostics = { entrySignal: TickDiagnosticSnapshot | null; propos
 type PendingBuy = { side: DigitContractType; proposalId: string; price: number; stake: number; currency: string; symbol: string; sentAt: number; rowId: string; sessionId: string; automated: boolean; everyTick?: boolean; entryContext: EntryContext | null; executionDiagnostics: ExecutionDiagnostics | null };
 type RunCommand = { id: number; action: "start" | "stop" | "pause" | "resume" };
 type ExecutionUiState = { started: boolean; running: boolean; paused: boolean; contractOpen: boolean; ticks: number | null; duration: number; result: "won" | "lost" | null };
-type RunConfig = { baseStake: number; secondStake: number; currentStake: number; maxConsecutiveLosses: number; duration: number; mode: "run" | "strategy"; side: DigitContractType; strategySide: DigitContractType | null; strategyEntryTriggered: boolean; strategyLastTickSequence: number; entryContext: EntryContext | null; targetProfit: number | null; stopLoss: number | null; symbol: string; burstEnabled: boolean; everyTickEnabled: boolean; everyTickCycleTicks: number; everyTickRunAllowance: number; everyTickRunsCompleted: number; everyTickCycleHadLoss: boolean; directionWarningActive: boolean; directionConfirmTicks: number; oppositeSideConsecutiveCount: number; recoveryEnabled: boolean; recoveryLossLimitPercent: number; recoveryTarget: number };
+type RunConfig = { baseStake: number; secondStake: number; currentStake: number; maxConsecutiveLosses: number; duration: number; mode: "run" | "strategy"; side: DigitContractType; strategySide: DigitContractType | null; strategyEntryTriggered: boolean; strategyLastTickSequence: number; entryContext: EntryContext | null; targetProfit: number | null; stopLoss: number | null; symbol: string; burstEnabled: boolean; everyTickEnabled: boolean; everyTickCycleTicks: number; everyTickRunBuyLimit: number; everyTickRunsCompleted: number; everyTickCycleHadLoss: boolean; directionWarningActive: boolean; directionConfirmTicks: number; oppositeSideConsecutiveCount: number; recoveryEnabled: boolean; recoveryLossLimitPercent: number; recoveryTarget: number };
 type AutoProposal = { side: DigitContractType; stake: number; executionDiagnostics: ExecutionDiagnostics; recoverySizingAttempted?: boolean };
 type TrackedDigitTrade = { rowId: string; sessionId: string; trade: { automated: boolean; stake: number; side: DigitContractType }; subscriptionId: string | null; entryContext: EntryContext | null; executionDiagnostics: ExecutionDiagnostics | null };
 type ConnectionStatus = "connected" | "connecting" | "error" | "disconnected";
@@ -47,7 +46,7 @@ type Props = {
   mode: "run" | "strategy";
   burstEnabled: boolean;
   everyTickEnabled: boolean;
-  adaptiveRunAllowance: number;
+  adaptiveRunBuyLimit: number;
   recoveryEnabled: boolean;
   recoveryLossLimitPercent: number;
   recoveryTarget: number;
@@ -76,7 +75,7 @@ function accountTypeLabel(accountType: string): "Demo" | "Real" {
   return accountType.toLowerCase().includes("real") ? "Real" : "Demo";
 }
 
-export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses, targetProfit, stopLoss, durationTicks, mode, burstEnabled, everyTickEnabled, adaptiveRunAllowance, recoveryEnabled, recoveryLossLimitPercent, recoveryTarget, tradeSide, strategyDirection, strategyEntrySignal, strategyTickEpoch, strategyTickSequence, strategyLatestDigit, strategyEntryContext, strategyTickSnapshotRef, strategyMarketContextRef, runCommand, onRunStateChange, onRecoveryStateChange, onSettlement, onExecutionUiStateChange, onConnectionStatusChange, onLoginStateChange, onChooseAccountRequired, onLoginError, onBalanceChange }: Props) {
+export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses, targetProfit, stopLoss, durationTicks, mode, burstEnabled, everyTickEnabled, adaptiveRunBuyLimit, recoveryEnabled, recoveryLossLimitPercent, recoveryTarget, tradeSide, strategyDirection, strategyEntrySignal, strategyTickEpoch, strategyTickSequence, strategyLatestDigit, strategyEntryContext, strategyTickSnapshotRef, strategyMarketContextRef, runCommand, onRunStateChange, onRecoveryStateChange, onSettlement, onExecutionUiStateChange, onConnectionStatusChange, onLoginStateChange, onChooseAccountRequired, onLoginError, onBalanceChange }: Props) {
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [accountId, setAccountId] = useState("");
   const derivAppIdRef = useRef("");
@@ -157,33 +156,26 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
   // Read the market hook's source-updated ref directly, not through React renders.
   const currentTickSnapshotRef = strategyTickSnapshotRef;
   const entrySignalSnapshotRef = useRef<TickDiagnosticSnapshot | null>(null);
-  const lastMonitorAllowanceRef = useRef<number | null>(null);
 
-  // Apply live scanner reassessments during the run, not only after a seven-tick
-  // cycle. A worsening pattern may reduce the remaining run cap immediately;
-  // it never interrupts a run already in progress and never exceeds 10.
+  // Refresh the next-run recommendation continuously. Never alter the
+  // purchase limit of a run already in progress.
   useEffect(() => {
     const config = autoConfigRef.current;
     if (!everyTickEnabled || !config?.everyTickEnabled || !autoRunningRef.current) return;
-    const suggested = Math.max(1, Math.min(10, Math.floor(adaptiveRunAllowance || 3)));
+    const suggested = Math.max(1, Math.min(10, Math.floor(adaptiveRunBuyLimit || 3)));
     const cycleInProgress = config.strategyEntryTriggered || config.everyTickCycleTicks > 0;
-    const minimumToFinishCurrentRun = config.everyTickRunsCompleted + (cycleInProgress ? 1 : 0);
-    const revised = Math.max(minimumToFinishCurrentRun, Math.min(config.everyTickRunAllowance, suggested));
-    if (revised < config.everyTickRunAllowance) {
-      const previous = config.everyTickRunAllowance;
-      config.everyTickRunAllowance = revised;
-      if (lastMonitorAllowanceRef.current !== revised) {
-        lastMonitorAllowanceRef.current = revised;
-        setExecutionMessage(`Background market monitor reduced the run allowance from ${previous} to ${revised}. The current seven-opportunity run will finish unless a safety stop occurs.`);
-        void recordStrategyEvent(
-          "adaptive_run_allowance_reduced",
-          `Live short-term market reassessment reduced the run allowance from ${previous} to ${revised}.`,
-          config.strategySide,
-          { previous_allowance: previous, revised_allowance: revised, completed_runs: config.everyTickRunsCompleted, current_run_in_progress: cycleInProgress, monitor_score_allowance: suggested },
-        );
-      }
+    if (!cycleInProgress && config.everyTickRunBuyLimit !== suggested) {
+      const previous = config.everyTickRunBuyLimit;
+      config.everyTickRunBuyLimit = suggested;
+      setExecutionMessage(`Background monitor selected ${suggested} purchases for the next run (previous recommendation: ${previous}).`);
+      void recordStrategyEvent(
+        "adaptive_next_run_buy_count_updated",
+        `Background market reassessment selected ${suggested} purchases for the next run.`,
+        config.strategySide,
+        { previous_buy_limit: previous, next_buy_limit: suggested, completed_runs: config.everyTickRunsCompleted },
+      );
     }
-  }, [adaptiveRunAllowance, everyTickEnabled, strategyTickSequence]);
+  }, [adaptiveRunBuyLimit, everyTickEnabled, strategyTickSequence]);
   const lastSettlementSnapshotRef = useRef<TickDiagnosticSnapshot | null>(null);
 
   useEffect(() => {
@@ -712,7 +704,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       void finishAutomaticRun("An Every Tick buy confirmation is uncertain. No automatic retry was made.", "error");
     }, 8000);
     everyTickBuyTimersRef.current.set(buyRequestId, timer);
-    setExecutionMessage(`Every Tick buy sent · ${autoConfigRef.current?.everyTickCycleTicks ?? 0}/${EVERY_TICK_MAX_OPPORTUNITIES} · previous contracts settle independently.`);
+    setExecutionMessage(`Every Tick buy sent · ${autoConfigRef.current?.everyTickCycleTicks ?? 0}/${autoConfigRef.current?.everyTickRunBuyLimit ?? 3} · previous contracts settle independently.`);
   }
 
   function requestAutomatedProposal(side: DigitContractType, amount: number) {
@@ -994,7 +986,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     }
     const realAccount = currentAccount.account_type.toLowerCase().includes("real");
     const recoverySummary = recoveryEnabled ? `\nRecovery Strategy: ON · outstanding debt ${loadedRecoveryLedger.outstandingLoss.toFixed(2)} ${currentAccount.currency} · account safety limit ${recoveryLossLimitPercent}% · recovery target ${recoveryTarget.toFixed(2)}` : "\nRecovery Strategy: OFF";
-    const confirmation = `Start automatic ${mode === "run" ? "RUN" : "Strategy"} trading on ${realAccount ? "REAL" : "demo"} account ${currentAccount.account_id}?\n\n${realAccount ? "REAL MONEY WILL BE TRADED. " : ""}Stake 1: ${amount} ${currentAccount.currency}\nStake 2 after one loss: ${secondAmount} ${currentAccount.currency}\nStop after: ${lossLimit} consecutive loss(es)\nDuration: ${duration} tick(s)\nMarket: ${symbol}\nBurst buying: ${burstEnabled ? "ON · 3 contracts per signal" : "OFF"}\nEvery Tick: ${everyTickEnabled ? `ON · up to 7 opportunities per run · ${Math.max(1, Math.min(10, adaptiveRunAllowance))} runs allowed (maximum 10)` : "OFF"}${recoverySummary}\nStarting stake reserve: ${requiredStartBalance.toFixed(2)} ${currentAccount.currency}\n\nNo confirmation will be requested for each trade.`;
+    const confirmation = `Start automatic ${mode === "run" ? "RUN" : "Strategy"} trading on ${realAccount ? "REAL" : "demo"} account ${currentAccount.account_id}?\n\n${realAccount ? "REAL MONEY WILL BE TRADED. " : ""}Stake 1: ${amount} ${currentAccount.currency}\nStake 2 after one loss: ${secondAmount} ${currentAccount.currency}\nStop after: ${lossLimit} consecutive loss(es)\nDuration: ${duration} tick(s)\nMarket: ${symbol}\nBurst buying: ${burstEnabled ? "ON · 3 contracts per signal" : "OFF"}\nEvery Tick: ${everyTickEnabled ? `ON · ${Math.max(1, Math.min(10, adaptiveRunBuyLimit))} purchases recommended for the next run (1–10)` : "OFF"}${recoverySummary}\nStarting stake reserve: ${requiredStartBalance.toFixed(2)} ${currentAccount.currency}\n\nNo confirmation will be requested for each trade.`;
     if (!window.confirm(confirmation)) return;
 
     sessionIdRef.current = "";
@@ -1017,7 +1009,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       oppositeSideConsecutiveCount: 0,
       entryContext: null,
       targetProfit: parsedTarget, stopLoss: parsedStop, symbol, burstEnabled, everyTickEnabled, everyTickCycleTicks: 0,
-      everyTickRunAllowance: Math.max(1, Math.min(10, Math.floor(adaptiveRunAllowance || 3))), everyTickRunsCompleted: 0, everyTickCycleHadLoss: false,
+      everyTickRunBuyLimit: Math.max(1, Math.min(10, Math.floor(adaptiveRunBuyLimit || 3))), everyTickRunsCompleted: 0, everyTickCycleHadLoss: false,
       recoveryEnabled, recoveryLossLimitPercent, recoveryTarget,
     };
     burstRemainingRef.current = burstEnabled ? 3 : 0;
@@ -1161,42 +1153,37 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
 
     if (config.everyTickEnabled && config.strategyEntryTriggered) {
       // Each incoming tick consumes one opportunity. Busy requests are not queued.
-      if (config.everyTickCycleTicks >= EVERY_TICK_MAX_OPPORTUNITIES) {
+      if (config.everyTickCycleTicks >= config.everyTickRunBuyLimit) {
         if (openTradesRef.current.size === 0 && !pendingBuyRef.current && !autoTradeInFlightRef.current && everyTickProposalsRef.current.size === 0 && everyTickRowsRef.current.size === 0 && everyTickBuysRef.current.size === 0) {
           const completedRuns = config.everyTickRunsCompleted + 1;
           const cycleHadLoss = config.everyTickCycleHadLoss;
-          const previousAllowance = config.everyTickRunAllowance;
-          // Reassess before every remaining run. The allowance may decrease, never
-          // increase beyond the amount selected when this market session began.
-          const reassessedAllowance = Math.max(1, Math.min(10, Math.floor(adaptiveRunAllowance || 3)));
-          config.everyTickRunAllowance = Math.min(previousAllowance, reassessedAllowance);
+          const previousBuyLimit = config.everyTickRunBuyLimit;
+          // Decide the number of purchases for the NEXT run. A loss trims one
+          // purchase from the latest market recommendation.
+          const nextBuyLimit = Math.max(1, Math.min(10, Math.floor(adaptiveRunBuyLimit || 3) - (cycleHadLoss ? 1 : 0)));
+          config.everyTickRunBuyLimit = nextBuyLimit;
           config.everyTickRunsCompleted = completedRuns;
           config.everyTickCycleHadLoss = false;
           void recordStrategyEvent(
             "every_tick_cycle_completed",
-            `Seven tick opportunities completed and all contracts settled. Run ${completedRuns}/${config.everyTickRunAllowance}.`,
+            `Run ${completedRuns} completed: ${config.everyTickCycleTicks} purchases submitted and all contracts settled. Next run allows ${nextBuyLimit} purchases.`,
             config.strategySide,
-            { opportunities: config.everyTickCycleTicks, completed_runs: completedRuns, initial_run_allowance: previousAllowance, reassessed_run_allowance: config.everyTickRunAllowance, cycle_had_loss: cycleHadLoss, settled_contracts_in_cycle: "see linked trading_contracts for this session" },
+            { purchases_in_run: config.everyTickCycleTicks, completed_runs: completedRuns, previous_buy_limit: previousBuyLimit, next_buy_limit: nextBuyLimit, cycle_had_loss: cycleHadLoss, settled_contracts_in_cycle: "see linked trading_contracts for this session" },
           );
           config.strategyEntryTriggered = false;
           config.everyTickCycleTicks = 0;
           config.entryContext = null;
           setEveryTickProgress(0);
-          if (completedRuns >= config.everyTickRunAllowance) {
-            setExecutionMessage(`Adaptive market allowance reached: ${completedRuns}/${config.everyTickRunAllowance} runs completed. All contracts are settled; this market session is stopping.`);
-            void finishAutomaticRun(`Adaptive market run allowance reached (${completedRuns}/${config.everyTickRunAllowance}). The market will be reassessed before a new session.`, "completed");
-            return;
-          }
           if (strategyEntrySignal === config.strategySide) {
             config.entryContext = strategyEntryContext;
             entrySignalSnapshotRef.current = currentTickSnapshotRef.current;
             config.strategyEntryTriggered = true;
             config.everyTickCycleTicks = 1;
             setEveryTickProgress(1);
-            setExecutionMessage(`Run ${completedRuns + 1}/${config.everyTickRunAllowance}: fresh ${strategyEntryContext?.triggerRunLength ?? "3/4"}-opposite entry confirmed · 1/7 opportunities.`);
+            setExecutionMessage(`Run ${completedRuns + 1}: fresh ${strategyEntryContext?.triggerRunLength ?? "3/4"}-opposite entry confirmed · 1/${config.everyTickRunBuyLimit} purchases.`);
             requestAutomaticProposalRef.current(config.strategySide, config.currentStake);
           } else {
-            setExecutionMessage(`Run ${completedRuns}/${config.everyTickRunAllowance} complete. ${cycleHadLoss ? "A loss occurred, so the market pattern was reassessed and the remaining allowance was not increased." : "The market pattern was reassessed;"} waiting for a fresh valid entry.`);
+            setExecutionMessage(`Run ${completedRuns} complete. ${cycleHadLoss ? "A loss occurred; the next run purchase count was reduced by one." : "The market pattern was reassessed;"} waiting for a fresh valid entry.`);
           }
         }
         return;
@@ -1204,7 +1191,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       config.everyTickCycleTicks += 1;
       setEveryTickProgress(config.everyTickCycleTicks);
       requestAutomaticProposalRef.current(config.strategySide, config.currentStake);
-      if (config.everyTickCycleTicks === EVERY_TICK_MAX_OPPORTUNITIES) setExecutionMessage("7/7 tick opportunities used. The final opportunity has been submitted; no more buys will be initiated this cycle.");
+      if (config.everyTickCycleTicks === config.everyTickRunBuyLimit) setExecutionMessage(`${config.everyTickRunBuyLimit}/${config.everyTickRunBuyLimit} purchases submitted. No more buys will be initiated in this run; waiting for settlement.`);
       return;
     }
 
@@ -1222,7 +1209,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     if (config.everyTickEnabled) {
       config.everyTickCycleTicks = 1;
       setEveryTickProgress(1);
-      setExecutionMessage(`Entry confirmed. EVERY TICK run ${config.everyTickRunsCompleted + 1}/${config.everyTickRunAllowance} started · 1/7 · ${config.strategySide === "DIGITEVEN" ? "EVEN" : "ODD"}.`);
+      setExecutionMessage(`Entry confirmed. EVERY TICK run ${config.everyTickRunsCompleted + 1} started · 1/${config.everyTickRunBuyLimit} purchases · ${config.strategySide === "DIGITEVEN" ? "EVEN" : "ODD"}.`);
     } else {
       setExecutionMessage(`Entry confirmed. Starting continuous ${config.strategySide === "DIGITEVEN" ? "EVEN" : "ODD"} trading.`);
     }
@@ -1340,7 +1327,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
         }
         if (autoPausedRef.current) setExecutionMessage("Trade " + status + ". Automation is paused.");
         else if (autoRunningRef.current && config.everyTickEnabled) {
-          if (config.everyTickCycleTicks >= EVERY_TICK_MAX_OPPORTUNITIES && openTradesRef.current.size === 0 && !pendingBuyRef.current && !autoTradeInFlightRef.current && everyTickProposalsRef.current.size === 0 && everyTickRowsRef.current.size === 0 && everyTickBuysRef.current.size === 0) {
+          if (config.everyTickCycleTicks >= config.everyTickRunBuyLimit && openTradesRef.current.size === 0 && !pendingBuyRef.current && !autoTradeInFlightRef.current && everyTickProposalsRef.current.size === 0 && everyTickRowsRef.current.size === 0 && everyTickBuysRef.current.size === 0) {
             setExecutionMessage("All contracts in this 7-tick cycle have settled. Waiting for a fresh valid entry.");
           }
         } else if (autoRunningRef.current && openTradesRef.current.size === 0 && burstRemainingRef.current === 0 && !pendingBuyRef.current && !autoTradeInFlightRef.current) {
@@ -1845,10 +1832,10 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
                   autoPendingRowPromiseRef.current = null;
                   if (prepared) {
                     const { rowId } = await prepared;
-                    await createSupabaseClient().from("trading_contracts").update({ status: "error", details: { purchase_skipped: activeConfig.everyTickCycleTicks >= EVERY_TICK_MAX_OPPORTUNITIES ? "The 7th tick opportunity passed before proposal arrived; stale quote was not purchased." : "Proposal arrived after its tick opportunity; stale quote was not purchased." } }).eq("id", rowId).eq("status", "pending");
+                    await createSupabaseClient().from("trading_contracts").update({ status: "error", details: { purchase_skipped: activeConfig.everyTickCycleTicks >= activeConfig.everyTickRunBuyLimit ? "The run purchase limit was reached before proposal arrived; stale quote was not purchased." : "Proposal arrived after its tick opportunity; stale quote was not purchased." } }).eq("id", rowId).eq("status", "pending");
                   }
                   autoTradeInFlightRef.current = false;
-                  setExecutionMessage(activeConfig.everyTickCycleTicks >= EVERY_TICK_MAX_OPPORTUNITIES ? "7-tick limit reached. Late proposal discarded; waiting for settlement." : "Proposal arrived after its tick. Stale quote discarded; waiting for the next tick.");
+                  setExecutionMessage(activeConfig.everyTickCycleTicks >= activeConfig.everyTickRunBuyLimit ? "Run purchase limit reached. Late proposal discarded; waiting for settlement." : "Proposal arrived after its tick. Stale quote discarded; waiting for the next tick.");
                   return;
                 }
                 await submitPurchase(expected.side, quote, expected.stake, true, proposalDiagnostics);
