@@ -11,7 +11,7 @@ import { RiseFallExecutionPanel } from "@/components/rise-fall-execution-panel";
 import { classifyShortTermDominance, detectExactParityEntry, summarizeParityWindow } from "@/lib/even-odd-intelligence";
 import { EvenOddHistoricalPerformance } from "@/components/even-odd-historical-performance";
 import { useVolatilityScanner } from "@/hooks/use-volatility-scanner";
-import { recommendMarketBuyCount } from "@/lib/market-balance-learning";
+import { recommendMarketBuyCount, summarizeShortTermParity } from "@/lib/market-balance-learning";
 
 type Tab = "analyzer" | "bot-builder" | "rise-fall";
 type Mode = "run" | "strategy";
@@ -115,10 +115,17 @@ export default function Home() {
   const backgroundMarketMonitorEnabled = autoVolatilityScanEnabled || (evenOddEveryTickEnabled && mode === "strategy");
   const volatilityScanner = useVolatilityScanner(backgroundMarketMonitorEnabled);
   const selectedMarketScan = volatilityScanner.results.find((item) => item.market.symbol === market.selectedSymbol) ?? null;
+  // Near-balanced parity is a cautious mode: it limits the next Every Tick run
+  // to at most three individual purchases, independently of entry streak length.
+  const shortTermParityBalance = summarizeShortTermParity(market.ticks.slice(-10), market.ticks.slice(-50));
+  const nearBalancedParity = shortTermParityBalance.score >= 0.8;
   // Select individual purchases for the next Every Tick run, not a number of runs.
-  const adaptiveRunBuyLimit = selectedMarketScan?.status === "READY"
+  const marketRecommendedBuyCount = selectedMarketScan?.status === "READY"
     ? recommendMarketBuyCount(selectedMarketScan.score, selectedMarketScan.eligible)
     : 3;
+  const adaptiveRunBuyLimit = nearBalancedParity
+    ? Math.min(3, marketRecommendedBuyCount)
+    : marketRecommendedBuyCount;
   const marketChallengeRef = useRef<{ symbol: string; evaluations: number } | null>(null);
   useEffect(() => {
     if (!autoVolatilityScanEnabled) {
@@ -219,7 +226,7 @@ export default function Home() {
   const recent100 = useMemo(() => summarizeParityWindow(market.ticks, 100), [market.ticks]);
   const recent60 = useMemo(() => summarizeParityWindow(market.ticks, 60), [market.ticks]);
   const recent30 = useMemo(() => summarizeParityWindow(market.ticks, 30), [market.ticks]);
-  const dominanceEntryPlan = classifyShortTermDominance(recent200, recent100, recent50, recent30, recent60);
+  const dominanceEntryPlan = classifyShortTermDominance(recent200, recent100, recent50, recent30, recent60, nearBalancedParity);
   const strategyEntry = useMemo(() => detectExactParityEntry(market.ticks, dominanceEntryPlan), [market.ticks, dominanceEntryPlan]);
   const strategyEntrySignal = strategyEntry?.side ?? null;
   const strategyEntryContext = useMemo<EntryContext | null>(() => {
