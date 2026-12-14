@@ -11,7 +11,7 @@ import { RiseFallExecutionPanel } from "@/components/rise-fall-execution-panel";
 import { classifyShortTermDominance, detectExactParityEntry, summarizeParityWindow } from "@/lib/even-odd-intelligence";
 import { EvenOddHistoricalPerformance } from "@/components/even-odd-historical-performance";
 import { useVolatilityScanner } from "@/hooks/use-volatility-scanner";
-import { recommendMarketBuyCount, summarizeShortTermParity } from "@/lib/market-balance-learning";
+import { capBalancedMarketBuyCount, isNearBalancedParity, recommendMarketBuyCount, summarizeShortTermParity } from "@/lib/market-balance-learning";
 
 type Tab = "analyzer" | "bot-builder" | "rise-fall";
 type Mode = "run" | "strategy";
@@ -118,14 +118,12 @@ export default function Home() {
   // Near-balanced parity is a cautious mode: it limits the next Every Tick run
   // to at most three individual purchases, independently of entry streak length.
   const shortTermParityBalance = summarizeShortTermParity(market.ticks.slice(-10), market.ticks.slice(-50));
-  const nearBalancedParity = shortTermParityBalance.score >= 0.8;
+  const nearBalancedParity = isNearBalancedParity(shortTermParityBalance.score, market.ticks.length >= 50);
   // Select individual purchases for the next Every Tick run, not a number of runs.
   const marketRecommendedBuyCount = selectedMarketScan?.status === "READY"
     ? recommendMarketBuyCount(selectedMarketScan.score, selectedMarketScan.eligible)
     : 3;
-  const adaptiveRunBuyLimit = nearBalancedParity
-    ? Math.min(3, marketRecommendedBuyCount)
-    : marketRecommendedBuyCount;
+  const adaptiveRunBuyLimit = capBalancedMarketBuyCount(marketRecommendedBuyCount, shortTermParityBalance.score, market.ticks.length >= 50);
   const marketChallengeRef = useRef<{ symbol: string; evaluations: number } | null>(null);
   useEffect(() => {
     if (!autoVolatilityScanEnabled) {
