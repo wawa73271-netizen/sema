@@ -620,9 +620,9 @@ export default function Home() {
                 <button id="even-odd-every-tick" type="button" role="switch" aria-checked={evenOddEveryTickEnabled}
                   onClick={() => { const next = !evenOddEveryTickEnabled; setEvenOddEveryTickEnabled(next); if (next) setEvenOddBurstEnabled(false); }} disabled={botRunning || mode !== "strategy"}
                   className={`rounded-full px-3 py-2 text-xs font-semibold ${evenOddEveryTickEnabled ? "bg-sky-600 text-white" : "bg-slate-200 text-slate-700"} disabled:opacity-50`}>
-                  {evenOddEveryTickEnabled ? "ON · 7 ticks" : "OFF"}
+                  {evenOddEveryTickEnabled ? "ON · adaptive buys" : "OFF"}
                 </button>
-                <span className="bot-note">Strategy mode only. After a valid entry (3/4 standard, or 2 with confirmed dominance), uses up to 7 tick opportunities per run. SEMA selects 1–10 runs per market (default 3 until scanner data is ready), reassesses before each remaining run, and never increases the original allowance. Missed ticks are not queued.</span>
+                <span className="bot-note">Strategy mode only. After a valid entry, SEMA buys on consecutive ticks up to the selected 1–10 purchase limit. While waiting for entry, the background monitor can update that limit. Once a run starts, its limit stays fixed until all contracts settle. Missed ticks are not queued.</span>
               </div>
             </div>}
             {contractFamily === "even_odd" && <div className="bot-row">
