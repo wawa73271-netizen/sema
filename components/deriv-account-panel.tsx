@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createClient as createSupabaseClient } from "@/lib/supabase/client";
 import { classifyOppositeStreak } from "@/lib/even-odd-intelligence";
-import { applyRecoverySettlement, canPlaceRecoveryExposure, createRecoveryLedger, type RecoveryLedger } from "@/lib/recovery-strategy";
+import { applyRecoverySettlement, calculateRecoveryStake, canPlaceRecoveryExposure, createRecoveryLedger, type RecoveryLedger } from "@/lib/recovery-strategy";
 import { BuyAttemptGuard, buildDigitProposal, buildOpenContractSubscription, buildProposalBuy, parseAvailableDigitContracts, supportsContractDuration, type AvailableDigitContracts, type DigitContractType } from "@/lib/deriv-trading";
 
 type Account = { account_id: string; account_type: string; currency: string; balance?: number };
@@ -33,7 +33,7 @@ type PendingBuy = { side: DigitContractType; proposalId: string; price: number; 
 type RunCommand = { id: number; action: "start" | "stop" | "pause" | "resume" };
 type ExecutionUiState = { started: boolean; running: boolean; paused: boolean; contractOpen: boolean; ticks: number | null; duration: number; result: "won" | "lost" | null };
 type RunConfig = { baseStake: number; secondStake: number; currentStake: number; maxConsecutiveLosses: number; duration: number; mode: "run" | "strategy"; side: DigitContractType; strategySide: DigitContractType | null; strategyEntryTriggered: boolean; strategyLastTickSequence: number; entryContext: EntryContext | null; targetProfit: number | null; stopLoss: number | null; symbol: string; burstEnabled: boolean; everyTickEnabled: boolean; everyTickCycleTicks: number; directionWarningActive: boolean; directionConfirmTicks: number; oppositeSideConsecutiveCount: number; recoveryEnabled: boolean; recoveryLossLimitPercent: number; recoveryTarget: number };
-type AutoProposal = { side: DigitContractType; stake: number; executionDiagnostics: ExecutionDiagnostics };
+type AutoProposal = { side: DigitContractType; stake: number; executionDiagnostics: ExecutionDiagnostics; recoverySizingAttempted?: boolean };
 type TrackedDigitTrade = { rowId: string; sessionId: string; trade: { automated: boolean; stake: number; side: DigitContractType }; subscriptionId: string | null; entryContext: EntryContext | null; executionDiagnostics: ExecutionDiagnostics | null };
 type ConnectionStatus = "connected" | "connecting" | "error" | "disconnected";
 type Props = {
@@ -1690,6 +1690,72 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
               if (autoConfigRef.current?.everyTickEnabled) setExecutionMessage("Every Tick proposal was incomplete; this opportunity is skipped.");
               else void finishAutomaticRun("Could not get a trade price.", "error");
             } else {
+              const activeConfig = autoConfigRef.current;
+              const currentLedger = recoveryLedgerRef.current;
+              if (activeConfig?.recoveryEnabled && !expected.recoverySizingAttempted &&
+                  (currentLedger.outstandingLoss > 0 || currentLedger.recoveryProfit < currentLedger.recoveryTarget)) {
+                const sized = calculateRecoveryStake(currentLedger, askPrice, payout, activeConfig.baseStake, expected.stake, 2, 0.35);
+                if (!sized) {
+                  autoProposalRef.current = null;
+                  autoTradeInFlightRef.current = false;
+                  const prepared = autoPendingRowPromiseRef.current;
+                  autoPendingRowPromiseRef.current = null;
+                  if (prepared) void prepared.then(({ rowId }) => createSupabaseClient().from("trading_contracts").update({
+                    status: "error", details: { recovery_sizing: "The live quote requires more than the 2x base-stake cap. No purchase was sent." },
+                  }).eq("id", rowId).eq("status", "pending"));
+                  void finishAutomaticRun("Recovery paused: the actual quoted payout would require a stake above the 2x base-stake cap. Outstanding recovery debt remains saved; no purchase was sent.", "stopped");
+                  return;
+                }
+                if (sized.stake > expected.stake + 0.001) {
+                  const committed = Array.from(openTradesRef.current.values()).reduce((total, trade) => total + trade.trade.stake, 0)
+                    + Array.from(everyTickReservedStakeRef.current.values()).reduce((total, reserved) => total + reserved, 0)
+                    + (pendingBuyRef.current?.stake ?? 0);
+                  const referenceBalance = recoveryRunConfigRef.current?.referenceBalance ?? balanceRef.current ?? 0;
+                  if (balanceRef.current === null || committed + sized.stake > balanceRef.current ||
+                      !canPlaceRecoveryExposure(currentLedger, committed + sized.stake, referenceBalance, activeConfig.recoveryLossLimitPercent)) {
+                    autoProposalRef.current = null;
+                    autoTradeInFlightRef.current = false;
+                    const prepared = autoPendingRowPromiseRef.current;
+                    autoPendingRowPromiseRef.current = null;
+                    if (prepared) void prepared.then(({ rowId }) => createSupabaseClient().from("trading_contracts").update({
+                      status: "error", details: { recovery_sizing: "The calculated stake exceeds available balance or the account loss limit." },
+                    }).eq("id", rowId).eq("status", "pending"));
+                    void finishAutomaticRun("Recovery paused: the calculated stake exceeds the remaining account risk allowance or available balance. Debt remains saved.", "stopped");
+                    return;
+                  }
+                  void (async () => {
+                    const prepared = autoPendingRowPromiseRef.current;
+                    if (!prepared) throw new Error("Recovery stake adjustment lost its pending trade record.");
+                    const { rowId } = await prepared;
+                    const { error } = await createSupabaseClient().from("trading_contracts").update({
+                      stake: sized.stake,
+                      details: {
+                        automated: true, recovery_sized: true, recovery_initial_stake: expected.stake,
+                        recovery_net_payout_rate: sized.netPayoutRate, recovery_required_profit: sized.requiredRecoveryProfit,
+                        recovery_outstanding_loss: currentLedger.outstandingLoss, recovery_target: currentLedger.recoveryTarget,
+                      },
+                    }).eq("id", rowId).eq("status", "pending");
+                    if (error) throw error;
+                    const currentAccount = selectedAccountRef.current;
+                    const socket = socketRef.current;
+                    if (!currentAccount?.currency || !socket || socket.readyState !== WebSocket.OPEN) throw new Error("Connection lost while requesting the recovery-sized quote.");
+                    if (!reserveSharedRequestBudget(1)) throw new Error("Deriv request budget is exhausted; recovery-sized purchase was not sent.");
+                    autoProposalRef.current = { ...expected, stake: sized.stake, recoverySizingAttempted: true };
+                    const recoveryRequest = buildDigitProposal({
+                      amount: sized.stake, currency: currentAccount.currency, contractType: expected.side,
+                      underlyingSymbol: activeConfig.symbol, duration: activeConfig.duration,
+                    });
+                    socket.send(JSON.stringify({ ...recoveryRequest, req_id: AUTO_PROPOSAL_REQ_ID }));
+                    setExecutionMessage("Recovery sizing: requesting a fresh Deriv quote for " + sized.stake.toFixed(2) +
+                      " using the actual net payout rate of " + (sized.netPayoutRate * 100).toFixed(1) + "%.");
+                  })().catch((error) => {
+                    autoProposalRef.current = null;
+                    autoTradeInFlightRef.current = false;
+                    void finishAutomaticRun(error instanceof Error ? error.message : "Could not request the recovery-sized quote.", "error");
+                  });
+                  return;
+                }
+              }
               autoProposalRef.current = null;
               const quote = { id: String(proposal.id), askPrice, payout, receivedAt: Date.now() };
               const proposalDiagnostics: ExecutionDiagnostics = {
