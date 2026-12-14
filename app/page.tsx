@@ -75,7 +75,7 @@ export default function Home() {
     }
     // Keep the same market selected while recovery debt remains. A safety-paused
     // recovery ledger releases this lock so the scanner can find another market.
-    if (recoveryEnabled && recoveryMarketLock.status === "pending" && recoveryMarketLock.symbol) {
+    if (contractFamily === "even_odd" && recoveryEnabled && recoveryMarketLock.status === "pending" && recoveryMarketLock.symbol) {
       marketChallengeRef.current = null;
       if (market.selectedSymbol !== recoveryMarketLock.symbol) market.setSelectedSymbol(recoveryMarketLock.symbol);
       return;
@@ -268,7 +268,7 @@ export default function Home() {
         <p className="mt-2 max-w-2xl text-sm text-[var(--muted)]">{activeTab === "analyzer" ? "Live digit patterns and Even/Odd balance." : activeTab === "rise-fall" || contractFamily === "rise_fall" ? "RSI and Bollinger reversal signals on completed 2-minute candles." : "Choose a trade, stake, and limits for your bot."}</p>
       </div>
       {activeTab === "analyzer" && <label className="flex min-w-64 flex-col gap-2 text-xs font-bold uppercase tracking-[0.08em] text-slate-700">ACTIVE VOLATILITY MARKET
-        <select value={market.selectedSymbol} onChange={(e) => market.setSelectedSymbol(e.target.value)} disabled={!market.markets.length || botRunning}
+        <select value={market.selectedSymbol} onChange={(e) => market.setSelectedSymbol(e.target.value)} disabled={!market.markets.length || botRunning || (contractFamily === "even_odd" && recoveryEnabled && recoveryMarketLock.status === "pending")}
           className="min-w-64 rounded-lg border border-slate-300 bg-white px-3 py-3 text-sm font-semibold text-slate-900 shadow-sm outline-none transition hover:border-slate-400 focus:border-emerald-600 focus:ring-2 focus:ring-emerald-100">
           {market.markets.length ? market.markets.map((item) => <option className="bg-white text-slate-900" key={item.symbol} value={item.symbol}>{item.name}</option>) : <option className="bg-white text-slate-900" value="">Discovering available markets…</option>}
         </select>
@@ -392,7 +392,7 @@ export default function Home() {
               </button>
             </div>
             <p className="bot-note">Scans up to 8 supported 1-second Volatility markets using 1,000-tick readiness, 50/10-tick momentum and standard 3/4 entry-pattern frequency (the optional 2-entry remains gated by live dominance conditions). Automatic selection waits until the bot is stopped and all tracked contracts have settled; it never changes the market mid-cycle.</p>
-            {recoveryEnabled && recoveryMarketLock.status === "pending" && recoveryMarketLock.symbol && <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50 p-2 text-xs text-amber-900">Recovery market lock active: {recoveryMarketLock.symbol}. Outstanding recovery debt: {recoveryMarketLock.outstandingLoss.toFixed(2)} {accountBalance?.currency ?? ""}. The scanner will not switch markets until recovery is complete. A recovery safety pause releases this lock.</p>}
+            {contractFamily === "even_odd" && recoveryEnabled && recoveryMarketLock.status === "pending" && recoveryMarketLock.symbol && <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50 p-2 text-xs text-amber-900">Recovery market lock active: {recoveryMarketLock.symbol}. Outstanding recovery debt: {recoveryMarketLock.outstandingLoss.toFixed(2)} {accountBalance?.currency ?? ""}. The scanner will not switch markets until recovery is complete. A recovery safety pause releases this lock.</p>}
             <div className="bot-row"><span>Scanner connection:</span><strong>{autoVolatilityScanEnabled ? volatilityScanner.connection : "OFF"}</strong></div>
             {volatilityScanner.error && <p role="status" className="text-xs text-rose-700">{volatilityScanner.error}</p>}
             {volatilityScanner.bestMarket && <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3">
@@ -640,7 +640,7 @@ export default function Home() {
         symbol={market.selectedSymbol}
         markets={market.markets}
         onMarketChange={market.setSelectedSymbol}
-        marketChangeDisabled={botRunning || riseFallExecutionUi.contractOpen}
+        marketChangeDisabled={botRunning || riseFallExecutionUi.contractOpen || (contractFamily === "even_odd" && recoveryEnabled && recoveryMarketLock.status === "pending")}
         connection={market.connection}
         enabled={contractFamily === "rise_fall"}
         signalIntervalMinutes={Number(candleInterval) || 2}
