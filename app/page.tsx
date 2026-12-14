@@ -557,6 +557,29 @@ export default function Home() {
                 {(contractFamily === "rise_fall" ? [1, 5, 10] : [1, 2, 3, 5, 10, 15, 20, 30, 50, 100]).map((ticks) => <option key={ticks} value={String(ticks)}>{ticks}</option>)}
               </select>
             </div>
+            {contractFamily === "even_odd" && <section className="rounded-lg border border-[var(--border)] p-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div><h4 className="text-sm font-semibold">Recovery Strategy</h4><p className="mt-1 text-xs text-[var(--muted)]">Carry realised losses across markets using the connected account’s persistent recovery ledger.</p></div>
+                <label className="flex items-center gap-2 text-sm font-semibold"><input type="checkbox" role="switch" checked={recoveryEnabled} disabled={botRunning} onChange={(event) => setRecoveryEnabled(event.target.checked)} /> Enable recovery</label>
+              </div>
+              {recoveryEnabled && <div className="mt-3 space-y-3">
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <label className="flex flex-col gap-1 text-xs text-[var(--muted)]">Account loss safety limit (%)
+                    <input type="number" min="1" max="50" step="1" value={recoveryLossLimitPercent} disabled={botRunning} onChange={(event) => setRecoveryLossLimitPercent(event.target.value)} className="bot-number" />
+                  </label>
+                  <label className="flex flex-col gap-1 text-xs text-[var(--muted)]">Recovery profit target (0 = recover loss only)
+                    <input type="number" min="0" step="0.01" value={recoveryTarget} disabled={botRunning} onChange={(event) => setRecoveryTarget(event.target.value)} className="bot-number" />
+                  </label>
+                </div>
+                <p className="text-xs text-[var(--muted)]">The default safety limit is 10% of the balance when the first recovery loss occurs. Reaching it pauses new automated purchases; it does not erase debt.</p>
+              </div>}
+              <div className="mt-3 grid gap-2 rounded-lg bg-[var(--panel-soft)] p-3 sm:grid-cols-3">
+                <div><p className="text-xs text-[var(--muted)]">Outstanding debt</p><p className="mt-1 text-base font-semibold tabular-nums">{recoveryMarketLock.outstandingLoss.toFixed(2)} {accountBalance?.currency ?? ""}</p></div>
+                <div><p className="text-xs text-[var(--muted)]">Recovery status</p><p className="mt-1 text-sm font-semibold">{recoveryMarketLock.status === "paused" ? "Safety paused" : recoveryMarketLock.status === "pending" ? "Recovery pending" : "No outstanding debt"}</p></div>
+                <div><p className="text-xs text-[var(--muted)]">Debt originated on</p><p className="mt-1 truncate text-sm font-semibold">{recoveryMarketLock.symbol ?? "—"}</p></div>
+              </div>
+              <p className="mt-2 text-xs text-[var(--muted)]">{accountBalance?.accountId ? `Ledger is account-wide for ${accountBalance.accountId} (${accountBalance.currency ?? "account currency"}). Market changes and saved-bot changes do not reset recovery debt.` : "Connect a Deriv account to view its recovery ledger."} Sequential recovery uses the actual quoted net payout rate and caps recovery stakes at 2× the configured base stake; Every Tick retains its configured per-tick stake.</p>
+            </section>}
             <div className="rounded-lg border border-[var(--border)] p-3">
               <div className="flex items-center justify-between gap-3"><label htmlFor="sound-notifications" className="text-sm font-semibold">Sound notifications</label><input id="sound-notifications" type="checkbox" role="switch" checked={soundEnabled} onChange={(event) => { prepareSound(); setSoundEnabled(event.target.checked); }} disabled={botRunning} aria-label="Enable sound notifications" /></div>
               <div className="mt-3 grid gap-2 sm:grid-cols-2">
