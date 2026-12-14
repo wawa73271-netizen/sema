@@ -7,7 +7,7 @@ assert.equal(canPlaceRecoveryExposure(sampleDebt, 0.35, 10, 10), true);
 assert.equal(canPlaceRecoveryExposure({ ...sampleDebt, outstandingLoss: 0.70 }, 0.35, 10, 10), false);
 assert.equal(canPlaceRecoveryExposure(sampleDebt, 0.70, 10, 10), false);
 const sized = calculateRecoveryStake(sampleDebt, 0.35, 0.665, 0.35, 0.35);
-assert.equal(sized?.netPayoutRate, 0.9);
+assert.ok(Math.abs((sized?.netPayoutRate ?? 0) - 0.9) < 1e-9);
 assert.equal(sized?.stake, 0.45, "stake rounds up to cover debt and target using the quoted payout rate");
 assert.equal(calculateRecoveryStake({ ...sampleDebt, outstandingLoss: 0.70 }, 0.35, 0.665, 0.35, 0.35), null);
 assert.equal(calculateRecoveryStake(sampleDebt, 0.35, 0.35, 0.35, 0.35), null);
