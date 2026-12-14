@@ -35,8 +35,9 @@ export function classifyShortTermDominance(
 
   // 2-tick entry is reserved for unusually consistent evidence across both
   // the longer dominance windows and all three entry-timing windows.
-  if (leads(recent100) && leads(recent50) && timingSupport === 3 &&
-      momentumSupport >= 2 && longConflict === 0) {
+  if (leads(recent100) && leads(recent50) && recent200.evenPercent !== null &&
+      (side === "EVEN" ? recent200.evenPercent : recent200.oddPercent)! >= 70 &&
+      timingSupport === 3 && momentumSupport >= 2 && longConflict === 0) {
     return { side, triggerRunLength: 2, strength: "very_strong" };
   }
   // 3-tick entry requires both longer windows to support the 200-tick leader,
