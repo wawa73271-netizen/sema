@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { createClient as createSupabaseClient } from "@/lib/supabase/client";
+import { classifyOppositeStreak } from "@/lib/even-odd-intelligence";
 import { BuyAttemptGuard, buildDigitProposal, buildOpenContractSubscription, buildProposalBuy, parseAvailableDigitContracts, supportsContractDuration, type AvailableDigitContracts, type DigitContractType } from "@/lib/deriv-trading";
 
 type Account = { account_id: string; account_type: string; currency: string; balance?: number };
@@ -30,7 +31,7 @@ type ExecutionDiagnostics = { entrySignal: TickDiagnosticSnapshot | null; propos
 type PendingBuy = { side: DigitContractType; proposalId: string; price: number; stake: number; currency: string; symbol: string; sentAt: number; rowId: string; sessionId: string; automated: boolean; everyTick?: boolean; entryContext: EntryContext | null; executionDiagnostics: ExecutionDiagnostics | null };
 type RunCommand = { id: number; action: "start" | "stop" | "pause" | "resume" };
 type ExecutionUiState = { started: boolean; running: boolean; paused: boolean; contractOpen: boolean; ticks: number | null; duration: number; result: "won" | "lost" | null };
-type RunConfig = { baseStake: number; secondStake: number; currentStake: number; maxConsecutiveLosses: number; duration: number; mode: "run" | "strategy"; side: DigitContractType; strategySide: DigitContractType | null; strategyEntryTriggered: boolean; strategyLastTickSequence: number; entryContext: EntryContext | null; targetProfit: number | null; stopLoss: number | null; symbol: string; burstEnabled: boolean; everyTickEnabled: boolean; everyTickCycleTicks: number; directionWarningActive: boolean; directionConfirmTicks: number; lockedSideTouchCount: number };
+type RunConfig = { baseStake: number; secondStake: number; currentStake: number; maxConsecutiveLosses: number; duration: number; mode: "run" | "strategy"; side: DigitContractType; strategySide: DigitContractType | null; strategyEntryTriggered: boolean; strategyLastTickSequence: number; entryContext: EntryContext | null; targetProfit: number | null; stopLoss: number | null; symbol: string; burstEnabled: boolean; everyTickEnabled: boolean; everyTickCycleTicks: number; directionWarningActive: boolean; directionConfirmTicks: number; oppositeSideConsecutiveCount: number };
 type AutoProposal = { side: DigitContractType; stake: number; executionDiagnostics: ExecutionDiagnostics };
 type TrackedDigitTrade = { rowId: string; sessionId: string; trade: { automated: boolean; stake: number; side: DigitContractType }; subscriptionId: string | null; entryContext: EntryContext | null; executionDiagnostics: ExecutionDiagnostics | null };
 type ConnectionStatus = "connected" | "connecting" | "error" | "disconnected";
@@ -402,7 +403,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       everyTickBuyTimersRef.current.delete(requestId);
     }
     if (pending.automated && autoConfigRef.current?.mode === "strategy") {
-      // Attribute only the first confirmed contract to the 3/4-bit trigger.
+      // Attribute only the first confirmed contract to the entry trigger.
       // Continuous follow-on trades do not represent new pattern entries.
       autoConfigRef.current.entryContext = null;
     }
@@ -868,7 +869,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       return;
     }
     if (everyTickEnabled && mode !== "strategy") {
-      setExecutionMessage("EVERY TICK is available only in Strategy mode because each cycle must begin with a fresh 3/4 entry.");
+      setExecutionMessage("EVERY TICK is available only in Strategy mode because each cycle must begin with a fresh valid entry.");
       return;
     }
     const requiredStartBalance = everyTickEnabled ? Math.max(amount, secondAmount) : amount * (burstEnabled ? 3 : 1);
@@ -897,7 +898,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       strategyLastTickSequence: strategyTickSequence,
       directionWarningActive: false,
       directionConfirmTicks: 0,
-      lockedSideTouchCount: 0,
+      oppositeSideConsecutiveCount: 0,
       entryContext: null,
       targetProfit: parsedTarget, stopLoss: parsedStop, symbol, burstEnabled, everyTickEnabled, everyTickCycleTicks: 0,
     };
@@ -985,13 +986,15 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     const oppositeLabel = oppositeSide === "DIGITEVEN" ? "EVEN" : "ODD";
     const latestIsOpposite = strategyLatestDigit !== null &&
       (strategyLatestDigit % 2 === 0) === (oppositeSide === "DIGITEVEN");
-    config.lockedSideTouchCount = latestIsOpposite ? config.lockedSideTouchCount + 1 : 0;
-    const oppositeRun = config.lockedSideTouchCount;
+    config.oppositeSideConsecutiveCount = latestIsOpposite ? config.oppositeSideConsecutiveCount + 1 : 0;
+    const oppositeRun = config.oppositeSideConsecutiveCount;
 
-    if (oppositeRun >= 7) {
+    const oppositeRunState = classifyOppositeStreak(oppositeRun);
+
+    if (oppositeRunState === "shift") {
       config.strategySide = oppositeSide;
       config.side = oppositeSide;
-      config.lockedSideTouchCount = 0;
+      config.oppositeSideConsecutiveCount = 0;
       config.directionWarningActive = false;
       config.directionConfirmTicks = 0;
       config.strategyEntryTriggered = false;
@@ -1008,7 +1011,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       return;
     }
 
-    const warningNow = oppositeRun >= 4 && oppositeRun <= 6;
+    const warningNow = oppositeRunState === "warning";
     if (warningNow) {
       if (!config.directionWarningActive) {
         config.directionWarningActive = true;
@@ -1058,7 +1061,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
             setExecutionMessage(`Previous 7-tick cycle settled. Fresh ${strategyEntryContext?.triggerRunLength ?? "3/4"}-opposite entry confirmed; new Every Tick cycle started · 1/7.`);
             requestAutomaticProposalRef.current(config.strategySide, config.currentStake);
           } else {
-            setExecutionMessage("7-tick cycle complete and all contracts settled. Waiting for a fresh 3/4 opposite-parity entry.");
+            setExecutionMessage("7-tick cycle complete and all contracts settled. Waiting for a fresh valid opposite-parity entry.");
           }
         }
         return;
@@ -1186,7 +1189,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
         if (autoPausedRef.current) setExecutionMessage("Trade " + status + ". Automation is paused.");
         else if (autoRunningRef.current && config.everyTickEnabled) {
           if (config.everyTickCycleTicks >= EVERY_TICK_MAX_OPPORTUNITIES && openTradesRef.current.size === 0 && !pendingBuyRef.current && !autoTradeInFlightRef.current && everyTickProposalsRef.current.size === 0 && everyTickRowsRef.current.size === 0 && everyTickBuysRef.current.size === 0) {
-            setExecutionMessage("All contracts in this 7-tick cycle have settled. Waiting for a fresh 3/4 entry.");
+            setExecutionMessage("All contracts in this 7-tick cycle have settled. Waiting for a fresh valid entry.");
           }
         } else if (autoRunningRef.current && openTradesRef.current.size === 0 && burstRemainingRef.current === 0 && !pendingBuyRef.current && !autoTradeInFlightRef.current) {
           const nextSide = config.mode === "strategy" ? config.strategySide : config.side;
