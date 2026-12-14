@@ -43,3 +43,11 @@ export function recommendMarketRunAllowance(score: number, eligible: boolean): n
   if (score >= 40) return 2;
   return 1;
 }
+
+
+/** Selects 1-10 individual purchases for the next run, not a number of runs. */
+export function recommendMarketBuyCount(score: number, eligible: boolean, previousRunHadLoss = false): number {
+  if (!eligible || !Number.isFinite(score)) return 1;
+  const raw = score >= 90 ? 10 : score >= 85 ? 9 : score >= 80 ? 8 : score >= 75 ? 7 : score >= 70 ? 6 : score >= 65 ? 5 : score >= 60 ? 4 : score >= 50 ? 3 : score >= 40 ? 2 : 1;
+  return Math.max(1, Math.min(10, raw - (previousRunHadLoss ? 1 : 0)));
+}
