@@ -13,7 +13,8 @@
     "typecheck": "tsc --noEmit",
     "test:trading": "node --experimental-strip-types scripts/test-rise-fall.mjs",
     "test:even-odd": "node --experimental-strip-types scripts/test-even-odd-intelligence.mjs",
-    "test:recovery": "node --experimental-strip-types scripts/test-recovery-strategy.mjs"
+    "test:recovery": "node --experimental-strip-types scripts/test-recovery-strategy.mjs",
+    "test:market-balance": "node --experimental-strip-types scripts/test-market-balance-learning.mjs"
   },
   "dependencies": {
     "@supabase/ssr": "^0.12.7",

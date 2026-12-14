@@ -32,7 +32,7 @@ type ExecutionDiagnostics = { entrySignal: TickDiagnosticSnapshot | null; propos
 type PendingBuy = { side: DigitContractType; proposalId: string; price: number; stake: number; currency: string; symbol: string; sentAt: number; rowId: string; sessionId: string; automated: boolean; everyTick?: boolean; entryContext: EntryContext | null; executionDiagnostics: ExecutionDiagnostics | null };
 type RunCommand = { id: number; action: "start" | "stop" | "pause" | "resume" };
 type ExecutionUiState = { started: boolean; running: boolean; paused: boolean; contractOpen: boolean; ticks: number | null; duration: number; result: "won" | "lost" | null };
-type RunConfig = { baseStake: number; secondStake: number; currentStake: number; maxConsecutiveLosses: number; duration: number; mode: "run" | "strategy"; side: DigitContractType; strategySide: DigitContractType | null; strategyEntryTriggered: boolean; strategyLastTickSequence: number; entryContext: EntryContext | null; targetProfit: number | null; stopLoss: number | null; symbol: string; burstEnabled: boolean; everyTickEnabled: boolean; everyTickCycleTicks: number; directionWarningActive: boolean; directionConfirmTicks: number; oppositeSideConsecutiveCount: number; recoveryEnabled: boolean; recoveryLossLimitPercent: number; recoveryTarget: number };
+type RunConfig = { baseStake: number; secondStake: number; currentStake: number; maxConsecutiveLosses: number; duration: number; mode: "run" | "strategy"; side: DigitContractType; strategySide: DigitContractType | null; strategyEntryTriggered: boolean; strategyLastTickSequence: number; entryContext: EntryContext | null; targetProfit: number | null; stopLoss: number | null; symbol: string; burstEnabled: boolean; everyTickEnabled: boolean; everyTickCycleTicks: number; everyTickRunAllowance: number; everyTickRunsCompleted: number; everyTickCycleHadLoss: boolean; directionWarningActive: boolean; directionConfirmTicks: number; oppositeSideConsecutiveCount: number; recoveryEnabled: boolean; recoveryLossLimitPercent: number; recoveryTarget: number };
 type AutoProposal = { side: DigitContractType; stake: number; executionDiagnostics: ExecutionDiagnostics; recoverySizingAttempted?: boolean };
 type TrackedDigitTrade = { rowId: string; sessionId: string; trade: { automated: boolean; stake: number; side: DigitContractType }; subscriptionId: string | null; entryContext: EntryContext | null; executionDiagnostics: ExecutionDiagnostics | null };
 type ConnectionStatus = "connected" | "connecting" | "error" | "disconnected";
@@ -47,6 +47,7 @@ type Props = {
   mode: "run" | "strategy";
   burstEnabled: boolean;
   everyTickEnabled: boolean;
+  adaptiveRunAllowance: number;
   recoveryEnabled: boolean;
   recoveryLossLimitPercent: number;
   recoveryTarget: number;
@@ -75,7 +76,7 @@ function accountTypeLabel(accountType: string): "Demo" | "Real" {
   return accountType.toLowerCase().includes("real") ? "Real" : "Demo";
 }
 
-export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses, targetProfit, stopLoss, durationTicks, mode, burstEnabled, everyTickEnabled, recoveryEnabled, recoveryLossLimitPercent, recoveryTarget, tradeSide, strategyDirection, strategyEntrySignal, strategyTickEpoch, strategyTickSequence, strategyLatestDigit, strategyEntryContext, strategyTickSnapshotRef, strategyMarketContextRef, runCommand, onRunStateChange, onRecoveryStateChange, onSettlement, onExecutionUiStateChange, onConnectionStatusChange, onLoginStateChange, onChooseAccountRequired, onLoginError, onBalanceChange }: Props) {
+export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses, targetProfit, stopLoss, durationTicks, mode, burstEnabled, everyTickEnabled, adaptiveRunAllowance, recoveryEnabled, recoveryLossLimitPercent, recoveryTarget, tradeSide, strategyDirection, strategyEntrySignal, strategyTickEpoch, strategyTickSequence, strategyLatestDigit, strategyEntryContext, strategyTickSnapshotRef, strategyMarketContextRef, runCommand, onRunStateChange, onRecoveryStateChange, onSettlement, onExecutionUiStateChange, onConnectionStatusChange, onLoginStateChange, onChooseAccountRequired, onLoginError, onBalanceChange }: Props) {
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [accountId, setAccountId] = useState("");
   const derivAppIdRef = useRef("");
@@ -156,6 +157,33 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
   // Read the market hook's source-updated ref directly, not through React renders.
   const currentTickSnapshotRef = strategyTickSnapshotRef;
   const entrySignalSnapshotRef = useRef<TickDiagnosticSnapshot | null>(null);
+  const lastMonitorAllowanceRef = useRef<number | null>(null);
+
+  // Apply live scanner reassessments during the run, not only after a seven-tick
+  // cycle. A worsening pattern may reduce the remaining run cap immediately;
+  // it never interrupts a run already in progress and never exceeds 10.
+  useEffect(() => {
+    const config = autoConfigRef.current;
+    if (!everyTickEnabled || !config?.everyTickEnabled || !autoRunningRef.current) return;
+    const suggested = Math.max(1, Math.min(10, Math.floor(adaptiveRunAllowance || 3)));
+    const cycleInProgress = config.strategyEntryTriggered || config.everyTickCycleTicks > 0;
+    const minimumToFinishCurrentRun = config.everyTickRunsCompleted + (cycleInProgress ? 1 : 0);
+    const revised = Math.max(minimumToFinishCurrentRun, Math.min(config.everyTickRunAllowance, suggested));
+    if (revised < config.everyTickRunAllowance) {
+      const previous = config.everyTickRunAllowance;
+      config.everyTickRunAllowance = revised;
+      if (lastMonitorAllowanceRef.current !== revised) {
+        lastMonitorAllowanceRef.current = revised;
+        setExecutionMessage(`Background market monitor reduced the run allowance from ${previous} to ${revised}. The current seven-opportunity run will finish unless a safety stop occurs.`);
+        void recordStrategyEvent(
+          "adaptive_run_allowance_reduced",
+          `Live short-term market reassessment reduced the run allowance from ${previous} to ${revised}.`,
+          config.strategySide,
+          { previous_allowance: previous, revised_allowance: revised, completed_runs: config.everyTickRunsCompleted, current_run_in_progress: cycleInProgress, monitor_score_allowance: suggested },
+        );
+      }
+    }
+  }, [adaptiveRunAllowance, everyTickEnabled, strategyTickSequence]);
   const lastSettlementSnapshotRef = useRef<TickDiagnosticSnapshot | null>(null);
 
   useEffect(() => {
@@ -966,7 +994,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     }
     const realAccount = currentAccount.account_type.toLowerCase().includes("real");
     const recoverySummary = recoveryEnabled ? `\nRecovery Strategy: ON · outstanding debt ${loadedRecoveryLedger.outstandingLoss.toFixed(2)} ${currentAccount.currency} · account safety limit ${recoveryLossLimitPercent}% · recovery target ${recoveryTarget.toFixed(2)}` : "\nRecovery Strategy: OFF";
-    const confirmation = `Start automatic ${mode === "run" ? "RUN" : "Strategy"} trading on ${realAccount ? "REAL" : "demo"} account ${currentAccount.account_id}?\n\n${realAccount ? "REAL MONEY WILL BE TRADED. " : ""}Stake 1: ${amount} ${currentAccount.currency}\nStake 2 after one loss: ${secondAmount} ${currentAccount.currency}\nStop after: ${lossLimit} consecutive loss(es)\nDuration: ${duration} tick(s)\nMarket: ${symbol}\nBurst buying: ${burstEnabled ? "ON · 3 contracts per signal" : "OFF"}\nEvery Tick: ${everyTickEnabled ? "ON · up to 7 tick opportunities per entry cycle; skipped ticks are not queued" : "OFF"}${recoverySummary}\nStarting stake reserve: ${requiredStartBalance.toFixed(2)} ${currentAccount.currency}\n\nNo confirmation will be requested for each trade.`;
+    const confirmation = `Start automatic ${mode === "run" ? "RUN" : "Strategy"} trading on ${realAccount ? "REAL" : "demo"} account ${currentAccount.account_id}?\n\n${realAccount ? "REAL MONEY WILL BE TRADED. " : ""}Stake 1: ${amount} ${currentAccount.currency}\nStake 2 after one loss: ${secondAmount} ${currentAccount.currency}\nStop after: ${lossLimit} consecutive loss(es)\nDuration: ${duration} tick(s)\nMarket: ${symbol}\nBurst buying: ${burstEnabled ? "ON · 3 contracts per signal" : "OFF"}\nEvery Tick: ${everyTickEnabled ? `ON · up to 7 opportunities per run · ${Math.max(1, Math.min(10, adaptiveRunAllowance))} runs allowed (maximum 10)` : "OFF"}${recoverySummary}\nStarting stake reserve: ${requiredStartBalance.toFixed(2)} ${currentAccount.currency}\n\nNo confirmation will be requested for each trade.`;
     if (!window.confirm(confirmation)) return;
 
     sessionIdRef.current = "";
@@ -989,6 +1017,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       oppositeSideConsecutiveCount: 0,
       entryContext: null,
       targetProfit: parsedTarget, stopLoss: parsedStop, symbol, burstEnabled, everyTickEnabled, everyTickCycleTicks: 0,
+      everyTickRunAllowance: Math.max(1, Math.min(10, Math.floor(adaptiveRunAllowance || 3))), everyTickRunsCompleted: 0, everyTickCycleHadLoss: false,
       recoveryEnabled, recoveryLossLimitPercent, recoveryTarget,
     };
     burstRemainingRef.current = burstEnabled ? 3 : 0;
@@ -1134,26 +1163,40 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       // Each incoming tick consumes one opportunity. Busy requests are not queued.
       if (config.everyTickCycleTicks >= EVERY_TICK_MAX_OPPORTUNITIES) {
         if (openTradesRef.current.size === 0 && !pendingBuyRef.current && !autoTradeInFlightRef.current && everyTickProposalsRef.current.size === 0 && everyTickRowsRef.current.size === 0 && everyTickBuysRef.current.size === 0) {
+          const completedRuns = config.everyTickRunsCompleted + 1;
+          const cycleHadLoss = config.everyTickCycleHadLoss;
+          const previousAllowance = config.everyTickRunAllowance;
+          // Reassess before every remaining run. The allowance may decrease, never
+          // increase beyond the amount selected when this market session began.
+          const reassessedAllowance = Math.max(1, Math.min(10, Math.floor(adaptiveRunAllowance || 3)));
+          config.everyTickRunAllowance = Math.min(previousAllowance, reassessedAllowance);
+          config.everyTickRunsCompleted = completedRuns;
+          config.everyTickCycleHadLoss = false;
           void recordStrategyEvent(
             "every_tick_cycle_completed",
-            "Seven tick opportunities completed and all pending/open contracts settled.",
+            `Seven tick opportunities completed and all contracts settled. Run ${completedRuns}/${config.everyTickRunAllowance}.`,
             config.strategySide,
-            { opportunities: config.everyTickCycleTicks, settled_contracts_in_cycle: "see linked trading_contracts for this session" },
+            { opportunities: config.everyTickCycleTicks, completed_runs: completedRuns, initial_run_allowance: previousAllowance, reassessed_run_allowance: config.everyTickRunAllowance, cycle_had_loss: cycleHadLoss, settled_contracts_in_cycle: "see linked trading_contracts for this session" },
           );
           config.strategyEntryTriggered = false;
           config.everyTickCycleTicks = 0;
           config.entryContext = null;
           setEveryTickProgress(0);
+          if (completedRuns >= config.everyTickRunAllowance) {
+            setExecutionMessage(`Adaptive market allowance reached: ${completedRuns}/${config.everyTickRunAllowance} runs completed. All contracts are settled; this market session is stopping.`);
+            void finishAutomaticRun(`Adaptive market run allowance reached (${completedRuns}/${config.everyTickRunAllowance}). The market will be reassessed before a new session.`, "completed");
+            return;
+          }
           if (strategyEntrySignal === config.strategySide) {
             config.entryContext = strategyEntryContext;
             entrySignalSnapshotRef.current = currentTickSnapshotRef.current;
             config.strategyEntryTriggered = true;
             config.everyTickCycleTicks = 1;
             setEveryTickProgress(1);
-            setExecutionMessage(`Previous 7-tick cycle settled. Fresh ${strategyEntryContext?.triggerRunLength ?? "3/4"}-opposite entry confirmed; new Every Tick cycle started · 1/7.`);
+            setExecutionMessage(`Run ${completedRuns + 1}/${config.everyTickRunAllowance}: fresh ${strategyEntryContext?.triggerRunLength ?? "3/4"}-opposite entry confirmed · 1/7 opportunities.`);
             requestAutomaticProposalRef.current(config.strategySide, config.currentStake);
           } else {
-            setExecutionMessage("7-tick cycle complete and all contracts settled. Waiting for a fresh valid opposite-parity entry.");
+            setExecutionMessage(`Run ${completedRuns}/${config.everyTickRunAllowance} complete. ${cycleHadLoss ? "A loss occurred, so the market pattern was reassessed and the remaining allowance was not increased." : "The market pattern was reassessed;"} waiting for a fresh valid entry.`);
           }
         }
         return;
@@ -1179,7 +1222,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     if (config.everyTickEnabled) {
       config.everyTickCycleTicks = 1;
       setEveryTickProgress(1);
-      setExecutionMessage(`Entry confirmed. EVERY TICK cycle started · 1/7 · ${config.strategySide === "DIGITEVEN" ? "EVEN" : "ODD"}.`);
+      setExecutionMessage(`Entry confirmed. EVERY TICK run ${config.everyTickRunsCompleted + 1}/${config.everyTickRunAllowance} started · 1/7 · ${config.strategySide === "DIGITEVEN" ? "EVEN" : "ODD"}.`);
     } else {
       setExecutionMessage(`Entry confirmed. Starting continuous ${config.strategySide === "DIGITEVEN" ? "EVEN" : "ODD"} trading.`);
     }
@@ -1281,6 +1324,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
           burstRemainingRef.current = 0;
           await finishAutomaticRun(config.recoveryEnabled && recoveryLedgerRef.current.status !== "clear" ? "Configured stop-loss reached. SEMA ended this market session; outstanding recovery debt remains saved for a later eligible market." : "Stop loss reached (" + sessionProfitRef.current.toFixed(2) + " " + (selectedAccountRef.current?.currency ?? "") + ").", "stopped");
         } else if (status === "lost") {
+          if (config.everyTickEnabled) config.everyTickCycleHadLoss = true;
           consecutiveLossesRef.current += 1;
           config.currentStake = config.secondStake;
           if (consecutiveLossesRef.current >= config.maxConsecutiveLosses) {
