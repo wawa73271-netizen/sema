@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { calculateExpectedValue, classifyOppositeStreak, classifyShortTermDominance, detectExactParityEntry, summarizeHistoricalPerformance, summarizeParityWindow } from "../lib/even-odd-intelligence.ts";
+import { calculateExpectedValue, classifyOppositeStreak, confirmsExtremeImbalance, classifyShortTermDominance, detectExactParityEntry, summarizeHistoricalPerformance, summarizeParityWindow } from "../lib/even-odd-intelligence.ts";
 
 const digits = (values) => values.map((digit) => ({ digit }));
 const plan = (side, triggerRunLength, strength) => ({ side, triggerRunLength, strength });
@@ -9,6 +9,8 @@ assert.equal(detectExactParityEntry(digits([1, 3, 2]), plan("EVEN", 3, "strong")
 assert.deepEqual(detectExactParityEntry(digits([1, 3, 2]), plan("EVEN", 2, "very_strong")), { side: "DIGITEVEN", oppositeRunLength: 2 });
 assert.equal(detectExactParityEntry(digits([1, 3, 2]), plan("ODD", 2, "very_strong")), null);
 assert.equal(detectExactParityEntry(digits([1, 3, 5, 7, 9, 2]), plan("EVEN", 2, "very_strong")), null);
+assert.deepEqual(detectExactParityEntry(digits([1, 3, 5, 2]), plan("EVEN", 4, "moderate")), { side: "DIGITEVEN", oppositeRunLength: 3 }, "three opposite ticks remain valid when four is the cautious threshold");
+assert.deepEqual(detectExactParityEntry(digits([1, 3, 5, 7, 2]), plan("EVEN", 3, "strong")), { side: "DIGITEVEN", oppositeRunLength: 4 }, "four opposite ticks remain valid when three is the normal threshold");
 
 const window = (even, odd, momentum) => ({ sampleSize: even + odd, evenCount: even, oddCount: odd, evenPercent: even / (even + odd) * 100, oddPercent: odd / (even + odd) * 100, evenMomentumPoints: null, momentum });
 assert.deepEqual(classifyShortTermDominance(window(200, 0, "EVEN"), window(70, 30, "EVEN"), window(35, 15, "EVEN"), window(21, 9, "EVEN"), window(42, 18, "EVEN")), { side: "EVEN", triggerRunLength: 2, strength: "very_strong" });
@@ -26,13 +28,17 @@ assert.equal(classifyShortTermDominance(
   window(120, 80, "EVEN"), window(40, 60, "ODD"), window(20, 30, "ODD"),
   window(18, 12, "EVEN"), window(24, 36, "ODD"),
 ), null);
-assert.equal(classifyShortTermDominance(
+assert.deepEqual(classifyShortTermDominance(
   window(120, 80, "EVEN"), window(60, 40, "EVEN"), window(30, 20, "EVEN"),
-  window(18, 12, "EVEN"), window(29, 30, "NEUTRAL"),
-), null, "incomplete timing windows must not authorize entry");
+  window(18, 12, "EVEN"), window(30, 30, "NEUTRAL"),
+), { side: "EVEN", triggerRunLength: 3, strength: "strong" }, "neutral short timing windows must not veto aligned 200/100/50 dominance");
 
-assert.deepEqual([0, 3, 4, 6, 7, 12].map(classifyOppositeStreak), ["normal", "normal", "warning", "warning", "shift", "shift"]);
+assert.deepEqual([0, 3, 4, 6, 7, 12].map(classifyOppositeStreak), ["normal", "normal", "warning", "warning", "warning", "warning"]);
 assert.throws(() => classifyOppositeStreak(-1));
+assert.equal(confirmsExtremeImbalance({ oppositeRunLength: 7, oldSide: "ODD", momentum200: "EVEN", momentum100: "EVEN", momentum50: "EVEN", parityTrend: "DIGITEVEN" }), true);
+assert.equal(confirmsExtremeImbalance({ oppositeRunLength: 7, oldSide: "ODD", momentum200: "ODD", momentum100: "EVEN", momentum50: "EVEN", parityTrend: "DIGITEVEN" }), true, "two aligned momentum windows including 50 ticks confirm despite one conflicting window");
+assert.equal(confirmsExtremeImbalance({ oppositeRunLength: 6, oldSide: "ODD", momentum200: "EVEN", momentum100: "EVEN", momentum50: "EVEN", parityTrend: "DIGITEVEN" }), false, "a streak shorter than seven cannot shift direction");
+assert.equal(confirmsExtremeImbalance({ oppositeRunLength: 7, oldSide: "ODD", momentum200: "EVEN", momentum100: "EVEN", momentum50: "EVEN", parityTrend: "NEUTRAL" }), false, "neutral parity trend cannot confirm a shift");
 
 const ticks = Array.from({ length: 50 }, (_, index) => ({ digit: index < 25 ? 1 : 2 }));
 const summary = summarizeParityWindow(ticks, 50);

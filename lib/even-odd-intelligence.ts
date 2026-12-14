@@ -3,9 +3,7 @@ export type Parity = "EVEN" | "ODD" | "NEUTRAL";
 export type ParityEntrySignal = { side: "DIGITEVEN" | "DIGITODD"; oppositeRunLength: 2 | 3 | 4 };
 export type DominanceEntryPlan = { side: "EVEN" | "ODD"; triggerRunLength: 2 | 3 | 4; strength: "very_strong" | "strong" | "moderate" };
 
-/** Uses 200/100/50 ticks for stable dominance and 30/50/60 ticks for entry timing.
- * The 200-tick window has the greatest weight; shorter windows cannot establish
- * dominance on their own. */
+/** Uses 200/100/50 ticks for stable dominance. Short timing windows provide context but do not veto the longer-window signal. */
 export function classifyShortTermDominance(
   recent200: ParityWindowSummary,
   recent100: ParityWindowSummary,
@@ -29,34 +27,23 @@ export function classifyShortTermDominance(
     (side === "EVEN" ? window.oddPercent! > window.evenPercent! : window.evenPercent! > window.oddPercent!);
   const longSupport = [recent100, recent50].filter(leads).length;
   const longConflict = [recent100, recent50].filter(opposes).length;
-  const timingWindows = [recent30, recent50, recent60];
-  const timingSupport = timingWindows.filter(leads).length;
-  const timingConflict = timingWindows.filter(opposes).length;
-  const momentumSupport = [recent200, recent100, recent50].filter((window) => window.momentum === side).length;
+  const longMomentumSupport = [recent100, recent50].filter((window) => window.momentum === side).length;
 
-  // 2-tick entry is reserved for unusually consistent evidence across both
-  // the longer dominance windows and all three entry-timing windows.
   if (!nearBalanced && leads(recent100) && leads(recent50) && recent200.evenPercent !== null &&
       (side === "EVEN" ? recent200.evenPercent : recent200.oddPercent)! >= 70 &&
-      timingSupport === 3 && momentumSupport >= 2 && longConflict === 0) {
+      longMomentumSupport === 2 && longConflict === 0) {
     return { side, triggerRunLength: 2, strength: "very_strong" };
   }
-  // 3-tick entry requires both longer windows to support the 200-tick leader,
-  // plus at least two of the three entry windows.
-  if (leads(recent100) && longSupport === 2 && timingSupport === 3 &&
-      timingConflict === 0 && momentumSupport >= 2) {
+  if (longSupport === 2 && longConflict === 0 && longMomentumSupport === 2) {
     return { side, triggerRunLength: 3, strength: "strong" };
   }
-  // 4-tick entry is the cautious option: the 200-tick leader must retain
-  // support from at least one longer window and two timing windows.
-  if (longSupport >= 1 && longConflict === 0 && timingSupport >= 2 &&
-      timingConflict <= 1 && momentumSupport >= 1) {
+  if (longSupport >= 1 && longConflict === 0 && longMomentumSupport >= 1) {
     return { side, triggerRunLength: 4, strength: "moderate" };
   }
   return null;
 }
 
-/** The standard trigger is 3 or 4 opposite bits; 2 is allowed only when dominance gates agree. Five or more rejects. */
+/** Accepts exactly 2 (exceptional), 3, or 4 opposite ticks. Five or more is always rejected. */
 export function detectExactParityEntry(
   ticks: ReadonlyArray<{ digit: number }>,
   dominancePlan: DominanceEntryPlan | null,
@@ -72,8 +59,11 @@ export function detectExactParityEntry(
     if (!Number.isInteger(digit) || digit < 0 || digit > 9 || digit % 2 !== oppositeParity) break;
     oppositeRunLength += 1;
   }
+  if (oppositeRunLength < 2 || oppositeRunLength > 4) return null;
   const entrySide = currentParity === 0 ? "EVEN" : "ODD";
-  if (!dominancePlan || dominancePlan.side !== entrySide || oppositeRunLength !== dominancePlan.triggerRunLength) return null;
+  if (!dominancePlan || dominancePlan.side !== entrySide) return null;
+  if (oppositeRunLength === 2 && dominancePlan.triggerRunLength !== 2) return null;
+  if (oppositeRunLength >= 3 && dominancePlan.triggerRunLength === 2) return null;
   return { side: currentParity === 0 ? "DIGITEVEN" : "DIGITODD", oppositeRunLength: oppositeRunLength as 2 | 3 | 4 };
 }
 
@@ -90,17 +80,30 @@ export type ParityWindowSummary = {
 export type ParityTrend = "DIGITEVEN" | "DIGITODD" | "NEUTRAL";
 export type OppositeStreakState = "normal" | "warning" | "shift";
 
-/** Shared thresholds for the active-side reversal guard. */
 export function classifyOppositeStreak(consecutiveOppositeDigits: number): OppositeStreakState {
   if (!Number.isSafeInteger(consecutiveOppositeDigits) || consecutiveOppositeDigits < 0) {
     throw new Error("Opposite streak length must be a non-negative integer.");
   }
-  if (consecutiveOppositeDigits >= 7) return "shift";
   if (consecutiveOppositeDigits >= 4) return "warning";
   return "normal";
 }
 
-/** Enable the optional 2-digit entry only when every agreed dominance gate agrees. */
+export function confirmsExtremeImbalance(input: {
+  oppositeRunLength: number;
+  oldSide: "EVEN" | "ODD";
+  momentum200: Parity;
+  momentum100: Parity;
+  momentum50: Parity;
+  parityTrend: "DIGITEVEN" | "DIGITODD" | "NEUTRAL";
+}): boolean {
+  if (!Number.isSafeInteger(input.oppositeRunLength) || input.oppositeRunLength < 7) return false;
+  const oppositeSide = input.oldSide === "EVEN" ? "ODD" : "EVEN";
+  const momentumVotes = [input.momentum200, input.momentum100, input.momentum50]
+    .filter((momentum) => momentum === oppositeSide).length;
+  const trendMatches = input.parityTrend === (oppositeSide === "EVEN" ? "DIGITEVEN" : "DIGITODD");
+  return momentumVotes >= 2 && input.momentum50 === oppositeSide && trendMatches;
+}
+
 export function detectDominanceEntrySide(
   recent10: ParityWindowSummary,
   recent50: ParityWindowSummary,
@@ -117,7 +120,6 @@ export function detectDominanceEntrySide(
   return percentageLead ? momentum : null;
 }
 
-/** Momentum is descriptive for normal entries; only the optional 2-bit entry uses the dominance gate. */
 export function summarizeParityWindow(
   ticks: ReadonlyArray<{ digit: number }>,
   windowSize: number,
@@ -138,7 +140,6 @@ export function summarizeParityWindow(
 
 export type ExpectedValue = { expectedProfit: number; breakEvenWinProbability: number };
 
-/** totalPayout is the full return on a win, including returned stake. */
 export function calculateExpectedValue(stake: number, totalPayout: number, winProbability: number): ExpectedValue {
   if (!Number.isFinite(stake) || stake <= 0) throw new Error("Stake must be positive.");
   if (!Number.isFinite(totalPayout) || totalPayout <= 0) throw new Error("Total payout must be positive.");
@@ -148,7 +149,6 @@ export function calculateExpectedValue(stake: number, totalPayout: number, winPr
 
 export type HistoricalOutcome = { profit: number; won: boolean; buyPrice?: number | null; payout?: number | null };
 
-/** Outcomes must be supplied oldest-first so drawdown and losing streak are chronological. */
 export function summarizeHistoricalPerformance(outcomes: ReadonlyArray<HistoricalOutcome>) {
   const wins = outcomes.filter((item) => item.won);
   const losses = outcomes.filter((item) => !item.won);

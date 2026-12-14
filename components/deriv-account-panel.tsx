@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { createClient as createSupabaseClient } from "@/lib/supabase/client";
-import { classifyOppositeStreak } from "@/lib/even-odd-intelligence";
+import { classifyOppositeStreak, confirmsExtremeImbalance } from "@/lib/even-odd-intelligence";
 import { applyRecoverySettlement, calculateRecoveryStake, canPlaceRecoveryExposure, createRecoveryLedger, type RecoveryLedger } from "@/lib/recovery-strategy";
 import { BuyAttemptGuard, buildDigitProposal, buildOpenContractSubscription, buildProposalBuy, parseAvailableDigitContracts, supportsContractDuration, type AvailableDigitContracts, type DigitContractType } from "@/lib/deriv-trading";
 
@@ -23,7 +23,10 @@ export type MarketContextSnapshot = {
   evenPercent: number | null; oddPercent: number | null; strongEven: number; strongOdd: number;
   strongDigits: number[]; digitCounts: Array<{ digit: number; count: number }>;
   greenDigit: number | null; blueDigit: number | null;
-  momentum50: string; evenPercent50: number | null; oddPercent50: number | null;
+  momentum200: string; momentum100: string; momentum50: string;
+  evenPercent200: number | null; oddPercent200: number | null;
+  evenPercent100: number | null; oddPercent100: number | null;
+  evenPercent50: number | null; oddPercent50: number | null;
   momentum10: string; evenPercent10: number | null; oddPercent10: number | null; parityTrend: string;
 };
 type TickDiagnosticSnapshot = LiveTickSnapshot;
@@ -1105,7 +1108,15 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
 
     const oppositeRunState = classifyOppositeStreak(oppositeRun);
 
-    if (oppositeRunState === "shift") {
+    const reversalConfirmed = oppositeRun >= 7 && confirmsExtremeImbalance({
+      oppositeRunLength: oppositeRun,
+      oldSide: oldLabel,
+      momentum200: marketContext.momentum200 as "EVEN" | "ODD" | "NEUTRAL",
+      momentum100: marketContext.momentum100 as "EVEN" | "ODD" | "NEUTRAL",
+      momentum50: marketContext.momentum50 as "EVEN" | "ODD" | "NEUTRAL",
+      parityTrend: marketContext.parityTrend as "DIGITEVEN" | "DIGITODD" | "NEUTRAL",
+    });
+    if (reversalConfirmed) {
       config.strategySide = oppositeSide;
       config.side = oppositeSide;
       config.oppositeSideConsecutiveCount = 0;
@@ -1117,11 +1128,11 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       setEveryTickProgress(0);
       void recordStrategyEvent(
         "direction_shift_confirmed",
-        `Seven or more consecutive ${oppositeLabel} digits detected. Preferred direction changed from ${oldLabel} to ${oppositeLabel}; waiting for a fresh entry.`,
+        `A ${oppositeRun}-tick opposite streak was confirmed by 200/100/50-tick momentum and the rolling parity trend. Direction changed from ${oldLabel} to ${oppositeLabel}; waiting for a fresh entry.`,
         oppositeSide,
-        { previous_side: oldSide, new_side: oppositeSide, opposite_consecutive_digits: oppositeRun, momentum_10: marketContext.momentum10, momentum_50: marketContext.momentum50, parity_trend: marketContext.parityTrend, even_percent_50: marketContext.evenPercent50, odd_percent_50: marketContext.oddPercent50, existing_contracts_unchanged: true },
+        { previous_side: oldSide, new_side: oppositeSide, opposite_consecutive_digits: oppositeRun, momentum_200: marketContext.momentum200, momentum_100: marketContext.momentum100, momentum_50: marketContext.momentum50, parity_trend: marketContext.parityTrend, even_percent_200: marketContext.evenPercent200, odd_percent_200: marketContext.oddPercent200, even_percent_100: marketContext.evenPercent100, odd_percent_100: marketContext.oddPercent100, even_percent_50: marketContext.evenPercent50, odd_percent_50: marketContext.oddPercent50, candle_confirmation: "not_available_from_tick_feed", existing_contracts_unchanged: true },
       );
-      setExecutionMessage(`DIRECTION SHIFT: ${oppositeRun}+ consecutive ${oppositeLabel}. Preferred side is now ${oppositeLabel}. Waiting for a fresh entry pattern.`);
+      setExecutionMessage(`DIRECTION SHIFT CONFIRMED: ${oppositeRun}+ opposite ticks and momentum reversal. Preferred side is now ${oppositeLabel}; waiting for a fresh entry pattern.`);
       return;
     }
 
@@ -1136,7 +1147,9 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
           { locked_side: oldSide, opposite_side: oppositeSide, opposite_consecutive_digits: oppositeRun, momentum_10: marketContext.momentum10, momentum_50: marketContext.momentum50 },
         );
       }
-      setExecutionMessage(`DIRECTION WARNING: ${oppositeRun} consecutive ${oppositeLabel}. New ${oldLabel} purchases paused; monitoring until the streak breaks or reaches 7.`);
+      setExecutionMessage(oppositeRun >= 7
+        ? `EXTREME IMBALANCE: ${oppositeRun} consecutive ${oppositeLabel}. New ${oldLabel} purchases remain paused while 200/100/50 momentum and parity trend are checked; streak length alone cannot switch direction.`
+        : `DIRECTION WARNING: ${oppositeRun} consecutive ${oppositeLabel}. New ${oldLabel} purchases paused; monitoring until the streak breaks or reversal evidence confirms.`);
       return;
     }
 
