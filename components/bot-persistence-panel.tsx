@@ -147,7 +147,7 @@ export function BotPersistencePanel({ derivAccountId, currency, disabled, stake,
         <div><p className="text-xs text-slate-500">Recovery status</p><p className="mt-1 text-sm font-semibold">{recoveryRecord?.status === "paused" ? "Safety paused" : recoveryRecord?.status === "pending" ? "Recovery pending" : "No outstanding debt"}</p></div>
         <div><p className="text-xs text-slate-500">Last market</p><p className="mt-1 truncate text-sm font-semibold">{recoveryRecord?.last_market_symbol ?? "—"}</p></div>
       </div>
-      <p className="mt-2 text-xs text-slate-500">{derivAccountId ? "Recovery figures are scoped to the connected Deriv account and currency." : "Connect a Deriv account to view its recovery ledger."}</p>
+      <p className="mt-2 text-xs text-slate-500">{derivAccountId ? "Recovery figures are scoped to the connected Deriv account and currency. Sequential recovery uses the actual quoted net payout rate and caps recovery stakes at 2× the configured base stake; Every Tick mode retains its configured per-tick stake." : "Connect a Deriv account to view its recovery ledger."}</p>
     </div>
     <div className="mt-5 grid gap-3 md:grid-cols-[1fr_1fr_auto] md:items-end">
       <label className="flex flex-col gap-2 text-xs text-[var(--muted)]">BOT NAME
