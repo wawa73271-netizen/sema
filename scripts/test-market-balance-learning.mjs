@@ -1,0 +1,12 @@
+import assert from "node:assert/strict";
+import { summarizeShortTermParity } from "../lib/market-balance-learning.ts";
+const ticks = (even, odd) => [...Array.from({length:even},()=>({digit:2})), ...Array.from({length:odd},()=>({digit:1}))];
+const balanced = summarizeShortTermParity(ticks(5,5), ticks(25,25));
+assert.equal(balanced.evenPercent, 50); assert.equal(balanced.oddPercent, 50); assert.equal(balanced.score, 1);
+const threeAndThree = summarizeShortTermParity(ticks(3,3), ticks(25,25));
+assert.equal(threeAndThree.evenCount, 3); assert.equal(threeAndThree.oddCount, 3); assert.equal(threeAndThree.score, 1);
+assert.equal(summarizeShortTermParity(ticks(8,2), ticks(25,25)).score, 0.6);
+assert.equal(summarizeShortTermParity(ticks(5,5), ticks(40,10)).score, 0.7);
+const insufficient = summarizeShortTermParity(ticks(3,2), ticks(3,2));
+assert.equal(insufficient.sampleSize, 5); assert.equal(insufficient.score, 0);
+console.log("Short-term market balance learning tests passed.");
