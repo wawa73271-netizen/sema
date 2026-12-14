@@ -561,6 +561,14 @@ export default function Home() {
                 {(contractFamily === "rise_fall" ? [1, 5, 10] : [1, 2, 3, 5, 10, 15, 20, 30, 50, 100]).map((ticks) => <option key={ticks} value={String(ticks)}>{ticks}</option>)}
               </select>
             </div>
+            <div className="rounded-lg border border-[var(--border)] p-3">
+              <div className="flex items-center justify-between gap-3"><label htmlFor="sound-notifications" className="text-sm font-semibold">Sound notifications</label><input id="sound-notifications" type="checkbox" role="switch" checked={soundEnabled} onChange={(event) => { prepareSound(); setSoundEnabled(event.target.checked); }} disabled={botRunning} aria-label="Enable sound notifications" /></div>
+              <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={profitSoundEnabled} onChange={(event) => setProfitSoundEnabled(event.target.checked)} disabled={!soundEnabled || botRunning} /> Profit sound</label>
+                <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={lossSoundEnabled} onChange={(event) => setLossSoundEnabled(event.target.checked)} disabled={!soundEnabled || botRunning} /> Loss sound</label>
+              </div>
+              <p className="mt-2 text-xs text-[var(--muted)]">Plays once after a confirmed settlement. Sound settings are saved with the bot configuration and never affect trading.</p>
+            </div>
             {contractFamily === "even_odd" && <div className="bot-row">
               <label htmlFor="even-odd-every-tick">EVERY TICK:</label>
               <div className="flex items-center gap-3">
@@ -643,6 +651,7 @@ export default function Home() {
               runCommand={runCommand}
               onRunStateChange={setBotRunning}
               onRecoveryStateChange={setRecoveryMarketLock}
+              onSettlement={handleSettlementSound}
               onExecutionUiStateChange={updateExecutionUi}
               onConnectionStatusChange={setDerivConnectionStatus}
               onLoginStateChange={setIsLoggedIn}
