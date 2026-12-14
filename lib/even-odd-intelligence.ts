@@ -3,11 +3,10 @@ export type Parity = "EVEN" | "ODD" | "NEUTRAL";
 export type ParityEntrySignal = { side: "DIGITEVEN" | "DIGITODD"; oppositeRunLength: 2 | 3 | 4 };
 export type DominanceEntryPlan = { side: "EVEN" | "ODD"; triggerRunLength: 2 | 3 | 4; strength: "very_strong" | "strong" | "moderate" };
 
-/** Uses only the established 200/100/50-tick dominance windows.
- * 200 ticks sets direction; 100/50 must agree on parity balance.
- * Momentum disagreement blocks entry, while neutral momentum may use
- * the cautious 4-opposite-tick trigger. 30/60 and 5/10/20 windows do not
- * gate authorization, avoiding extra waiting and noisy vetoes.
+/** Uses 200 ticks as the direction anchor and 100/50 as graded evidence.
+ * A single short-window disagreement must not veto a valid 3/4-tick pattern.
+ * Only jointly opposing balance AND momentum in both short windows blocks entry.
+ * 30/60 and 5/10/20 windows never gate authorization.
  */
 export function classifyShortTermDominance(
   recent200: ParityWindowSummary,
@@ -28,25 +27,30 @@ export function classifyShortTermDominance(
 
   const leads = (window: ParityWindowSummary) =>
     side === "EVEN" ? window.evenPercent! > window.oddPercent! : window.oddPercent! > window.evenPercent!;
-  const momentumSupports = (window: ParityWindowSummary) => window.momentum === side;
-  const momentumConflicts = (window: ParityWindowSummary) =>
+  const opposes = (window: ParityWindowSummary) =>
+    side === "EVEN" ? window.oddPercent! > window.evenPercent! : window.evenPercent! > window.oddPercent!;
+  const supportsMomentum = (window: ParityWindowSummary) => window.momentum === side;
+  const opposesMomentum = (window: ParityWindowSummary) =>
     window.momentum !== "NEUTRAL" && window.momentum !== side;
 
-  if (!leads(recent100) || !leads(recent50)) return null;
-  if (momentumConflicts(recent100) || momentumConflicts(recent50)) return null;
+  const shortWindows = [recent100, recent50];
+  const jointlyOpposing = shortWindows.filter((window) => opposes(window) && opposesMomentum(window)).length;
+  if (jointlyOpposing === 2) return null;
 
-  const supportCount = [recent100, recent50].filter(momentumSupports).length;
-  if (supportCount === 2) {
+  const bothSupport = shortWindows.every((window) => leads(window) && supportsMomentum(window));
+  if (bothSupport) {
     if (!nearBalanced && recent200.evenPercent !== null &&
         (side === "EVEN" ? recent200.evenPercent : recent200.oddPercent)! >= 70) {
       return { side, triggerRunLength: 2, strength: "very_strong" };
     }
     return { side, triggerRunLength: 3, strength: "strong" };
   }
-  if (supportCount === 1) return { side, triggerRunLength: 4, strength: "moderate" };
-  return null;
-}
 
+  // Keep the established entry pattern available when evidence is mixed,
+  // neutral, or only one short window briefly disagrees. The 4-tick trigger
+  // is the cautious fallback; the exact tick-pattern detector still applies.
+  return { side, triggerRunLength: 4, strength: "moderate" };
+}
 /** Accepts exactly 2 (exceptional), 3, or 4 opposite ticks. Five or more is always rejected. */
 export function detectExactParityEntry(
   ticks: ReadonlyArray<{ digit: number }>,
