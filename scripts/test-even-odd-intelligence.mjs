@@ -18,7 +18,7 @@ assert.deepEqual(classifyShortTermDominance(window(200, 0, "EVEN"), window(70, 3
 assert.deepEqual(classifyShortTermDominance(window(120, 80, "EVEN"), window(60, 40, "EVEN"), window(30, 20, "EVEN"), window(18, 12, "EVEN"), window(36, 24, "EVEN")), { side: "EVEN", triggerRunLength: 3, strength: "strong" });
 assert.deepEqual(classifyShortTermDominance(window(120, 80, "EVEN"), window(60, 40, "EVEN"), window(30, 20, "NEUTRAL"), window(15, 15, "NEUTRAL"), window(36, 24, "EVEN")), { side: "EVEN", triggerRunLength: 4, strength: "moderate" });
 assert.equal(classifyShortTermDominance(window(120, 80, "EVEN"), window(40, 60, "ODD"), window(20, 30, "ODD"), window(12, 18, "ODD"), window(24, 36, "ODD")), null);
-assert.equal(classifyShortTermDominance(window(80, 120, "ODD"), window(50, 50, "NEUTRAL"), window(25, 25, "NEUTRAL"), window(15, 15, "NEUTRAL"), window(30, 30, "NEUTRAL")), null);
+assert.deepEqual(classifyShortTermDominance(window(80, 120, "ODD"), window(50, 50, "NEUTRAL"), window(25, 25, "NEUTRAL"), window(15, 15, "NEUTRAL"), window(30, 30, "NEUTRAL")), { side: "ODD", triggerRunLength: 4, strength: "moderate" }, "neutral short windows must not suppress a valid 4-tick setup");
 
 
 
@@ -35,10 +35,14 @@ assert.deepEqual(classifyShortTermDominance(
   window(120, 80, "EVEN"), window(60, 40, "EVEN"), window(30, 20, "NEUTRAL"),
   window(18, 12, "ODD"), window(30, 30, "NEUTRAL"),
 ), { side: "EVEN", triggerRunLength: 4, strength: "moderate" }, "neutral 50-tick momentum uses cautious 4-tick trigger");
-assert.equal(classifyShortTermDominance(
+assert.deepEqual(classifyShortTermDominance(
   window(120, 80, "EVEN"), window(40, 60, "ODD"), window(30, 20, "EVEN"),
   window(18, 12, "EVEN"), window(30, 30, "EVEN"),
-), null, "conflicting 100-tick balance blocks entry");
+), { side: "EVEN", triggerRunLength: 4, strength: "moderate" }, "one conflicting window must use the cautious trigger, not veto entry");
+assert.equal(classifyShortTermDominance(
+  window(120, 80, "EVEN"), window(40, 60, "ODD"), window(20, 30, "ODD"),
+  window(18, 12, "ODD"), window(24, 36, "ODD"),
+), null, "both short windows jointly opposing balance and momentum still block entry");
 
 assert.deepEqual([0, 3, 4, 6, 7, 12].map(classifyOppositeStreak), ["normal", "normal", "warning", "warning", "warning", "warning"]);
 assert.throws(() => classifyOppositeStreak(-1));
