@@ -2,58 +2,164 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { DERIV_PUBLIC_WS, normalizeMarkets, normalizeTick, type TickPoint, type VolatilityMarket } from "@/lib/deriv";
-import { summarizeShortTermParity } from "@/lib/market-balance-learning";
 
+type Side = "EVEN" | "ODD";
+type DigitFrequency = { digit: number; count: number; percent: number };
 export type VolatilityScanResult = {
-  market: VolatilityMarket; observedTicks: number; score: number; eligible: boolean;
-  evenPercent: number | null; oddPercent: number | null;
-  shortEvenPercent: number | null; shortOddPercent: number | null; shortBalanceScore: number | null;
-  momentum50: "EVEN" | "ODD" | "NEUTRAL"; momentum10: "EVEN" | "ODD" | "NEUTRAL";
-  entryPatterns: number; shortEntryPatterns: number; status: "COLLECTING" | "READY";
+  market: VolatilityMarket;
+  observedTicks: number;
+  score: number;
+  eligible: boolean;
+  evenPercent: number | null;
+  oddPercent: number | null;
+  greenDigit: number | null;
+  blueDigit: number | null;
+  greenSide: Side | null;
+  blueSide: Side | null;
+  strongEvenDigits: number[];
+  strongOddDigits: number[];
+  strongEvenCount: number;
+  strongOddCount: number;
+  tickIntervalMeanMs: number | null;
+  tickIntervalCv: number | null;
+  tickSpeedScore: number | null;
+  distributionStabilityScore: number | null;
+  dominanceConsistencyScore: number | null;
+  concentrationScore: number | null;
+  parityStabilityScore: number | null;
+  digitTurnoverScore: number | null;
+  runBehaviourScore: number | null;
+  dataQualityScore: number | null;
+  status: "COLLECTING" | "READY";
+  sampleHistory: number;
 };
 
-function momentum(ticks: TickPoint[]): "EVEN" | "ODD" | "NEUTRAL" {
-  if (ticks.length < 10) return "NEUTRAL";
-  const half = Math.floor(ticks.length / 2);
-  const rate = (items: TickPoint[]) => items.filter((tick) => tick.digit % 2 === 0).length / items.length;
-  const delta = rate(ticks.slice(half)) - rate(ticks.slice(0, half));
-  return delta >= 0.08 ? "EVEN" : delta <= -0.08 ? "ODD" : "NEUTRAL";
+const clamp = (value: number, min = 0, max = 1) => Math.max(min, Math.min(max, value));
+const parity = (digit: number): Side => digit % 2 === 0 ? "EVEN" : "ODD";
+
+function frequencies(ticks: TickPoint[]): DigitFrequency[] {
+  const counts = Array.from({ length: 10 }, (_, digit) => ({ digit, count: 0, percent: 0 }));
+  for (const tick of ticks) counts[tick.digit].count += 1;
+  return counts.map((item) => ({ ...item, percent: ticks.length ? item.count / ticks.length * 100 : 0 }));
 }
 
-function countEntryPatterns(ticks: TickPoint[]): number {
-  let count = 0;
-  for (let index = 3; index < ticks.length; index += 1) {
-    const parity = ticks[index].digit % 2;
-    let run = 0;
-    for (let cursor = index - 1; cursor >= 0 && ticks[cursor].digit % 2 !== parity; cursor -= 1) run += 1;
-    if (run === 3 || run === 4) count += 1;
-  }
-  return count;
+function parityShare(ticks: TickPoint[]): number {
+  return ticks.length ? ticks.filter((tick) => tick.digit % 2 === 0).length / ticks.length * 100 : 50;
 }
 
 function scoreMarket(market: VolatilityMarket, ticks: TickPoint[]): VolatilityScanResult {
   const sample = ticks.slice(-1000);
-  const even = sample.filter((tick) => tick.digit % 2 === 0).length;
-  const odd = sample.length - even;
-  const recent50 = sample.slice(-50);
-  const recent10 = sample.slice(-10);
-  const momentum50 = momentum(recent50);
-  const momentum10 = momentum(recent10);
-  const entryPatterns = countEntryPatterns(sample);
-  const shortEntryPatterns = countEntryPatterns(recent50);
-  const shortBalance = summarizeShortTermParity(recent10, recent50);
   const ready = sample.length >= 1000;
-  const momentumAgreement = momentum50 !== "NEUTRAL" && momentum50 === momentum10 ? 1 : momentum50 === "NEUTRAL" || momentum10 === "NEUTRAL" ? 0.5 : 0;
-  // Short 10/50-tick parity balance drives the balance score; 1,000 ticks is context/readiness only.
-  const patternScore = Math.min(1, shortEntryPatterns / 3);
-  const score = ready ? Math.round((shortBalance.score * 30 + momentumAgreement * 30 + patternScore * 40) * 10) / 10 : 0;
+  const stats = frequencies(sample);
+  const ranked = [...stats].sort((a, b) => b.count - a.count || a.digit - b.digit);
+  const green = ready ? ranked[0] : null;
+  const blue = ready ? ranked[1] : null;
+  const strong = stats.filter((item) => item.percent >= 10);
+  const strongEvenDigits = strong.filter((item) => item.digit % 2 === 0).map((item) => item.digit);
+  const strongOddDigits = strong.filter((item) => item.digit % 2 === 1).map((item) => item.digit);
+
+  // 1) Strong-digit balance and Green/Blue alignment: 20 points.
+  const strongDifference = strongEvenDigits.length - strongOddDigits.length;
+  const strongDistribution = clamp(0.5 + strongDifference / 8);
+  const greenBlueAlignment = green && blue
+    ? (parity(green.digit) === parity(blue.digit) ? 1 : 0.55)
+    : 0;
+  const strongAlignmentScore = ready ? (strongDistribution * 0.65 + greenBlueAlignment * 0.35) * 20 : 0;
+
+  // 2) Tick-speed consistency: 15 points. Use timestamp intervals, not digit outcomes.
+  const intervals = sample.slice(1).map((tick, index) => (tick.epoch - sample[index].epoch) * 1000)
+    .filter((interval) => Number.isFinite(interval) && interval > 0);
+  const meanInterval = intervals.length ? intervals.reduce((sum, value) => sum + value, 0) / intervals.length : null;
+  const variance = meanInterval !== null && intervals.length
+    ? intervals.reduce((sum, value) => sum + (value - meanInterval) ** 2, 0) / intervals.length
+    : null;
+  const intervalCv = meanInterval && variance !== null ? Math.sqrt(variance) / meanInterval : null;
+  const tickSpeedScore = intervalCv !== null ? clamp(1 - intervalCv) * 15 : 0;
+
+  // Compare up to four non-overlapping 1,000-tick windows for genuine persistence.
+  const history = ticks.slice(-4000);
+  const windows: TickPoint[][] = [];
+  for (let end = history.length; end >= 1000; end -= 1000) windows.push(history.slice(end - 1000, end));
+  const historyStats = windows.map((window) => frequencies(window));
+  const historyEvenShares = windows.map(parityShare);
+  const historyGreens = historyStats.map((items) => [...items].sort((a, b) => b.count - a.count || a.digit - b.digit)[0]?.digit);
+  const historyBlues = historyStats.map((items) => [...items].sort((a, b) => b.count - a.count || a.digit - b.digit)[1]?.digit);
+
+  // 3) Digit-distribution stability: 15 points.
+  const leadingDigitRetention = historyGreens.length > 1
+    ? historyGreens.slice(1).filter((digit) => digit === historyGreens[0]).length / (historyGreens.length - 1)
+    : 0.5;
+  const distributionRange = historyStats.length > 1
+    ? Math.max(...historyStats.map((items) => Math.max(...items.map((item) => item.percent))))
+      - Math.min(...historyStats.map((items) => Math.max(...items.map((item) => item.percent))))
+    : 20;
+  const distributionStabilityScore = (leadingDigitRetention * 0.5 + clamp(1 - distributionRange / 15) * 0.5) * 15;
+
+  // 4) Dominance consistency across 200/100/50 tick windows: 10 points.
+  const last = sample;
+  const windowsBySize = [last.slice(-200), last.slice(-100), last.slice(-50)];
+  const shares = windowsBySize.map(parityShare);
+  const dominantSides = shares.map((share) => share === 50 ? "NEUTRAL" : share > 50 ? "EVEN" : "ODD");
+  const nonNeutral = dominantSides.filter((side) => side !== "NEUTRAL");
+  const dominanceConsistencyScore = ready
+    ? (nonNeutral.length === 0 ? 5 : nonNeutral.length / 3 * (nonNeutral.every((side) => side === nonNeutral[0]) ? 10 : 4))
+    : 0;
+
+  // 5) Leading-digit concentration: 10 points; strength is descriptive, not a forecast.
+  const concentrationScore = ready ? clamp((Number(green?.percent ?? 0) + Number(blue?.percent ?? 0) - 20) / 15) * 10 : 0;
+
+  // 6) Even/odd percentage stability across the available 1,000-tick samples: 10 points.
+  const parityRange = historyEvenShares.length > 1 ? Math.max(...historyEvenShares) - Math.min(...historyEvenShares) : 25;
+  const parityStabilityScore = clamp(1 - parityRange / 25) * 10;
+
+  // 7) Digit turnover: 10 points, based on how often Green/Blue identities persist.
+  const blueRetention = historyBlues.length > 1
+    ? historyBlues.slice(1).filter((digit) => digit === historyBlues[0]).length / (historyBlues.length - 1)
+    : 0.5;
+  const digitTurnoverScore = (leadingDigitRetention * 0.5 + blueRetention * 0.5) * 10;
+
+  // 8) Natural consecutive-parity run behaviour: 5 points for a measurable, non-pathological mix.
+  const runLengths: number[] = [];
+  for (let index = 0; index < sample.length;) {
+    let end = index + 1;
+    while (end < sample.length && sample[end].digit % 2 === sample[index].digit % 2) end += 1;
+    runLengths.push(end - index);
+    index = end;
+  }
+  const meanRun = runLengths.length ? runLengths.reduce((sum, value) => sum + value, 0) / runLengths.length : 0;
+  const runBehaviourScore = ready ? clamp(1 - Math.abs(meanRun - 2) / 6) * 5 : 0;
+
+  // 9) Tick data quality: 5 points. Reject non-monotonic/duplicate records.
+  let ordered = 0;
+  let duplicate = 0;
+  for (let index = 1; index < sample.length; index += 1) {
+    if (sample[index].epoch < sample[index - 1].epoch) ordered += 1;
+    if (sample[index].epoch === sample[index - 1].epoch && sample[index].quote === sample[index - 1].quote) duplicate += 1;
+  }
+  const dataQualityScore = ready ? clamp(1 - (ordered + duplicate) / Math.max(1, sample.length - 1)) * 5 : 0;
+
+  const score = ready ? Math.round((strongAlignmentScore + tickSpeedScore + distributionStabilityScore
+    + dominanceConsistencyScore + concentrationScore + parityStabilityScore + digitTurnoverScore
+    + runBehaviourScore + dataQualityScore) * 10) / 10 : 0;
+  const qualityPass = ready && dataQualityScore >= 4.5;
+  const even = sample.filter((tick) => tick.digit % 2 === 0).length;
   return {
-    market, observedTicks: sample.length, score, eligible: ready && entryPatterns > 0,
+    market, observedTicks: sample.length, score, eligible: qualityPass,
     evenPercent: ready ? even / sample.length * 100 : null,
-    oddPercent: ready ? odd / sample.length * 100 : null,
-    shortEvenPercent: shortBalance.evenPercent, shortOddPercent: shortBalance.oddPercent,
-    shortBalanceScore: shortBalance.sampleSize >= 10 ? Math.round(shortBalance.score * 1000) / 10 : null,
-    momentum50, momentum10, entryPatterns, shortEntryPatterns, status: ready ? "READY" : "COLLECTING",
+    oddPercent: ready ? (sample.length - even) / sample.length * 100 : null,
+    greenDigit: green?.digit ?? null, blueDigit: blue?.digit ?? null,
+    greenSide: green ? parity(green.digit) : null, blueSide: blue ? parity(blue.digit) : null,
+    strongEvenDigits, strongOddDigits, strongEvenCount: strongEvenDigits.length, strongOddCount: strongOddDigits.length,
+    tickIntervalMeanMs: meanInterval, tickIntervalCv: intervalCv,
+    tickSpeedScore: ready ? Math.round(tickSpeedScore * 10) / 10 : null,
+    distributionStabilityScore: ready ? Math.round(distributionStabilityScore * 10) / 10 : null,
+    dominanceConsistencyScore: ready ? Math.round(dominanceConsistencyScore * 10) / 10 : null,
+    concentrationScore: ready ? Math.round(concentrationScore * 10) / 10 : null,
+    parityStabilityScore: ready ? Math.round(parityStabilityScore * 10) / 10 : null,
+    digitTurnoverScore: ready ? Math.round(digitTurnoverScore * 10) / 10 : null,
+    runBehaviourScore: ready ? Math.round(runBehaviourScore * 10) / 10 : null,
+    dataQualityScore: ready ? Math.round(dataQualityScore * 10) / 10 : null,
+    status: ready ? "READY" : "COLLECTING", sampleHistory: windows.length,
   };
 }
 
@@ -92,16 +198,17 @@ export function useVolatilityScanner(enabled: boolean) {
         }
         const msgType = String(message.msg_type ?? "");
         if (msgType === "active_symbols" || message.active_symbols || (message.data as Record<string, unknown> | undefined)?.active_symbols) {
-          const found = normalizeMarkets(message).filter((item) => /1s\)/i.test(item.name) || /^1HZ/i.test(item.symbol)).slice(0, 8);
+          const found = normalizeMarkets(message);
           setMarkets(found);
           marketLookup.clear();
           for (const market of found) {
             marketLookup.set(market.symbol, market);
             const id = reqId++;
             requestMarkets.set(id, market);
-            current.send(JSON.stringify({ ticks_history: market.symbol, count: 1000, end: "latest", style: "ticks", subscribe: 1, req_id: id }));
+            current.send(JSON.stringify({ ticks_history: market.symbol, count: 4000, end: "latest", style: "ticks", subscribe: 1, req_id: id }));
           }
-          if (!found.length) setError("No supported 1-second Volatility markets were returned by Deriv.");
+          if (!found.length) setError("Deriv returned no Volatility markets for scanning.");
+          else setError("");
           return;
         }
         const id = Number(message.req_id);
@@ -110,7 +217,8 @@ export function useVolatilityScanner(enabled: boolean) {
           const history = message.history as { prices?: unknown[]; times?: unknown[] } | undefined;
           const prices = history?.prices ?? [];
           const times = history?.times ?? [];
-          const initial = prices.map((price, index) => normalizeTick(price, times[index], Number(message.pip_size ?? market.pipSize))).filter((tick): tick is TickPoint => tick !== null).slice(-1000);
+          const initial = prices.map((price, index) => normalizeTick(price, times[index], Number(message.pip_size ?? market.pipSize)))
+            .filter((tick): tick is TickPoint => tick !== null).slice(-4000);
           setTicksBySymbol((currentTicks) => ({ ...currentTicks, [market.symbol]: initial }));
           requestMarkets.delete(id);
           return;
@@ -120,10 +228,15 @@ export function useVolatilityScanner(enabled: boolean) {
           const echoed = message.echo_req as { ticks?: string; ticks_history?: string } | undefined;
           const symbol = String(tick.symbol ?? echoed?.ticks ?? echoed?.ticks_history ?? "");
           if (!symbol) return;
-          const target = marketLookup.get(symbol) ?? requestMarkets.get(id);
+          const target = marketLookup.get(symbol) ?? market;
           if (!target) return;
           const normalized = normalizeTick(tick.quote, tick.epoch, Number(tick.pip_size ?? target.pipSize));
-          if (normalized) setTicksBySymbol((currentTicks) => ({ ...currentTicks, [symbol]: [...(currentTicks[symbol] ?? []), normalized].slice(-1000) }));
+          if (normalized) setTicksBySymbol((currentTicks) => {
+            const previous = currentTicks[symbol] ?? [];
+            const last = previous[previous.length - 1];
+            if (last && last.epoch === normalized.epoch && last.quote === normalized.quote) return currentTicks;
+            return { ...currentTicks, [symbol]: [...previous, normalized].slice(-4000) };
+          });
         }
       };
       current.onerror = () => { if (!closed && socket === current) setError("Volatility scanner connection interrupted."); };
@@ -144,7 +257,7 @@ export function useVolatilityScanner(enabled: boolean) {
   }, [enabled]);
 
   const results = useMemo(() => markets.map((market) => scoreMarket(market, ticksBySymbol[market.symbol] ?? []))
-    .sort((a, b) => b.score - a.score), [markets, ticksBySymbol]);
+    .sort((a, b) => Number(b.eligible) - Number(a.eligible) || b.score - a.score), [markets, ticksBySymbol]);
   const bestMarket = results.find((item) => item.eligible) ?? null;
   return { results, bestMarket, connection, error };
 }
