@@ -76,7 +76,6 @@ export function detectExactParityEntry(
   // Both 3 and 4 are valid standard triggers. A 2-tick trigger is allowed
   // only when the dominance classifier explicitly grants the exceptional plan.
   if (oppositeRunLength === 2 && dominancePlan.triggerRunLength !== 2) return null;
-  if (oppositeRunLength === 3 && dominancePlan.triggerRunLength === 4) return null;
   if (oppositeRunLength === 4 && dominancePlan.triggerRunLength === 2) return null;
   return { side: currentParity === 0 ? "DIGITEVEN" : "DIGITODD", oppositeRunLength: oppositeRunLength as 2 | 3 | 4 };
 }
