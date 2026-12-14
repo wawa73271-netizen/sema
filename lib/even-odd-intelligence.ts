@@ -1,12 +1,13 @@
 export type Parity = "EVEN" | "ODD" | "NEUTRAL";
 
-export type ParityEntrySignal = { side: "DIGITEVEN" | "DIGITODD"; oppositeRunLength: 3 | 4 };
+export type ParityEntrySignal = { side: "DIGITEVEN" | "DIGITODD"; oppositeRunLength: 2 | 3 | 4 };
 
 /** The strategy's immutable trigger: 3 or 4 consecutive opposite bits,
  * immediately followed by a bit in the locked direction. Five or more rejects.
  */
 export function detectExactParityEntry(
   ticks: ReadonlyArray<{ digit: number }>,
+  earlyEntrySide: "EVEN" | "ODD" | null = null,
 ): ParityEntrySignal | null {
   if (ticks.length < 4) return null;
   const currentDigit = ticks[ticks.length - 1]?.digit;
@@ -19,8 +20,9 @@ export function detectExactParityEntry(
     if (!Number.isInteger(digit) || digit < 0 || digit > 9 || digit % 2 !== oppositeParity) break;
     oppositeRunLength += 1;
   }
-  if (oppositeRunLength !== 3 && oppositeRunLength !== 4) return null;
-  return { side: currentParity === 0 ? "DIGITEVEN" : "DIGITODD", oppositeRunLength };
+  const entrySide = currentParity === 0 ? "EVEN" : "ODD";
+  if (oppositeRunLength !== 3 && oppositeRunLength !== 4 && !(oppositeRunLength === 2 && earlyEntrySide === entrySide)) return null;
+  return { side: currentParity === 0 ? "DIGITEVEN" : "DIGITODD", oppositeRunLength: oppositeRunLength as 2 | 3 | 4 };
 }
 
 export type ParityWindowSummary = {
