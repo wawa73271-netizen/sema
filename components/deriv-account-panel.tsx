@@ -1328,7 +1328,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
         if (autoPausedRef.current) setExecutionMessage("Trade " + status + ". Automation is paused.");
         else if (autoRunningRef.current && config.everyTickEnabled) {
           if (config.everyTickCycleTicks >= config.everyTickRunBuyLimit && openTradesRef.current.size === 0 && !pendingBuyRef.current && !autoTradeInFlightRef.current && everyTickProposalsRef.current.size === 0 && everyTickRowsRef.current.size === 0 && everyTickBuysRef.current.size === 0) {
-            setExecutionMessage("All contracts in this 7-tick cycle have settled. Waiting for a fresh valid entry.");
+            setExecutionMessage("All purchases in this run have settled. Waiting for a fresh valid entry.");
           }
         } else if (autoRunningRef.current && openTradesRef.current.size === 0 && burstRemainingRef.current === 0 && !pendingBuyRef.current && !autoTradeInFlightRef.current) {
           const nextSide = config.mode === "strategy" ? config.strategySide : config.side;
@@ -2047,7 +2047,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     <div className="mt-4 rounded-lg border border-amber-400/25 bg-[var(--panel-soft)] p-4">
       <div>
         <h4 className="text-sm font-semibold">Trade</h4>
-        <p className="mt-1 text-xs text-[var(--muted)]">{autoRunning ? (autoPaused ? "Bot paused · open contracts will still be monitored." : autoConfigRef.current?.everyTickEnabled ? `EVERY TICK · ${everyTickProgress}/7 opportunities this cycle.` : autoConfigRef.current?.burstEnabled ? "Bot is running · up to 3 contracts per burst." : "Bot is running · one trade at a time.") : activeContractId ? "Automation stopped · monitoring open contracts." : "Ready for the next trade."}</p>
+        <p className="mt-1 text-xs text-[var(--muted)]">{autoRunning ? (autoPaused ? "Bot paused · open contracts will still be monitored." : autoConfigRef.current?.everyTickEnabled ? `EVERY TICK · ${everyTickProgress}/${autoConfigRef.current?.everyTickRunBuyLimit ?? 3} purchases this run.` : autoConfigRef.current?.burstEnabled ? "Bot is running · up to 3 contracts per burst." : "Bot is running · one trade at a time.") : activeContractId ? "Automation stopped · monitoring open contracts." : "Ready for the next trade."}</p>
       </div>
       <div className="mt-3 flex items-center gap-3">
         {!autoRunning ? (
@@ -2088,7 +2088,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
         </button>
       </div>
       {activeContractId && <p className="mt-3 text-xs text-emerald-200">Trade in progress. Waiting for the result.</p>}
-      {autoRunning && autoConfigRef.current?.everyTickEnabled && <p className="mt-2 text-xs font-semibold text-sky-300">EVERY TICK cycle: {everyTickProgress}/7 · request safety ceiling: 60/80 per rolling minute</p>}
+      {autoRunning && autoConfigRef.current?.everyTickEnabled && <p className="mt-2 text-xs font-semibold text-sky-300">EVERY TICK run: {everyTickProgress}/{autoConfigRef.current?.everyTickRunBuyLimit ?? 3} purchases · request safety ceiling: 60/80 per rolling minute</p>}
       {executionMessage && <p role="status" className="mt-3 text-xs text-[var(--muted)]">{executionMessage}</p>}
       {executionBusy && (executionMessage.toLowerCase().includes("unclear") || executionMessage.toLowerCase().includes("uncertain") || executionMessage.toLowerCase().includes("blocked")) &&
         <button onClick={() => void reconcileUncertainBuy()} className="mt-2 text-xs text-amber-200 underline">Check trade status</button>}
