@@ -103,7 +103,7 @@ export function calculateRecoveryStake(
     Math.max(0, ledger.recoveryTarget - ledger.recoveryProfit);
   const calculated = requiredRecoveryProfit > 0 ? requiredRecoveryProfit / netPayoutRate : currentStake;
   const stake = Math.max(minimumStake, currentStake, Math.ceil((calculated - 1e-10) * 100) / 100);
-  const maximumStake = Math.max(baseStake, currentStake, baseStake * maxStakeMultiplier);
+  const maximumStake = baseStake * maxStakeMultiplier;
   if (!Number.isFinite(stake) || stake > maximumStake + 1e-8) return null;
   return { stake, netPayoutRate, requiredRecoveryProfit };
 }
