@@ -79,3 +79,31 @@ export function canPlaceRecoveryExposure(
   const limit = current.lossLimitAmount ?? recoveryLossLimit(current.referenceBalance ?? referenceBalance, lossLimitPercent);
   return current.outstandingLoss + nextAndCommittedExposure <= limit + 1e-8;
 }
+
+export type RecoveryStakeQuote = {
+  stake: number;
+  netPayoutRate: number;
+  requiredRecoveryProfit: number;
+};
+
+export function calculateRecoveryStake(
+  ledger: RecoveryLedger,
+  askPrice: number,
+  payout: number,
+  baseStake: number,
+  currentStake: number,
+  maxStakeMultiplier = 2,
+  minimumStake = 0.35,
+): RecoveryStakeQuote | null {
+  if (!Number.isFinite(askPrice) || askPrice <= 0 || !Number.isFinite(payout) || payout <= askPrice ||
+      !Number.isFinite(baseStake) || baseStake < minimumStake || !Number.isFinite(currentStake) ||
+      currentStake < minimumStake || !Number.isFinite(maxStakeMultiplier) || maxStakeMultiplier < 1) return null;
+  const netPayoutRate = (payout - askPrice) / askPrice;
+  const requiredRecoveryProfit = Math.max(0, ledger.outstandingLoss) +
+    Math.max(0, ledger.recoveryTarget - ledger.recoveryProfit);
+  const calculated = requiredRecoveryProfit > 0 ? requiredRecoveryProfit / netPayoutRate : currentStake;
+  const stake = Math.max(minimumStake, currentStake, Math.ceil((calculated - 1e-10) * 100) / 100);
+  const maximumStake = Math.max(baseStake, currentStake, baseStake * maxStakeMultiplier);
+  if (!Number.isFinite(stake) || stake > maximumStake + 1e-8) return null;
+  return { stake, netPayoutRate, requiredRecoveryProfit };
+}
