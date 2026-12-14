@@ -20,4 +20,13 @@ ledger = createRecoveryLedger(0.05);
 result = applyRecoverySettlement(ledger, -1, 10, 10);
 assert.equal(result.safetyLimitReached, true);
 assert.equal(result.ledger.status, "paused");
+const settledOpenContract = applyRecoverySettlement(result.ledger, 0.60, 10, 10);
+assert.equal(settledOpenContract.safetyLimitReached, false);
+assert.equal(settledOpenContract.ledger.status, "pending");
+assert.equal(settledOpenContract.ledger.outstandingLoss, 0.40);
+
+ledger = createRecoveryLedger(0);
+result = applyRecoverySettlement(ledger, -0.35, 10, 10);
+result = applyRecoverySettlement(result.ledger, 0.35, 10, 10);
+assert.equal(result.recovered, true, "zero target completes when the loss alone is recovered");
 console.log("Recovery strategy tests passed.");
