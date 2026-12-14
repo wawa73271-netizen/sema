@@ -61,6 +61,7 @@ type Props = {
   strategyMarketContextRef: { current: MarketContextSnapshot };
   runCommand: RunCommand | null;
   onRunStateChange: (running: boolean) => void;
+  onRecoveryStateChange: (state: { status: "clear" | "pending" | "paused"; outstandingLoss: number; symbol: string | null }) => void;
   onExecutionUiStateChange: (state: ExecutionUiState) => void;
   onConnectionStatusChange: (status: ConnectionStatus) => void;
   onLoginStateChange: (loggedIn: boolean) => void;
@@ -73,7 +74,7 @@ function accountTypeLabel(accountType: string): "Demo" | "Real" {
   return accountType.toLowerCase().includes("real") ? "Real" : "Demo";
 }
 
-export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses, targetProfit, stopLoss, durationTicks, mode, burstEnabled, everyTickEnabled, recoveryEnabled, recoveryLossLimitPercent, recoveryTarget, tradeSide, strategyDirection, strategyEntrySignal, strategyTickEpoch, strategyTickSequence, strategyLatestDigit, strategyEntryContext, strategyTickSnapshotRef, strategyMarketContextRef, runCommand, onRunStateChange, onExecutionUiStateChange, onConnectionStatusChange, onLoginStateChange, onChooseAccountRequired, onLoginError, onBalanceChange }: Props) {
+export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses, targetProfit, stopLoss, durationTicks, mode, burstEnabled, everyTickEnabled, recoveryEnabled, recoveryLossLimitPercent, recoveryTarget, tradeSide, strategyDirection, strategyEntrySignal, strategyTickEpoch, strategyTickSequence, strategyLatestDigit, strategyEntryContext, strategyTickSnapshotRef, strategyMarketContextRef, runCommand, onRunStateChange, onRecoveryStateChange, onExecutionUiStateChange, onConnectionStatusChange, onLoginStateChange, onChooseAccountRequired, onLoginError, onBalanceChange }: Props) {
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [accountId, setAccountId] = useState("");
   const derivAppIdRef = useRef("");
@@ -813,6 +814,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
         last_market_symbol: settings.symbol, last_stop_reason: result.safetyLimitReached ? "Account recovery loss safety limit reached" : null, updated_at: new Date().toISOString(),
       }, { onConflict: "user_id,deriv_account_id,currency" });
       if (error) throw error;
+      onRecoveryStateChange({ status: result.ledger.status, outstandingLoss: result.ledger.outstandingLoss, symbol: result.ledger.status === "clear" ? null : settings.symbol });
       return result;
     });
     recoveryPersistRef.current = operation.then(() => undefined, () => undefined);
@@ -998,6 +1000,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     sessionProfitRef.current = 0;
     recoveryLedgerRef.current = loadedRecoveryLedger;
     recoveryRunConfigRef.current = recoveryEnabled ? { enabled: true, lossLimitPercent: recoveryLossLimitPercent, recoveryTarget, referenceBalance: loadedRecoveryLedger.referenceBalance ?? balanceRef.current ?? currentAccount.balance ?? 0, symbol } : null;
+    onRecoveryStateChange({ status: recoveryEnabled ? loadedRecoveryLedger.status : "clear", outstandingLoss: recoveryEnabled ? loadedRecoveryLedger.outstandingLoss : 0, symbol: recoveryEnabled && loadedRecoveryLedger.status !== "clear" ? symbol : null });
     autoPausedRef.current = false;
     setAutoPaused(false);
     setHasStartedRun(true);
