@@ -12,16 +12,18 @@ type SessionRow = {
   id: string; underlying_symbol: string; operating_mode: Mode; status: string;
   started_at: string | null; ended_at: string | null; currency: string | null;
 };
-type Props = { disabled: boolean; stake: string; setStake: (value: string) => void; stake2: string; setStake2: (value: string) => void; maxConsecutiveLosses: string; setMaxConsecutiveLosses: (value: string) => void; candleInterval: string; setCandleInterval: (value: string) => void; targetProfit: string; setTargetProfit: (value: string) => void; stopLoss: string; setStopLoss: (value: string) => void; durationTicks: string; setDurationTicks: (value: string) => void; contractType: "DIGITEVEN" | "DIGITODD"; setContractType: (value: "DIGITEVEN" | "DIGITODD") => void; symbol: string; setSymbol: (value: string) => void; mode: Mode; setMode: (value: Mode) => void; recoveryEnabled: boolean; setRecoveryEnabled: (value: boolean) => void; recoveryLossLimitPercent: string; setRecoveryLossLimitPercent: (value: string) => void; recoveryTarget: string; setRecoveryTarget: (value: string) => void };
+type RecoveryRow = { outstanding_loss: number; recovery_profit: number; recovery_target: number; status: "clear" | "pending" | "paused"; last_market_symbol: string | null; updated_at: string };
+type Props = { derivAccountId: string | null; currency: string | null; disabled: boolean; stake: string; setStake: (value: string) => void; stake2: string; setStake2: (value: string) => void; maxConsecutiveLosses: string; setMaxConsecutiveLosses: (value: string) => void; candleInterval: string; setCandleInterval: (value: string) => void; targetProfit: string; setTargetProfit: (value: string) => void; stopLoss: string; setStopLoss: (value: string) => void; durationTicks: string; setDurationTicks: (value: string) => void; contractType: "DIGITEVEN" | "DIGITODD"; setContractType: (value: "DIGITEVEN" | "DIGITODD") => void; symbol: string; setSymbol: (value: string) => void; mode: Mode; setMode: (value: Mode) => void; recoveryEnabled: boolean; setRecoveryEnabled: (value: boolean) => void; recoveryLossLimitPercent: string; setRecoveryLossLimitPercent: (value: string) => void; recoveryTarget: string; setRecoveryTarget: (value: string) => void };
 
 function formatDate(value: string | null) {
   return value ? new Date(value).toLocaleString() : "Not started";
 }
 
-export function BotPersistencePanel({ disabled, stake, setStake, stake2, setStake2, maxConsecutiveLosses, setMaxConsecutiveLosses, candleInterval, setCandleInterval, targetProfit, setTargetProfit, stopLoss, setStopLoss, durationTicks, setDurationTicks, contractType, setContractType, symbol, setSymbol, mode, setMode, recoveryEnabled, setRecoveryEnabled, recoveryLossLimitPercent, setRecoveryLossLimitPercent, recoveryTarget, setRecoveryTarget }: Props) {
+export function BotPersistencePanel({ derivAccountId, currency, disabled, stake, setStake, stake2, setStake2, maxConsecutiveLosses, setMaxConsecutiveLosses, candleInterval, setCandleInterval, targetProfit, setTargetProfit, stopLoss, setStopLoss, durationTicks, setDurationTicks, contractType, setContractType, symbol, setSymbol, mode, setMode, recoveryEnabled, setRecoveryEnabled, recoveryLossLimitPercent, setRecoveryLossLimitPercent, recoveryTarget, setRecoveryTarget }: Props) {
   const [userId, setUserId] = useState<string | null>(null);
   const [configs, setConfigs] = useState<SavedConfig[]>([]);
   const [sessions, setSessions] = useState<SessionRow[]>([]);
+  const [recoveryRecord, setRecoveryRecord] = useState<RecoveryRow | null>(null);
   const [selectedConfigId, setSelectedConfigId] = useState("");
   const [configName, setConfigName] = useState("My Even/Odd bot");
   const [loading, setLoading] = useState(true);
@@ -36,25 +38,28 @@ export function BotPersistencePanel({ disabled, stake, setStake, stake2, setStak
       const { data: { user }, error: userError } = await supabase.auth.getUser();
       if (userError) throw userError;
       if (!user) {
-        setUserId(null); setConfigs([]); setSessions([]);
+        setUserId(null); setConfigs([]); setSessions([]); setRecoveryRecord(null);
         setMessage("Login to save your bot and view your history.");
         return;
       }
       setUserId(user.id);
-      const [configResult, sessionResult] = await Promise.all([
+      const [configResult, sessionResult, recoveryResult] = await Promise.all([
         supabase.from("bot_configs").select("id,name,underlying_symbol,contract_type,stake,currency,operating_mode,strategy_confirmation_trigger,duration,strategy_settings,updated_at").order("updated_at", { ascending: false }).limit(20),
         supabase.from("bot_sessions").select("id,underlying_symbol,operating_mode,status,started_at,ended_at,currency").order("created_at", { ascending: false }).limit(8),
+        derivAccountId && currency ? supabase.from("recovery_accounts").select("outstanding_loss,recovery_profit,recovery_target,status,last_market_symbol,updated_at").eq("user_id", user.id).eq("deriv_account_id", derivAccountId).eq("currency", currency).maybeSingle() : Promise.resolve({ data: null, error: null }),
       ]);
       if (configResult.error) throw configResult.error;
       if (sessionResult.error) throw sessionResult.error;
+      if (recoveryResult.error) throw recoveryResult.error;
       setConfigs((configResult.data ?? []) as SavedConfig[]);
       setSessions((sessionResult.data ?? []) as SessionRow[]);
+      setRecoveryRecord(recoveryResult.data as RecoveryRow | null);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Could not load your saved data.");
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [derivAccountId, currency]);
 
   useEffect(() => {
     void refresh();
@@ -137,6 +142,12 @@ export function BotPersistencePanel({ disabled, stake, setStake, stake2, setStak
         </label>
       </div>
       <p className="mt-2 text-xs text-slate-600">Default safety limit: 10% of the balance when the first recovery loss occurs. This is independent of the optional Target Profit and Stop Loss fields. Reaching it pauses recovery and blocks further automated purchases.</p>
+      <div className="mt-3 grid gap-2 rounded-lg border border-emerald-200 bg-white p-3 sm:grid-cols-3">
+        <div><p className="text-xs text-slate-500">Outstanding recovery debt</p><p className="mt-1 text-lg font-semibold tabular-nums">{recoveryRecord ? `${Number(recoveryRecord.outstanding_loss).toFixed(2)} ${currency ?? ""}` : `0.00 ${currency ?? ""}`}</p></div>
+        <div><p className="text-xs text-slate-500">Recovery status</p><p className="mt-1 text-sm font-semibold">{recoveryRecord?.status === "paused" ? "Safety paused" : recoveryRecord?.status === "pending" ? "Recovery pending" : "No outstanding debt"}</p></div>
+        <div><p className="text-xs text-slate-500">Last market</p><p className="mt-1 truncate text-sm font-semibold">{recoveryRecord?.last_market_symbol ?? "—"}</p></div>
+      </div>
+      <p className="mt-2 text-xs text-slate-500">{derivAccountId ? "Recovery figures are scoped to the connected Deriv account and currency." : "Connect a Deriv account to view its recovery ledger."}</p>
     </div>
     <div className="mt-5 grid gap-3 md:grid-cols-[1fr_1fr_auto] md:items-end">
       <label className="flex flex-col gap-2 text-xs text-[var(--muted)]">BOT NAME
