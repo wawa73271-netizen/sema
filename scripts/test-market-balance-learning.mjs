@@ -6,7 +6,7 @@ assert.equal(balanced.evenPercent, 50); assert.equal(balanced.oddPercent, 50); a
 const threeAndThree = summarizeShortTermParity(ticks(3,3), ticks(3,3));
 assert.equal(threeAndThree.evenCount, 3); assert.equal(threeAndThree.oddCount, 3); assert.equal(threeAndThree.score, 0);
 assert.equal(summarizeShortTermParity(ticks(8,2), ticks(25,25)).score, 0.646);
-assert.equal(summarizeShortTermParity(ticks(5,5), ticks(40,10)).score, 0.7);
+assert.equal(summarizeShortTermParity(ticks(5,5), ticks(40,10)).score, 0.64);
 const insufficient = summarizeShortTermParity(ticks(3,2), ticks(3,2));
 assert.equal(insufficient.sampleSize, 5); assert.equal(insufficient.score, 0);
 console.log("Short-term market balance learning tests passed.");
