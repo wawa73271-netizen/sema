@@ -13,13 +13,13 @@ type SessionRow = {
   started_at: string | null; ended_at: string | null; currency: string | null;
 };
 type RecoveryRow = { outstanding_loss: number; recovery_profit: number; recovery_target: number; status: "clear" | "pending" | "paused"; last_market_symbol: string | null; updated_at: string };
-type Props = { derivAccountId: string | null; currency: string | null; onRecoveryStateChange: (state: { status: "clear" | "pending" | "paused"; outstandingLoss: number; symbol: string | null }) => void; disabled: boolean; stake: string; setStake: (value: string) => void; stake2: string; setStake2: (value: string) => void; maxConsecutiveLosses: string; setMaxConsecutiveLosses: (value: string) => void; candleInterval: string; setCandleInterval: (value: string) => void; targetProfit: string; setTargetProfit: (value: string) => void; stopLoss: string; setStopLoss: (value: string) => void; durationTicks: string; setDurationTicks: (value: string) => void; contractType: "DIGITEVEN" | "DIGITODD"; setContractType: (value: "DIGITEVEN" | "DIGITODD") => void; symbol: string; setSymbol: (value: string) => void; mode: Mode; setMode: (value: Mode) => void; recoveryEnabled: boolean; setRecoveryEnabled: (value: boolean) => void; recoveryLossLimitPercent: string; setRecoveryLossLimitPercent: (value: string) => void; recoveryTarget: string; setRecoveryTarget: (value: string) => void };
+type Props = { derivAccountId: string | null; currency: string | null; onRecoveryStateChange: (state: { status: "clear" | "pending" | "paused"; outstandingLoss: number; symbol: string | null }) => void; onRecoverySummaryChange: (targetRemaining: number | null) => void; disabled: boolean; stake: string; setStake: (value: string) => void; stake2: string; setStake2: (value: string) => void; maxConsecutiveLosses: string; setMaxConsecutiveLosses: (value: string) => void; candleInterval: string; setCandleInterval: (value: string) => void; targetProfit: string; setTargetProfit: (value: string) => void; stopLoss: string; setStopLoss: (value: string) => void; durationTicks: string; setDurationTicks: (value: string) => void; contractType: "DIGITEVEN" | "DIGITODD"; setContractType: (value: "DIGITEVEN" | "DIGITODD") => void; symbol: string; setSymbol: (value: string) => void; mode: Mode; setMode: (value: Mode) => void; recoveryEnabled: boolean; setRecoveryEnabled: (value: boolean) => void; recoveryLossLimitPercent: string; setRecoveryLossLimitPercent: (value: string) => void; recoveryTarget: string; setRecoveryTarget: (value: string) => void; soundEnabled: boolean; setSoundEnabled: (value: boolean) => void; profitSoundEnabled: boolean; setProfitSoundEnabled: (value: boolean) => void; lossSoundEnabled: boolean; setLossSoundEnabled: (value: boolean) => void };
 
 function formatDate(value: string | null) {
   return value ? new Date(value).toLocaleString() : "Not started";
 }
 
-export function BotPersistencePanel({ derivAccountId, currency, onRecoveryStateChange, disabled, stake, setStake, stake2, setStake2, maxConsecutiveLosses, setMaxConsecutiveLosses, candleInterval, setCandleInterval, targetProfit, setTargetProfit, stopLoss, setStopLoss, durationTicks, setDurationTicks, contractType, setContractType, symbol, setSymbol, mode, setMode, recoveryEnabled, setRecoveryEnabled, recoveryLossLimitPercent, setRecoveryLossLimitPercent, recoveryTarget, setRecoveryTarget }: Props) {
+export function BotPersistencePanel({ derivAccountId, currency, onRecoveryStateChange, onRecoverySummaryChange, disabled, stake, setStake, stake2, setStake2, maxConsecutiveLosses, setMaxConsecutiveLosses, candleInterval, setCandleInterval, targetProfit, setTargetProfit, stopLoss, setStopLoss, durationTicks, setDurationTicks, contractType, setContractType, symbol, setSymbol, mode, setMode, recoveryEnabled, setRecoveryEnabled, recoveryLossLimitPercent, setRecoveryLossLimitPercent, recoveryTarget, setRecoveryTarget, soundEnabled, setSoundEnabled, profitSoundEnabled, setProfitSoundEnabled, lossSoundEnabled, setLossSoundEnabled }: Props) {
   const [userId, setUserId] = useState<string | null>(null);
   const [configs, setConfigs] = useState<SavedConfig[]>([]);
   const [sessions, setSessions] = useState<SessionRow[]>([]);
@@ -40,6 +40,7 @@ export function BotPersistencePanel({ derivAccountId, currency, onRecoveryStateC
       if (!user) {
         setUserId(null); setConfigs([]); setSessions([]); setRecoveryRecord(null);
         onRecoveryStateChange({ status: "clear", outstandingLoss: 0, symbol: null });
+        onRecoverySummaryChange(null);
         setMessage("Login to save your bot and view your history.");
         return;
       }
@@ -57,12 +58,13 @@ export function BotPersistencePanel({ derivAccountId, currency, onRecoveryStateC
       const recovery = recoveryResult.data as RecoveryRow | null;
       setRecoveryRecord(recovery);
       onRecoveryStateChange({ status: recovery?.status ?? "clear", outstandingLoss: Number(recovery?.outstanding_loss ?? 0), symbol: recovery?.last_market_symbol ?? null });
+      onRecoverySummaryChange(recovery ? Math.max(0, Number(recovery.recovery_target ?? 0) - Number(recovery.recovery_profit ?? 0)) : null);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Could not load your saved data.");
     } finally {
       setLoading(false);
     }
-  }, [derivAccountId, currency, onRecoveryStateChange]);
+  }, [derivAccountId, currency, onRecoveryStateChange, onRecoverySummaryChange]);
 
   useEffect(() => {
     void refresh();
@@ -101,7 +103,7 @@ export function BotPersistencePanel({ derivAccountId, currency, onRecoveryStateC
           every_tick_max_opportunities: 7, stake_2: parsedStake2, candle_interval: parsedCandleInterval, stake_progression: "stake_1_then_stake_2_reset_on_win",
           max_consecutive_losses: parsedLossLimit, target_profit: targetProfit === "" ? null : Number(targetProfit),
           stop_loss: stopLoss === "" ? null : Number(stopLoss),
-          recovery_strategy: { enabled: recoveryEnabled, loss_limit_percent: parsedRecoveryLimit, recovery_target: parsedRecoveryTarget, debt_persists_across_markets: true, stop_market_on_safety_override: true } },
+          recovery_strategy: { enabled: recoveryEnabled, loss_limit_percent: parsedRecoveryLimit, recovery_target: parsedRecoveryTarget, debt_persists_across_markets: true, stop_market_on_safety_override: true }, sound_notifications: { enabled: soundEnabled, profit: profitSoundEnabled, loss: lossSoundEnabled } },
       });
       if (error) throw error;
       setMessage("Bot saved.");
@@ -122,6 +124,10 @@ export function BotPersistencePanel({ derivAccountId, currency, onRecoveryStateC
     setRecoveryEnabled(recovery.enabled === true);
     setRecoveryLossLimitPercent(recovery.loss_limit_percent == null ? "10" : String(recovery.loss_limit_percent));
     setRecoveryTarget(recovery.recovery_target == null ? "0.05" : String(recovery.recovery_target));
+    const sounds = (settings.sound_notifications ?? {}) as Record<string, unknown>;
+    setSoundEnabled(sounds.enabled === true);
+    setProfitSoundEnabled(sounds.profit !== false);
+    setLossSoundEnabled(sounds.loss !== false);
     setDurationTicks(String(config.duration ?? 1));
     if (config.contract_type) setContractType(config.contract_type);
     setMessage(`Loaded “${config.name}”. Save again to store your changes as a new configuration.`);
