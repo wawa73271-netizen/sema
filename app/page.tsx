@@ -11,7 +11,8 @@ import { RiseFallExecutionPanel } from "@/components/rise-fall-execution-panel";
 import { classifyShortTermDominance, detectExactParityEntry, summarizeParityWindow } from "@/lib/even-odd-intelligence";
 import { EvenOddHistoricalPerformance } from "@/components/even-odd-historical-performance";
 import { useVolatilityScanner } from "@/hooks/use-volatility-scanner";
-import { capBalancedMarketBuyCount, isNearBalancedParity, summarizeShortTermParity } from "@/lib/market-balance-learning";
+import { assessEvenOddStrategyMarket } from "@/lib/even-odd-market-assessment";
+import { capBalancedMarketBuyCount, isNearBalancedParity, recommendMarketBuyCount, summarizeShortTermParity } from "@/lib/market-balance-learning";
 
 type Tab = "analyzer" | "bot-builder" | "rise-fall";
 type Mode = "run" | "strategy";
@@ -119,9 +120,12 @@ export default function Home() {
   const shortTermParityBalance = summarizeShortTermParity(market.ticks.slice(-10), market.ticks.slice(-50));
   const nearBalancedParity = isNearBalancedParity(shortTermParityBalance.score, market.ticks.length >= 50);
   // Select individual purchases for the next Every Tick run, not a number of runs.
-  // General market-quality scores must never control trade size. Until a separately
-  // validated strategy evaluator supplies a run allowance, retain the conservative 3-buy baseline. 
-  const marketRecommendedBuyCount = 3;
+  // Execution allowance is calculated from the selected market by the separate
+  // Even/Odd strategy assessor, never from the general market-quality ranking.
+  const strategyMarketAssessment = useMemo(() => assessEvenOddStrategyMarket(market.ticks), [market.ticks]);
+  const marketRecommendedBuyCount = strategyMarketAssessment.eligible
+    ? recommendMarketBuyCount(strategyMarketAssessment.score, strategyMarketAssessment.eligible)
+    : 3;
   const adaptiveRunBuyLimit = capBalancedMarketBuyCount(marketRecommendedBuyCount, shortTermParityBalance.score, market.ticks.length >= 50);
   const marketChallengeRef = useRef<{ symbol: string; evaluations: number } | null>(null);
   useEffect(() => {
@@ -457,7 +461,7 @@ export default function Home() {
             {contractFamily === "even_odd" && recoveryEnabled && recoveryMarketLock.status === "pending" && recoveryMarketLock.symbol && <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50 p-2 text-xs text-amber-900">Recovery debt originated on: {recoveryMarketLock.symbol}. Outstanding recovery debt: {recoveryMarketLock.outstandingLoss.toFixed(2)} {accountBalance?.currency ?? ""}. The debt remains account-wide; automatic scanning may select another eligible market before the next run.</p>}
             <div className="bot-row"><span>Scanner connection:</span><strong>{backgroundMarketMonitorEnabled ? volatilityScanner.connection : "OFF"}</strong></div>
             <div className="bot-row"><span>Pending run purchase limit:</span><strong>{adaptiveRunBuyLimit} / 10 buys</strong></div>
-            <p className="bot-note">Market-quality ranking is deliberately separate from execution sizing. The pending Every Tick run uses a conservative 3-purchase baseline, capped further by the existing near-balanced safeguard. A general market-quality score cannot increase trade size.</p>
+            <p className="bot-note">Market-quality ranking is separate from execution sizing. The pending Every Tick run allowance is calculated by the selected-market Even/Odd strategy assessor using its existing short-term balance, momentum and entry-pattern assessment; a general market-quality score cannot increase trade size.</p>
             {volatilityScanner.error && <p role="status" className="text-xs text-rose-700">{volatilityScanner.error}</p>}
             {volatilityScanner.bestMarket && <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3">
               <p className="text-xs font-semibold uppercase tracking-wide text-emerald-800">Highest-quality market</p>
