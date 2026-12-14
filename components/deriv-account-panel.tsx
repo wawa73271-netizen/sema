@@ -16,7 +16,6 @@ const STATEMENT_REQ_ID = 9202;
 const OPEN_CONTRACT_REQ_ID = 9203;
 const AUTO_PROPOSAL_REQ_ID = 9301;
 const EVERY_TICK_PROPOSAL_REQ_ID_BASE = 10000;
-const EVERY_TICK_MAX_OPPORTUNITIES = 10;
 export type EntryContext = { triggerRunLength: 2 | 3 | 4; lockedSide: "EVEN" | "ODD"; overallEvenPercent: number | null; overallOddPercent: number | null; strongEven: number; strongOdd: number; greenDigit: number | null; blueDigit: number | null; momentum50: string; evenPercent50: number | null; oddPercent50: number | null; momentum10: string; evenPercent10: number | null; oddPercent10: number | null; parityTrend: string };
 export type LiveTickSnapshot = { sequence: number; epoch: number; digit: number | null; sampledAt: string };
 export type MarketContextSnapshot = {
@@ -1329,7 +1328,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
         }
         if (autoPausedRef.current) setExecutionMessage("Trade " + status + ". Automation is paused.");
         else if (autoRunningRef.current && config.everyTickEnabled) {
-          if (config.everyTickCycleTicks >= EVERY_TICK_MAX_OPPORTUNITIES && openTradesRef.current.size === 0 && !pendingBuyRef.current && !autoTradeInFlightRef.current && everyTickProposalsRef.current.size === 0 && everyTickRowsRef.current.size === 0 && everyTickBuysRef.current.size === 0) {
+          if (config.everyTickCycleTicks >= config.everyTickRunBuyLimit && openTradesRef.current.size === 0 && !pendingBuyRef.current && !autoTradeInFlightRef.current && everyTickProposalsRef.current.size === 0 && everyTickRowsRef.current.size === 0 && everyTickBuysRef.current.size === 0) {
             setExecutionMessage("All contracts in this 7-tick cycle have settled. Waiting for a fresh valid entry.");
           }
         } else if (autoRunningRef.current && openTradesRef.current.size === 0 && burstRemainingRef.current === 0 && !pendingBuyRef.current && !autoTradeInFlightRef.current) {
@@ -1837,7 +1836,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
                     await createSupabaseClient().from("trading_contracts").update({ status: "error", details: { purchase_skipped: activeConfig.everyTickCycleTicks >= activeConfig.everyTickRunBuyLimit ? "The run purchase limit was reached before proposal arrived; stale quote was not purchased." : "Proposal arrived after its tick opportunity; stale quote was not purchased." } }).eq("id", rowId).eq("status", "pending");
                   }
                   autoTradeInFlightRef.current = false;
-                  setExecutionMessage(activeConfig.everyTickCycleTicks >= EVERY_TICK_MAX_OPPORTUNITIES ? "Run purchase limit reached. Late proposal discarded; waiting for settlement." : "Proposal arrived after its tick. Stale quote discarded; waiting for the next tick.");
+                  setExecutionMessage(activeConfig.everyTickCycleTicks >= activeConfig.everyTickRunBuyLimit ? "Run purchase limit reached. Late proposal discarded; waiting for settlement." : "Proposal arrived after its tick. Stale quote discarded; waiting for the next tick.");
                   return;
                 }
                 await submitPurchase(expected.side, quote, expected.stake, true, proposalDiagnostics);
