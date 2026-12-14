@@ -58,24 +58,35 @@ export default function Home() {
       if (audioContextRef.current.state === "suspended") void audioContextRef.current.resume();
     } catch { /* Audio is optional and never affects execution. */ }
   }, []);
-  const handleSettlementSound = useCallback((contractId: string, profit: number) => {
+  const handleSettlementSound = useCallback(async (contractId: string, profit: number) => {
     if (!soundEnabled || !contractId || soundedContractsRef.current.has(contractId) || !Number.isFinite(profit) || profit === 0) return;
     if (profit > 0 && !profitSoundEnabled) return;
     if (profit < 0 && !lossSoundEnabled) return;
+    const context = audioContextRef.current;
+    if (!context) return;
+    // Reserve the ID while resuming so duplicate settlement messages cannot queue duplicate tones.
     soundedContractsRef.current.add(contractId);
     try {
-      const context = audioContextRef.current;
-      if (!context || context.state !== "running") return;
+      if (context.state === "suspended") await context.resume();
+      if (context.state !== "running") {
+        soundedContractsRef.current.delete(contractId);
+        return;
+      }
       const oscillator = context.createOscillator();
       const gain = context.createGain();
       oscillator.type = "sine";
       oscillator.frequency.value = profit > 0 ? 880 : 220;
       gain.gain.setValueAtTime(0.0001, context.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.12, context.currentTime + 0.02);
-      gain.gain.exponentialRampToValueAtTime(0.0001, context.currentTime + 0.24);
-      oscillator.connect(gain); gain.connect(context.destination);
-      oscillator.start(); oscillator.stop(context.currentTime + 0.25);
-    } catch { /* Sound failure must never interrupt a trade or settlement. */ }
+      gain.gain.exponentialRampToValueAtTime(0.2, context.currentTime + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, context.currentTime + 0.32);
+      oscillator.connect(gain);
+      gain.connect(context.destination);
+      oscillator.start();
+      oscillator.stop(context.currentTime + 0.33);
+    } catch {
+      soundedContractsRef.current.delete(contractId);
+      // Sound failure must never interrupt a trade or settlement.
+    }
   }, [soundEnabled, profitSoundEnabled, lossSoundEnabled]);
   const [tradeSide, setTradeSide] = useState<"DIGITEVEN" | "DIGITODD">("DIGITEVEN");
   const [contractFamily, setContractFamily] = useState<"even_odd" | "over_under" | "rise_fall">("even_odd");
@@ -586,7 +597,11 @@ export default function Home() {
                 <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={profitSoundEnabled} onChange={(event) => setProfitSoundEnabled(event.target.checked)} disabled={!soundEnabled || botRunning} /> Profit sound</label>
                 <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={lossSoundEnabled} onChange={(event) => setLossSoundEnabled(event.target.checked)} disabled={!soundEnabled || botRunning} /> Loss sound</label>
               </div>
-              <p className="mt-2 text-xs text-[var(--muted)]">Plays once after a confirmed settlement. Sound settings are saved with the bot configuration and never affect trading.</p>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <button type="button" onClick={() => { prepareSound(); void handleSettlementSound(`test-profit-${Date.now()}`, 1); }} disabled={!soundEnabled || !profitSoundEnabled || botRunning} className="rounded-md border border-[var(--border)] px-3 py-1.5 text-xs font-medium disabled:opacity-50">Test profit sound</button>
+                <button type="button" onClick={() => { prepareSound(); void handleSettlementSound(`test-loss-${Date.now()}`, -1); }} disabled={!soundEnabled || !lossSoundEnabled || botRunning} className="rounded-md border border-[var(--border)] px-3 py-1.5 text-xs font-medium disabled:opacity-50">Test loss sound</button>
+              </div>
+              <p className="mt-2 text-xs text-[var(--muted)]">Plays once after a confirmed settlement. Use the test buttons to check browser audio. Sound settings are saved with the bot configuration and never affect trading.</p>
             </div>
             {contractFamily === "even_odd" && <div className="bot-row">
               <label htmlFor="even-odd-every-tick">EVERY TICK:</label>
