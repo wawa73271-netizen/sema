@@ -14,7 +14,7 @@ create table if not exists public.recovery_accounts (
   primary key (user_id, deriv_account_id, currency)
 );
 alter table public.recovery_accounts enable row level security;
-revoke all on public.recovery_accounts from anon, authenticated, public;
+revoke all on public.recovery_accounts from anon, authenticated, service_role, public;
 grant select, insert, update on public.recovery_accounts to authenticated;
 drop policy if exists "Users can view their recovery accounts" on public.recovery_accounts;
 create policy "Users can view their recovery accounts" on public.recovery_accounts
