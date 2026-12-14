@@ -2,9 +2,7 @@ export type Parity = "EVEN" | "ODD" | "NEUTRAL";
 
 export type ParityEntrySignal = { side: "DIGITEVEN" | "DIGITODD"; oppositeRunLength: 2 | 3 | 4 };
 
-/** The strategy's immutable trigger: 3 or 4 consecutive opposite bits,
- * immediately followed by a bit in the locked direction. Five or more rejects.
- */
+/** The standard trigger is 3 or 4 opposite bits; 2 is allowed only when dominance gates agree. Five or more rejects. */
 export function detectExactParityEntry(
   ticks: ReadonlyArray<{ digit: number }>,
   earlyEntrySide: "EVEN" | "ODD" | null = null,
@@ -35,7 +33,37 @@ export type ParityWindowSummary = {
   momentum: Parity;
 };
 
-/** Momentum is descriptive only; it must not delay or replace the 3/4-bit trigger. */
+export type ParityTrend = "DIGITEVEN" | "DIGITODD" | "NEUTRAL";
+export type OppositeStreakState = "normal" | "warning" | "shift";
+
+/** Shared thresholds for the active-side reversal guard. */
+export function classifyOppositeStreak(consecutiveOppositeDigits: number): OppositeStreakState {
+  if (!Number.isSafeInteger(consecutiveOppositeDigits) || consecutiveOppositeDigits < 0) {
+    throw new Error("Opposite streak length must be a non-negative integer.");
+  }
+  if (consecutiveOppositeDigits >= 7) return "shift";
+  if (consecutiveOppositeDigits >= 4) return "warning";
+  return "normal";
+}
+
+/** Enable the optional 2-digit entry only when every agreed dominance gate agrees. */
+export function detectDominanceEntrySide(
+  recent10: ParityWindowSummary,
+  recent50: ParityWindowSummary,
+  parityTrend: ParityTrend,
+): "EVEN" | "ODD" | null {
+  const momentum = recent10.momentum;
+  if ((momentum !== "EVEN" && momentum !== "ODD") || recent50.momentum !== momentum) return null;
+  const expectedTrend = momentum === "EVEN" ? "DIGITEVEN" : "DIGITODD";
+  if (parityTrend !== expectedTrend) return null;
+  if (recent50.evenPercent === null || recent50.oddPercent === null) return null;
+  const percentageLead = momentum === "EVEN"
+    ? recent50.evenPercent > recent50.oddPercent
+    : recent50.oddPercent > recent50.evenPercent;
+  return percentageLead ? momentum : null;
+}
+
+/** Momentum is descriptive for normal entries; only the optional 2-bit entry uses the dominance gate. */
 export function summarizeParityWindow(
   ticks: ReadonlyArray<{ digit: number }>,
   windowSize: number,
