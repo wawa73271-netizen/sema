@@ -1189,11 +1189,12 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     const contractId = String(contract.contract_id ?? "");
     if (!contractId || settledContractsRef.current.has(contractId)) return;
     const tracked = openTradesRef.current.get(contractId);
+    const profit = Number(contract.profit);
+    // Notify audio from the confirmed Deriv settlement even if the optional DB row is missing.
+    if (Number.isFinite(profit)) onSettlement(contractId, profit);
     const rowId = tracked?.rowId ?? (contractId === activeContractRef.current ? contractRowRef.current : null);
     if (!rowId) return;
     settledContractsRef.current.add(contractId);
-    const profit = Number(contract.profit);
-    if (Number.isFinite(profit)) onSettlement(contractId, profit);
     const settledTrade = tracked?.trade ?? activeTradeRef.current;
     const payout = Number(contract.payout);
     const status = contract.status === "won" || Number(contract.is_won) === 1 ? "won"
