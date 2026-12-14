@@ -894,7 +894,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       setExecutionMessage("Wait for the bot to stop before starting it again.");
       return;
     }
-    if (autoRunningRef.current || executionBusy || pendingBuyRef.current || activeContractRef.current) {
+    if (autoRunningRef.current || executionBusy || pendingBuyRef.current || activeContractRef.current || everyTickProposalsRef.current.size > 0 || everyTickRowsRef.current.size > 0 || everyTickBuysRef.current.size > 0 || everyTickReservedStakeRef.current.size > 0) {
       setExecutionMessage("Finish the current trade before starting the bot.");
       return;
     }
