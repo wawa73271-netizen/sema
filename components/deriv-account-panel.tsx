@@ -1136,7 +1136,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       return;
     }
 
-    const warningNow = oppositeRunState === "warning";
+    const warningNow = oppositeRunState !== "normal";
     if (warningNow) {
       if (!config.directionWarningActive) {
         config.directionWarningActive = true;
