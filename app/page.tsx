@@ -505,10 +505,10 @@ export default function Home() {
           <div className="bot-block-body">
             <div className="bot-row">
               <span>Automatic market selection:</span>
-              <button type="button" role="switch" aria-checked={autoVolatilityScanEnabled}
+              <button type="button" role="switch" aria-checked={backgroundMarketMonitorEnabled} disabled={contractFamily === "even_odd" && mode === "strategy"}
                 onClick={() => setAutoVolatilityScanEnabled((value) => !value)}
-                className={`rounded-full px-3 py-2 text-xs font-semibold ${autoVolatilityScanEnabled ? "bg-emerald-600 text-white" : "bg-slate-200 text-slate-700"}`}>
-                {autoVolatilityScanEnabled ? "ON · scanning" : "OFF"}
+                className={`rounded-full px-3 py-2 text-xs font-semibold disabled:cursor-not-allowed ${backgroundMarketMonitorEnabled ? "bg-emerald-600 text-white" : "bg-slate-200 text-slate-700"}`}>
+                {contractFamily === "even_odd" && mode === "strategy" ? "ON · strategy scan" : autoVolatilityScanEnabled ? "ON · scanning" : "OFF"}
               </button>
             </div>
             <p className="bot-note">Continuously scans all Volatility markets returned by Deriv, including standard and 1-second variants. In Even/Odd Strategy mode it also grades each market independently using its 1,000-tick history, parity momentum and 3/4-tick entry-pattern history. It can hand off to a better eligible market between purchases while the bot is running; an open or pending contract is never moved.</p>
