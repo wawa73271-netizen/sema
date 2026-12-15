@@ -16,14 +16,17 @@ export function classifyShortTermDominance(
   _recent30: ParityWindowSummary,
   _recent60: ParityWindowSummary,
   _nearBalanced = false,
+  lockedSide: "EVEN" | "ODD" | null = null,
 ): DominanceEntryPlan | null {
   const windows = [recent200, recent100, recent50];
   const sizes = [200, 100, 50];
   if (windows.some((window, index) => window.sampleSize < sizes[index])) return null;
 
-  const side: "EVEN" | "ODD" | null =
+  // The session lock is authoritative after RUN; 200 ticks grades but cannot replace it.
+  const side: "EVEN" | "ODD" | null = lockedSide ?? (
     recent200.evenCount > recent200.oddCount ? "EVEN" :
-    recent200.oddCount > recent200.evenCount ? "ODD" : null;
+    recent200.oddCount > recent200.evenCount ? "ODD" : null
+  );
   if (!side) return null;
 
   const lead = (window: ParityWindowSummary) =>
@@ -386,17 +389,25 @@ export function isSlidingWindowReversalConfirmed(
   });
 }
 
-/** Do not resume after a warning merely because the streak broke. The old
- * side must regain persistent broad and medium-window momentum first.
+/** Resume after a 7+ warning only when broad evidence has stopped opposing
+ * the lock and at least two longer-scale indicators support recovery. The
+ * 1,000/200/100 windows carry the decision; 50/20 are not mandatory gates.
  */
 export function isSlidingWindowRecoveryConfirmed(
   intelligence: SlidingWindowIntelligence | null,
   oldSide: "EVEN" | "ODD",
 ): boolean {
-  if (!intelligence || intelligence.broadSide !== oldSide || intelligence.momentumSide !== oldSide) return false;
-  if (intelligence.longTermTrendSide !== "NEUTRAL" && intelligence.longTermTrendSide !== oldSide) return false;
-  return ([200, 100, 50] as const).every((size) => {
-    const metric = intelligence.windows.find((item) => item.size === size);
-    return !!metric && metric.sampleSize === size && metric.persistent && metric.gainingSide === oldSide;
-  });
+  if (!intelligence) return false;
+  const opposite = oldSide === "EVEN" ? "ODD" : "EVEN";
+  if (intelligence.broadSide === opposite || intelligence.momentumSide === opposite ||
+      intelligence.longTermTrendSide === opposite) return false;
+  const long = intelligence.windows.find((item) => item.size === 1000);
+  const medium = [200, 100].map((size) => intelligence.windows.find((item) => item.size === size));
+  if (!long || long.sampleSize !== 1000 || medium.some((item) => !item || item.sampleSize !== item.size)) return false;
+  if (medium.some((item) => item!.persistent && item!.gainingSide === opposite)) return false;
+  const support = [
+    intelligence.broadSide, intelligence.momentumSide, intelligence.longTermTrendSide,
+    ...medium.map((item) => item!.persistent ? item!.gainingSide : "NEUTRAL"),
+  ].filter((side) => side === oldSide).length;
+  return support >= 2;
 }
