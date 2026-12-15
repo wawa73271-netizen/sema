@@ -185,8 +185,8 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
   const lastSettlementSnapshotRef = useRef<TickDiagnosticSnapshot | null>(null);
 
   useEffect(() => {
-    onExecutionUiStateChange({ started: hasStartedRun, running: autoRunning, paused: autoPaused, contractOpen: Boolean(activeContractId), ticks: executionProgress.ticks, duration: executionProgress.duration, result: executionProgress.result });
-  }, [hasStartedRun, autoRunning, autoPaused, activeContractId, executionProgress, onExecutionUiStateChange]);
+    onExecutionUiStateChange({ started: hasStartedRun, running: autoRunning, paused: autoPaused, contractOpen: Boolean(activeContractId || executionBusy || pendingBuyRef.current), ticks: executionProgress.ticks, duration: executionProgress.duration, result: executionProgress.result });
+  }, [hasStartedRun, autoRunning, autoPaused, activeContractId, executionBusy, executionProgress, onExecutionUiStateChange]);
 
   function reserveSharedRequestBudget(count = 1): boolean {
     const now = Date.now();
@@ -1076,6 +1076,9 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
   useEffect(() => {
     const config = autoConfigRef.current;
     if (!autoRunningRef.current || autoPausedRef.current || config?.mode !== "strategy") return;
+    // Do not lock a new market's direction or authorize an entry until its
+    // contract catalogue has been verified on the account socket.
+    if (config.symbol !== symbol || contractsSymbolRef.current !== config.symbol || !contracts) return;
 
     // Lock the initial direction once. Entry checks begin only on later ticks.
     if (!config.strategySide) {
@@ -1239,7 +1242,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       setExecutionMessage(`Entry confirmed. Starting continuous ${config.strategySide === "DIGITEVEN" ? "EVEN" : "ODD"} trading.`);
     }
     requestAutomaticProposalRef.current(config.strategySide, config.currentStake);
-  }, [strategyDirection, strategyEntrySignal, strategyTickEpoch, strategyTickSequence, strategyEntryContext, autoRunning, autoPaused]);
+  }, [strategyDirection, strategyEntrySignal, strategyTickEpoch, strategyTickSequence, strategyEntryContext, autoRunning, autoPaused, contracts, symbol]);
   async function settleContract(contract: Record<string, unknown>) {
     const contractId = String(contract.contract_id ?? "");
     if (!contractId || settledContractsRef.current.has(contractId)) return;
@@ -2008,6 +2011,31 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
   }, [onChooseAccountRequired, onLoginError]);
 
   useEffect(() => {
+    const config = autoConfigRef.current;
+    if (autoRunningRef.current && config && config.symbol !== symbol) {
+      // The parent only requests a handoff at a clean purchase boundary. Keep
+      // this second guard here so a late render can never retarget an in-flight
+      // proposal, pending buy, or already-purchased contract.
+      if (activeContractRef.current || pendingBuyRef.current || autoTradeInFlightRef.current) {
+        setExecutionMessage("Market handoff deferred until the current purchase is fully reconciled.");
+        return;
+      }
+      const previousSymbol = config.symbol;
+      config.symbol = symbol;
+      config.strategySide = null;
+      config.strategyEntryTriggered = false;
+      config.strategyLastTickSequence = strategyTickSequence;
+      config.oppositeSideConsecutiveCount = 0;
+      config.directionWarningActive = false;
+      config.directionConfirmTicks = 0;
+      config.entryContext = null;
+      config.everyTickCycleTicks = 0;
+      setEveryTickProgress(0);
+      onStrategyDirectionChange(null);
+      if (recoveryRunConfigRef.current) recoveryRunConfigRef.current = { ...recoveryRunConfigRef.current, symbol };
+      void recordStrategyEvent("market_handoff", `Strategy market changed from ${previousSymbol} to ${symbol} at a safe settlement boundary. The new market must establish its own 1,000/200/100-tick direction before another entry.`, null, { previous_symbol: previousSymbol, next_symbol: symbol, existing_contracts_unchanged: true });
+      setExecutionMessage(`Market handoff: ${symbol}. Establishing its own direction and entry conditions.`);
+    }
     setQuotes({}); setProposalError("");
     const socket = socketRef.current;
     if (socket?.readyState === WebSocket.OPEN && symbol) {
@@ -2015,7 +2043,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       setContractsSymbol(symbol);
       socket.send(JSON.stringify({ contracts_for: symbol, req_id: CONTRACTS_REQ_ID }));
     }
-  }, [symbol]);
+  }, [symbol, strategyTickSequence, onStrategyDirectionChange]);
 
   useEffect(() => { setQuotes({}); setProposalError(""); }, [stake, stake2, durationTicks, accountId]);
 
