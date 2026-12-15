@@ -1112,8 +1112,6 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     config.oppositeSideConsecutiveCount = latestIsOpposite ? config.oppositeSideConsecutiveCount + 1 : 0;
     const oppositeRun = config.oppositeSideConsecutiveCount;
 
-    const oppositeRunState = classifyOppositeStreak(oppositeRun);
-
     const reversalConfirmed = oppositeRun >= 7 &&
       isSlidingWindowReversalConfirmed(marketContext.slidingWindow, oldLabel);
     if (reversalConfirmed) {
