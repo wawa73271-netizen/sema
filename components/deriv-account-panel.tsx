@@ -1052,9 +1052,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
         return;
       }
       if (mode === "run") setExecutionMessage("Bot started. Preparing the first trade.");
-      else setExecutionMessage(strategyDirection
-        ? `Strategy direction locked: ${strategyDirection === "DIGITEVEN" ? "EVEN" : "ODD"}. Waiting for the entry pattern.`
-        : "Strategy is waiting for the initial 1,000-tick direction.");
+      else setExecutionMessage("Checking the initial 1,000/200/100-tick direction before locking; no entry is authorized yet.");
     } catch (error) {
       const reason = error instanceof Error ? error.message : "Could not start the bot.";
       if (autoRunningRef.current) await finishAutomaticRun(reason, "error");
@@ -1479,6 +1477,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ accountId: selectedAccountId }),
+        signal: AbortSignal.timeout(15000),
       });
       const result = await response.json();
       if (!response.ok || !result.url) throw new Error(result.error ?? "Could not connect your account.");
