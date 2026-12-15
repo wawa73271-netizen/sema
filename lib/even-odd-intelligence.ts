@@ -207,6 +207,9 @@ export type SlidingWindowIntelligence = {
   phase: "DOMINANCE" | "BALANCED" | "TRANSITION" | "REVERSAL" | "COLLECTING";
   broadSide: "EVEN" | "ODD" | "NEUTRAL";
   momentumSide: "EVEN" | "ODD" | "NEUTRAL";
+  longTermTrendSide: "EVEN" | "ODD" | "NEUTRAL";
+  longTermTrendChangePoints: number | null;
+  trendAlignment: "ALIGNED" | "CONTRARY" | "UNCONFIRMED";
   noiseWarning: boolean;
   snapshot: SlidingWindowHistorySnapshot;
 };
@@ -295,20 +298,32 @@ export function analyzeSlidingWindowIntelligence(
   const evenVotes = sideVotes.filter((side) => side === "EVEN").length;
   const oddVotes = sideVotes.filter((side) => side === "ODD").length;
   const broadSide = evenVotes >= 2 ? "EVEN" : oddVotes >= 2 ? "ODD" : "NEUTRAL";
+  // Give the persistent 1,000-tick trend greater weight than the 50/20
+  // timing windows. It contributes to momentum assessment but cannot, by
+  // itself, overturn the broad percentage distribution.
+  const longTerm = bySize(1000);
+  const longTermTrendSide = longTerm.persistent ? longTerm.gainingSide : "NEUTRAL";
   const momentumWindows = [bySize(50), bySize(20)].filter((item) => item.persistent);
-  const momentumEven = momentumWindows.filter((item) => item.gainingSide === "EVEN").length;
-  const momentumOdd = momentumWindows.filter((item) => item.gainingSide === "ODD").length;
+  const momentumEven = momentumWindows.filter((item) => item.gainingSide === "EVEN").length + (longTermTrendSide === "EVEN" ? 2 : 0);
+  const momentumOdd = momentumWindows.filter((item) => item.gainingSide === "ODD").length + (longTermTrendSide === "ODD" ? 2 : 0);
   const momentumSide = momentumEven > momentumOdd ? "EVEN" : momentumOdd > momentumEven ? "ODD" : "NEUTRAL";
   const ready = broad.length === 3;
+  const trendAlignment = broadSide === "NEUTRAL" || longTermTrendSide === "NEUTRAL"
+    ? "UNCONFIRMED"
+    : broadSide === longTermTrendSide ? "ALIGNED" : "CONTRARY";
   const shortOpposes = broadSide !== "NEUTRAL" && momentumSide !== "NEUTRAL" && momentumSide !== broadSide;
   const reversal = ready && shortOpposes && [bySize(200), bySize(100)].every((item) => item.persistent && item.gainingSide === momentumSide);
-  const transition = ready && shortOpposes;
+  const transition = ready && (shortOpposes || trendAlignment === "CONTRARY");
   const balanced = ready && [bySize(1000), bySize(200)].every((item) => item.evenPercent !== null && Math.abs(item.evenPercent - 50) <= 3);
   const phase = !ready ? "COLLECTING" : reversal ? "REVERSAL" : transition ? "TRANSITION" : balanced ? "BALANCED" : "DOMINANCE";
   const microDisagrees = [bySize(10), bySize(5)].some((item) =>
     item.sampleSize === item.size && item.evenPercent !== null && broadSide !== "NEUTRAL" &&
     (item.evenPercent > 50 ? "EVEN" : item.evenPercent < 50 ? "ODD" : "NEUTRAL") !== broadSide);
-  return { windows, phase, broadSide, momentumSide, noiseWarning: microDisagrees, snapshot };
+  return {
+    windows, phase, broadSide, momentumSide, longTermTrendSide,
+    longTermTrendChangePoints: longTerm.percentageChangePoints,
+    trendAlignment, noiseWarning: microDisagrees, snapshot,
+  };
 }
 
 /** Experimental two-opposite-tick candidate. This is telemetry/backtest-only:
