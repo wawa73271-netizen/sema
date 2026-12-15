@@ -19,7 +19,7 @@ type Mode = "run" | "strategy";
 type DerivConnectionStatus = "connected" | "connecting" | "error" | "disconnected";
 type AccountBalance = { accountId: string; balance: number | null; currency: string | null; accountType: "Demo" | "Real" };
 type RunCommand = { id: number; action: "start" | "stop" | "pause" | "resume" };
-type ExecutionUiState = { started: boolean; running: boolean; paused: boolean; contractOpen: boolean; ticks: number | null; duration: number; result: "won" | "lost" | null };
+type ExecutionUiState = { started: boolean; running: boolean; paused: boolean; contractOpen: boolean; marketSwitchBlocked?: boolean; ticks: number | null; duration: number; result: "won" | "lost" | null };
 const EMPTY_EXECUTION_STATE: ExecutionUiState = { started: false, running: false, paused: false, contractOpen: false, ticks: null, duration: 1, result: null };
 
 function Metric({ label, value, note }: { label: string; value: string; note: string }) {
@@ -138,7 +138,7 @@ export default function Home() {
     // Scan continuously while a trade is open, but never change the active
     // contract's underlying market. A handoff is permitted only at a clean
     // purchase boundary (no open contract or pending buy).
-    if (executionUi.contractOpen || (botRunning && !strategyScanning)) {
+    if ((executionUi.marketSwitchBlocked ?? executionUi.contractOpen) || (botRunning && !strategyScanning)) {
       marketChallengeRef.current = null;
       return;
     }
