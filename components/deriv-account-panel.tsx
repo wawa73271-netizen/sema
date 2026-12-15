@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { createClient as createSupabaseClient } from "@/lib/supabase/client";
-import { classifyOppositeStreak, confirmsExtremeImbalance } from "@/lib/even-odd-intelligence";
+import { classifyOppositeStreak, isSlidingWindowDirectionEligible, isSlidingWindowReversalConfirmed, isSlidingWindowRecoveryConfirmed, type SlidingWindowIntelligence } from "@/lib/even-odd-intelligence";
 import { applyRecoverySettlement, calculateRecoveryStake, canPlaceRecoveryExposure, createRecoveryLedger, type RecoveryLedger } from "@/lib/recovery-strategy";
 import { BuyAttemptGuard, buildDigitProposal, buildOpenContractSubscription, buildProposalBuy, parseAvailableDigitContracts, supportsContractDuration, type AvailableDigitContracts, type DigitContractType } from "@/lib/deriv-trading";
 
@@ -28,6 +28,7 @@ export type MarketContextSnapshot = {
   evenPercent100: number | null; oddPercent100: number | null;
   evenPercent50: number | null; oddPercent50: number | null;
   momentum10: string; evenPercent10: number | null; oddPercent10: number | null; parityTrend: string;
+  slidingWindow: SlidingWindowIntelligence | null;
 };
 type TickDiagnosticSnapshot = LiveTickSnapshot;
 type ExecutionDiagnostics = { entrySignal: TickDiagnosticSnapshot | null; proposalRequestedAt: string; proposalRequestTick: TickDiagnosticSnapshot; previousSettlement: TickDiagnosticSnapshot | null; ticksFromSettlementToProposal: number | null; ticksFromEntrySignalToProposal: number | null; ticksFromEntrySignalToBuyConfirmation?: number | null; proposalReceivedAt?: string; proposalResponseTick?: TickDiagnosticSnapshot; proposalElapsedMs?: number | null; buyRequestedAt?: string; buyRequestTick?: TickDiagnosticSnapshot; buyElapsedSinceProposalMs?: number | null; marketContextAtPurchase?: MarketContextSnapshot | null; marketContextAgeTicksAtBuyRequest?: number | null; buyConfirmedAt?: string; buyConfirmationTick?: TickDiagnosticSnapshot; buyConfirmationElapsedMs?: number | null; marketContextAtBuyConfirmation?: MarketContextSnapshot | null; ticksFromSettlementToBuyConfirmation?: number | null; everyTickOpportunity?: number | null; settlementAt?: string; settlementTick?: TickDiagnosticSnapshot; settlementElapsedMs?: number | null };
@@ -1079,6 +1080,11 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     // Lock the initial direction once. Entry checks begin only on later ticks.
     if (!config.strategySide) {
       if (!strategyDirection) return;
+      const proposedSide = strategyDirection === "DIGITEVEN" ? "EVEN" : "ODD";
+      if (!isSlidingWindowDirectionEligible(strategyMarketContextRef.current.slidingWindow, proposedSide)) {
+        setExecutionMessage("Initial direction is not yet confirmed by the full 1,000/200/100-tick windows. Monitoring continues; no trade is authorized.");
+        return;
+      }
       config.strategySide = strategyDirection;
       config.strategyLastTickSequence = strategyTickSequence;
       void recordStrategyEvent(
@@ -1108,14 +1114,8 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
 
     const oppositeRunState = classifyOppositeStreak(oppositeRun);
 
-    const reversalConfirmed = oppositeRun >= 7 && confirmsExtremeImbalance({
-      oppositeRunLength: oppositeRun,
-      oldSide: oldLabel,
-      momentum200: marketContext.momentum200 as "EVEN" | "ODD" | "NEUTRAL",
-      momentum100: marketContext.momentum100 as "EVEN" | "ODD" | "NEUTRAL",
-      momentum50: marketContext.momentum50 as "EVEN" | "ODD" | "NEUTRAL",
-      parityTrend: marketContext.parityTrend as "DIGITEVEN" | "DIGITODD" | "NEUTRAL",
-    });
+    const reversalConfirmed = oppositeRun >= 7 &&
+      isSlidingWindowReversalConfirmed(marketContext.slidingWindow, oldLabel);
     if (reversalConfirmed) {
       config.strategySide = oppositeSide;
       config.side = oppositeSide;
@@ -1128,7 +1128,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       setEveryTickProgress(0);
       void recordStrategyEvent(
         "direction_shift_confirmed",
-        `A ${oppositeRun}-tick opposite streak was confirmed by 200/100/50-tick momentum and the rolling parity trend. Direction changed from ${oldLabel} to ${oppositeLabel}; waiting for a fresh entry.`,
+        `A ${oppositeRun}-tick opposite streak was confirmed by persistent 1,000/200/100/50-tick reversal evidence. Direction changed from ${oldLabel} to ${oppositeLabel}; waiting for a fresh entry.`,
         oppositeSide,
         { previous_side: oldSide, new_side: oppositeSide, opposite_consecutive_digits: oppositeRun, momentum_200: marketContext.momentum200, momentum_100: marketContext.momentum100, momentum_50: marketContext.momentum50, parity_trend: marketContext.parityTrend, even_percent_200: marketContext.evenPercent200, odd_percent_200: marketContext.oddPercent200, even_percent_100: marketContext.evenPercent100, odd_percent_100: marketContext.oddPercent100, even_percent_50: marketContext.evenPercent50, odd_percent_50: marketContext.oddPercent50, candle_confirmation: "not_available_from_tick_feed", existing_contracts_unchanged: true },
       );
@@ -1154,15 +1154,19 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     }
 
     if (config.directionWarningActive) {
+      if (!isSlidingWindowRecoveryConfirmed(marketContext.slidingWindow, oldLabel)) {
+        setExecutionMessage(`The ${oppositeLabel} streak has broken, but ${oldLabel} momentum has not recovered across the broad windows. New purchases remain paused.`);
+        return;
+      }
       config.directionWarningActive = false;
       config.directionConfirmTicks = 0;
       void recordStrategyEvent(
         "direction_warning_cleared",
-        `The ${oppositeLabel} streak broke at ${oppositeRun}. Resuming the preferred ${oldLabel} side.`,
+        `The ${oppositeLabel} streak broke and persistent 1,000/200/100/50-tick evidence reconfirmed ${oldLabel}. Resuming the preferred side.`,
         oldSide,
-        { locked_side: oldSide, opposite_side: oppositeSide, opposite_consecutive_digits: oppositeRun },
+        { locked_side: oldSide, opposite_side: oppositeSide, opposite_consecutive_digits: oppositeRun, sliding_window: marketContext.slidingWindow },
       );
-      setExecutionMessage(`Shift warning cleared. Continuing ${oldLabel} strategy.`);
+      setExecutionMessage(`Shift warning cleared. Persistent broad momentum has reconfirmed ${oldLabel}; continuing strategy.`);
     }
 
     if (config.everyTickEnabled && config.strategyEntryTriggered) {

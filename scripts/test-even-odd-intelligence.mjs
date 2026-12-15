@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { calculateExpectedValue, classifyOppositeStreak, confirmsExtremeImbalance, classifyShortTermDominance, detectExactParityEntry, summarizeHistoricalPerformance, summarizeParityWindow } from "../lib/even-odd-intelligence.ts";
+import { analyzeSlidingWindowIntelligence, isSlidingWindowDirectionEligible, isSlidingWindowReversalConfirmed, isSlidingWindowRecoveryConfirmed, calculateExpectedValue, classifyOppositeStreak, confirmsExtremeImbalance, classifyShortTermDominance, detectBalancedTwoTickCandidate, detectExactParityEntry, summarizeHistoricalPerformance, summarizeParityWindow } from "../lib/even-odd-intelligence.ts";
 
 const digits = (values) => values.map((digit) => ({ digit }));
 const plan = (side, triggerRunLength, strength) => ({ side, triggerRunLength, strength });
@@ -78,3 +78,112 @@ assert.equal(Number(history.breakEvenWinRate?.toFixed(4)), 0.5263);
 assert.equal(history.maxLosingStreak, 1);
 assert.equal(Number(history.maxDrawdown.toFixed(2)), 1);
 console.log("Even/Odd intelligence tests passed.");
+
+
+// Sliding-window coverage: all seven windows are measured, including the
+// 1,000-tick rolling reference, percentage movement, clustering and alternation.
+const makeParity = (even, odd) => [
+  ...Array.from({ length: even }, () => ({ digit: 2 })),
+  ...Array.from({ length: odd }, () => ({ digit: 1 })),
+];
+const slidingTicks = [
+  ...makeParity(410, 390),
+  ...makeParity(58, 42),
+  ...makeParity(22, 28),
+  ...makeParity(22, 8),
+  ...makeParity(0, 10),
+  ...makeParity(3, 2),
+  ...makeParity(5, 0),
+];
+const sliding = analyzeSlidingWindowIntelligence(slidingTicks);
+assert.deepEqual(sliding.windows.map((item) => item.size), [1000, 200, 100, 50, 20, 10, 5]);
+assert.equal(Number(sliding.windows.find((item) => item.size === 1000)?.evenPercent?.toFixed(1)), 52);
+assert.equal(Number(sliding.windows.find((item) => item.size === 200)?.evenPercent?.toFixed(1)), 55);
+assert.equal(Number(sliding.windows.find((item) => item.size === 100)?.evenPercent?.toFixed(1)), 52);
+assert.equal(Number(sliding.windows.find((item) => item.size === 50)?.evenPercent?.toFixed(1)), 60);
+assert.equal(Number(sliding.windows.find((item) => item.size === 20)?.evenPercent?.toFixed(1)), 40);
+assert.equal(Number(sliding.windows.find((item) => item.size === 10)?.evenPercent?.toFixed(1)), 80);
+assert.equal(Number(sliding.windows.find((item) => item.size === 5)?.evenPercent?.toFixed(1)), 100);
+assert.equal(sliding.broadSide, "EVEN");
+assert.equal(sliding.phase, "DOMINANCE");
+assert.equal(sliding.snapshot.sequence, 1000);
+assert.equal(sliding.windows.find((item) => item.size === 5)?.longestEvenRun, 5);
+assert.equal(sliding.windows.find((item) => item.size === 5)?.longestOddRun, 0);
+
+// The persistent 1,000-tick percentage trend contributes extra weight to
+// market momentum and is compared with the broad percentage lead.
+const risingLongHistory = Array.from({ length: 5 }, (_, index) => ({
+  sequence: index + 1,
+  percentages: { 1000: 49 + index * 0.5, 200: 52, 100: 52, 50: 50, 20: 50, 10: 50, 5: 50 },
+}));
+const risingLong = analyzeSlidingWindowIntelligence(slidingTicks, risingLongHistory, 1001);
+assert.equal(risingLong.longTermTrendSide, "EVEN");
+assert.equal(risingLong.trendAlignment, "ALIGNED");
+assert.equal(risingLong.momentumSide, "EVEN");
+const gradualLongHistory = Array.from({ length: 5 }, (_, index) => ({
+  sequence: index + 1,
+  percentages: { 1000: 51.5 + index * 0.1, 200: 52, 100: 52, 50: 50, 20: 50, 10: 50, 5: 50 },
+}));
+const gradualLong = analyzeSlidingWindowIntelligence(slidingTicks, gradualLongHistory, 1001);
+assert.equal(gradualLong.longTermTrendSide, "EVEN", "small but persistent 0.1pp changes must be detected in the 1,000-tick window");
+
+const fallingLongHistory = Array.from({ length: 5 }, (_, index) => ({
+  sequence: index + 1,
+  percentages: { 1000: 54 - index * 0.5, 200: 52, 100: 52, 50: 50, 20: 50, 10: 50, 5: 50 },
+}));
+const fallingLong = analyzeSlidingWindowIntelligence(slidingTicks, fallingLongHistory, 1001);
+assert.equal(fallingLong.longTermTrendSide, "ODD");
+assert.equal(fallingLong.trendAlignment, "CONTRARY");
+assert.equal(fallingLong.phase, "TRANSITION", "a persistent long-window trend against the broad lead is labelled as transition");
+
+// A single extreme micro-window does not establish persistent momentum.
+const flatHistory = Array.from({ length: 5 }, (_, index) => ({
+  sequence: index + 1,
+  percentages: { 1000: 50, 200: 50, 100: 50, 50: 50, 20: 50, 10: 50, 5: 50 },
+}));
+const noisy = analyzeSlidingWindowIntelligence(slidingTicks, flatHistory, 1001);
+assert.equal(noisy.windows.find((item) => item.size === 5)?.persistent, false);
+assert.equal(noisy.windows.find((item) => item.size === 10)?.persistent, false);
+
+// The two-tick pattern is only a candidate in balanced conditions and remains
+// separate from detectExactParityEntry/live authorization.
+const balancedTicks = Array.from({ length: 1000 }, (_, index) => ({ digit: index % 2 === 0 ? 2 : 1 }));
+const balancedHistory = Array.from({ length: 5 }, (_, index) => ({
+  sequence: index + 1,
+  percentages: { 1000: 50, 200: 50, 100: 50, 50: 50, 20: 50, 10: 50, 5: 50 },
+}));
+const balancedIntelligence = analyzeSlidingWindowIntelligence(balancedTicks, balancedHistory, 1000);
+assert.equal(detectBalancedTwoTickCandidate([...balancedTicks.slice(0, -3), { digit: 1 }, { digit: 3 }, { digit: 2 }], "EVEN", balancedIntelligence), false,
+  "candidate requires persistent supporting momentum, which balanced snapshots do not provide");
+
+ 
+// Live authorization tests: the sliding-window intelligence must affect the
+// actual strategy decision, not remain display-only telemetry.
+const mkMetric = (size, side, persistent = true, gainingSide = side) => ({
+  size, sampleSize: size, evenPercent: side === "EVEN" ? 55 : 45,
+  oddPercent: side === "EVEN" ? 45 : 55, gainingSide: persistent ? gainingSide : "NEUTRAL",
+  percentageChangePoints: persistent ? (gainingSide === "EVEN" ? 1 : -1) : 0,
+  persistent, longestEvenRun: 3, longestOddRun: 3, averageRunLength: 2,
+  alternationRate: 0.5, runs2: 10, runs3: 2, runs4: 1, runs5Plus: 0,
+});
+const makeIntel = ({ broad = "EVEN", momentum = "EVEN", long = "EVEN", trend = "ALIGNED", phase = "DOMINANCE", persistent = true, mediumMomentum = broad } = {}) => ({
+  windows: [1000,200,100,50,20,10,5].map(size => mkMetric(
+    size,
+    size === 1000 ? long : size === 50 || size === 20 ? momentum : broad,
+    persistent,
+    size === 200 || size === 100 ? mediumMomentum : (size === 1000 ? long : size === 50 || size === 20 ? momentum : broad),
+  )),
+  phase, broadSide: broad, momentumSide: momentum, longTermTrendSide: long,
+  longTermTrendChangePoints: 1, trendAlignment: trend, noiseWarning: false,
+  snapshot: { sequence: 1000, percentages: {} },
+});
+assert.equal(isSlidingWindowDirectionEligible(makeIntel(), "EVEN"), true);
+assert.equal(isSlidingWindowDirectionEligible(makeIntel({ broad: "ODD", long: "ODD" }), "EVEN"), false);
+assert.equal(isSlidingWindowDirectionEligible(makeIntel({ trend: "CONTRARY", long: "ODD" }), "EVEN"), false);
+assert.equal(isSlidingWindowDirectionEligible(makeIntel({ phase: "TRANSITION" }), "EVEN"), false);
+const reversalIntel = makeIntel({ broad: "EVEN", momentum: "ODD", long: "ODD", trend: "CONTRARY", phase: "REVERSAL", mediumMomentum: "ODD" });
+assert.equal(isSlidingWindowReversalConfirmed(reversalIntel, "EVEN"), true);
+assert.equal(isSlidingWindowReversalConfirmed(reversalIntel, "ODD"), false);
+assert.equal(isSlidingWindowRecoveryConfirmed(makeIntel(), "EVEN"), true);
+assert.equal(isSlidingWindowRecoveryConfirmed(makeIntel({ broad: "ODD", momentum: "ODD", long: "ODD", trend: "ALIGNED" }), "EVEN"), false);
+assert.equal(isSlidingWindowRecoveryConfirmed(makeIntel({ broad: "EVEN", momentum: "ODD", long: "EVEN" }), "EVEN"), false);

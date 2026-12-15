@@ -181,3 +181,224 @@ export function summarizeHistoricalPerformance(outcomes: ReadonlyArray<Historica
     maxDrawdown, maxLosingStreak,
   };
 }
+
+
+export type SlidingWindowSize = 1000 | 200 | 100 | 50 | 20 | 10 | 5;
+export type SlidingWindowHistorySnapshot = { sequence: number; percentages: Partial<Record<SlidingWindowSize, number>> };
+export type SlidingWindowMetric = {
+  size: SlidingWindowSize;
+  sampleSize: number;
+  evenPercent: number | null;
+  oddPercent: number | null;
+  gainingSide: "EVEN" | "ODD" | "NEUTRAL";
+  percentageChangePoints: number | null;
+  persistent: boolean;
+  longestEvenRun: number;
+  longestOddRun: number;
+  averageRunLength: number | null;
+  alternationRate: number | null;
+  runs2: number;
+  runs3: number;
+  runs4: number;
+  runs5Plus: number;
+};
+export type SlidingWindowIntelligence = {
+  windows: SlidingWindowMetric[];
+  phase: "DOMINANCE" | "BALANCED" | "TRANSITION" | "REVERSAL" | "COLLECTING";
+  broadSide: "EVEN" | "ODD" | "NEUTRAL";
+  momentumSide: "EVEN" | "ODD" | "NEUTRAL";
+  longTermTrendSide: "EVEN" | "ODD" | "NEUTRAL";
+  longTermTrendChangePoints: number | null;
+  trendAlignment: "ALIGNED" | "CONTRARY" | "UNCONFIRMED";
+  noiseWarning: boolean;
+  snapshot: SlidingWindowHistorySnapshot;
+};
+
+/** Analyse all rolling windows. Short windows describe timing only; they never
+ * independently establish or reverse the 1,000-tick session direction.
+ * History contains prior per-tick snapshots, not independent observations.
+ */
+export function analyzeSlidingWindowIntelligence(
+  ticks: ReadonlyArray<{ digit: number }>,
+  history: ReadonlyArray<SlidingWindowHistorySnapshot> = [],
+  sequence = ticks.length,
+): SlidingWindowIntelligence {
+  const sizes: SlidingWindowSize[] = [1000, 200, 100, 50, 20, 10, 5];
+  const validTicks = ticks.filter((tick) => Number.isInteger(tick.digit) && tick.digit >= 0 && tick.digit <= 9);
+  const snapshot: SlidingWindowHistorySnapshot = { sequence, percentages: {} };
+  const windows = sizes.map((size): SlidingWindowMetric => {
+    const sample = validTicks.slice(-size);
+    const sampleSize = sample.length;
+    const evenCount = sample.filter((tick) => tick.digit % 2 === 0).length;
+    const evenPercent = sampleSize ? evenCount / sampleSize * 100 : null;
+    const oddPercent = evenPercent === null ? null : 100 - evenPercent;
+    if (evenPercent !== null) snapshot.percentages[size] = evenPercent;
+
+    const prior = history.slice(-5).map((item) => item.percentages[size]).filter((value): value is number => typeof value === "number");
+    const percentageChangePoints = evenPercent !== null && prior.length >= 5 ? evenPercent - prior[0] : null;
+    const deltas = history.slice(-3).map((item, index, items) => {
+      const previous = index > 0 ? items[index - 1].percentages[size] : history[history.length - 4]?.percentages[size];
+      const current = item.percentages[size];
+      return typeof previous === "number" && typeof current === "number" ? current - previous : null;
+    }).filter((value): value is number => value !== null);
+    // A 1,000-tick rolling percentage can move by only 0.1pp per tick;
+    // use scale-aware thresholds so a genuine persistent drift is measurable.
+    const threshold = size === 1000 ? 0.02 : size === 200 ? 0.05 : size === 100 ? 0.1 : size === 50 ? 0.2 : size === 20 ? 5 : size === 10 ? 10 : 20;
+    const directionOf = (delta: number | null) => delta === null || Math.abs(delta) < threshold ? "NEUTRAL" : delta > 0 ? "EVEN" : "ODD";
+    const recentDirections = deltas.map(directionOf).filter((value) => value !== "NEUTRAL");
+    const currentDirection = directionOf(percentageChangePoints);
+    const persistent = currentDirection !== "NEUTRAL" &&
+      recentDirections.filter((value) => value === currentDirection).length >= 2;
+    const gainingSide = persistent ? currentDirection : "NEUTRAL";
+
+    let transitions = 0;
+    let previousParity: number | null = null;
+    const runLengths: number[] = [];
+    let runLength = 0;
+    for (const tick of sample) {
+      const parity = tick.digit % 2;
+      if (previousParity !== null && parity !== previousParity) {
+        transitions += 1;
+        runLengths.push(runLength);
+        runLength = 0;
+      }
+      runLength += 1;
+      previousParity = parity;
+    }
+    if (runLength) runLengths.push(runLength);
+    // Re-scan runs once to retain the maximum for both parities.
+    let maxEven = 0, maxOdd = 0, activeParity: number | null = null, activeLength = 0;
+    for (const tick of sample) {
+      const parity = tick.digit % 2;
+      if (parity === activeParity) activeLength += 1;
+      else {
+        if (activeParity === 0) maxEven = Math.max(maxEven, activeLength);
+        if (activeParity === 1) maxOdd = Math.max(maxOdd, activeLength);
+        activeParity = parity;
+        activeLength = 1;
+      }
+    }
+    if (activeParity === 0) maxEven = Math.max(maxEven, activeLength);
+    if (activeParity === 1) maxOdd = Math.max(maxOdd, activeLength);
+    const runCount = runLengths.length;
+    return {
+      size, sampleSize, evenPercent, oddPercent, gainingSide, percentageChangePoints, persistent,
+      longestEvenRun: maxEven, longestOddRun: maxOdd,
+      averageRunLength: runCount ? sampleSize / runCount : null,
+      alternationRate: sampleSize > 1 ? transitions / (sampleSize - 1) : null,
+      runs2: runLengths.filter((length) => length === 2).length,
+      runs3: runLengths.filter((length) => length === 3).length,
+      runs4: runLengths.filter((length) => length === 4).length,
+      runs5Plus: runLengths.filter((length) => length >= 5).length,
+    };
+  });
+
+  const bySize = (size: SlidingWindowSize) => windows.find((item) => item.size === size)!;
+  const broad = [bySize(1000), bySize(200), bySize(100)].filter((item) => item.sampleSize === item.size);
+  const sideVotes = broad.map((item) => item.evenPercent === null || Math.abs(item.evenPercent - 50) < 1
+    ? "NEUTRAL" : item.evenPercent > 50 ? "EVEN" : "ODD");
+  const evenVotes = sideVotes.filter((side) => side === "EVEN").length;
+  const oddVotes = sideVotes.filter((side) => side === "ODD").length;
+  const broadSide = evenVotes >= 2 ? "EVEN" : oddVotes >= 2 ? "ODD" : "NEUTRAL";
+  // Give the persistent 1,000-tick trend greater weight than the 50/20
+  // timing windows. It contributes to momentum assessment but cannot, by
+  // itself, overturn the broad percentage distribution.
+  const longTerm = bySize(1000);
+  const longTermTrendSide = longTerm.persistent ? longTerm.gainingSide : "NEUTRAL";
+  const momentumWindows = [bySize(50), bySize(20)].filter((item) => item.persistent);
+  const momentumEven = momentumWindows.filter((item) => item.gainingSide === "EVEN").length + (longTermTrendSide === "EVEN" ? 2 : 0);
+  const momentumOdd = momentumWindows.filter((item) => item.gainingSide === "ODD").length + (longTermTrendSide === "ODD" ? 2 : 0);
+  const momentumSide = momentumEven > momentumOdd ? "EVEN" : momentumOdd > momentumEven ? "ODD" : "NEUTRAL";
+  const ready = broad.length === 3;
+  const trendAlignment = broadSide === "NEUTRAL" || longTermTrendSide === "NEUTRAL"
+    ? "UNCONFIRMED"
+    : broadSide === longTermTrendSide ? "ALIGNED" : "CONTRARY";
+  const shortOpposes = broadSide !== "NEUTRAL" && momentumSide !== "NEUTRAL" && momentumSide !== broadSide;
+  const reversal = ready && shortOpposes && [bySize(200), bySize(100)].every((item) => item.persistent && item.gainingSide === momentumSide);
+  const transition = ready && (shortOpposes || trendAlignment === "CONTRARY");
+  const balanced = ready && [bySize(1000), bySize(200)].every((item) => item.evenPercent !== null && Math.abs(item.evenPercent - 50) <= 3);
+  const phase = !ready ? "COLLECTING" : reversal ? "REVERSAL" : transition ? "TRANSITION" : balanced ? "BALANCED" : "DOMINANCE";
+  const microDisagrees = [bySize(10), bySize(5)].some((item) =>
+    item.sampleSize === item.size && item.evenPercent !== null && broadSide !== "NEUTRAL" &&
+    (item.evenPercent > 50 ? "EVEN" : item.evenPercent < 50 ? "ODD" : "NEUTRAL") !== broadSide);
+  return {
+    windows, phase, broadSide, momentumSide, longTermTrendSide,
+    longTermTrendChangePoints: longTerm.percentageChangePoints,
+    trendAlignment, noiseWarning: microDisagrees, snapshot,
+  };
+}
+
+/** Experimental two-opposite-tick candidate. This is telemetry/backtest-only:
+ * callers must not route it to the live buy path until validated separately.
+ */
+export function detectBalancedTwoTickCandidate(
+  ticks: ReadonlyArray<{ digit: number }>,
+  lockedSide: "EVEN" | "ODD" | null,
+  intelligence: SlidingWindowIntelligence,
+): boolean {
+  if (!lockedSide || intelligence.phase !== "BALANCED" || intelligence.broadSide !== lockedSide) return false;
+  const recent50 = intelligence.windows.find((item) => item.size === 50);
+  const recent20 = intelligence.windows.find((item) => item.size === 20);
+  if (!recent50 || !recent20 || recent50.sampleSize < 50 || recent20.sampleSize < 20) return false;
+  if (recent50.gainingSide !== lockedSide || recent20.gainingSide !== lockedSide) return false;
+  const latest = ticks.slice(-3);
+  if (latest.length !== 3) return false;
+  const parity = (digit: number) => digit % 2 === 0 ? "EVEN" : "ODD";
+  const opposite = lockedSide === "EVEN" ? "ODD" : "EVEN";
+  return parity(latest[0].digit) === opposite && parity(latest[1].digit) === opposite && parity(latest[2].digit) === lockedSide;
+}
+
+
+/** Initial direction gate: retain the established digit-frequency/strong-digit
+ * selection, but require the full broad windows to agree and reject a
+ * persistent 1,000-tick trend that is moving against the proposed side.
+ */
+export function isSlidingWindowDirectionEligible(
+  intelligence: SlidingWindowIntelligence | null,
+  proposedSide: "EVEN" | "ODD",
+): boolean {
+  if (!intelligence || intelligence.phase === "COLLECTING" || intelligence.phase === "TRANSITION" || intelligence.phase === "REVERSAL") return false;
+  const broad = [1000, 200, 100] as const;
+  if (broad.some((size) => {
+    const metric = intelligence.windows.find((item) => item.size === size);
+    return !metric || metric.sampleSize !== size || metric.evenPercent === null;
+  })) return false;
+  const long = intelligence.windows.find((item) => item.size === 1000)!;
+  const longSide = long.evenPercent! > 50 ? "EVEN" : long.evenPercent! < 50 ? "ODD" : "NEUTRAL";
+  if (longSide !== proposedSide || intelligence.broadSide !== proposedSide) return false;
+  if (intelligence.trendAlignment === "CONTRARY") return false;
+  return true;
+}
+
+/** A 7+ run is necessary but not sufficient. Require broad 200/100 and
+ * 50-tick persistent momentum to oppose the old side, plus a persistent
+ * 1,000-tick trend against it. Micro-windows never authorize a reversal.
+ */
+export function isSlidingWindowReversalConfirmed(
+  intelligence: SlidingWindowIntelligence | null,
+  oldSide: "EVEN" | "ODD",
+): boolean {
+  if (!intelligence || intelligence.phase !== "REVERSAL") return false;
+  const opposite = oldSide === "EVEN" ? "ODD" : "EVEN";
+  if (intelligence.broadSide !== oldSide || intelligence.momentumSide !== opposite ||
+      intelligence.longTermTrendSide !== opposite || intelligence.trendAlignment !== "CONTRARY") return false;
+  return ([200, 100, 50] as const).every((size) => {
+    const metric = intelligence.windows.find((item) => item.size === size);
+    return !!metric && metric.sampleSize === size && metric.persistent && metric.gainingSide === opposite;
+  });
+}
+
+/** Do not resume after a warning merely because the streak broke. The old
+ * side must regain persistent broad and medium-window momentum first.
+ */
+export function isSlidingWindowRecoveryConfirmed(
+  intelligence: SlidingWindowIntelligence | null,
+  oldSide: "EVEN" | "ODD",
+): boolean {
+  if (!intelligence || intelligence.broadSide !== oldSide || intelligence.momentumSide !== oldSide) return false;
+  if (intelligence.longTermTrendSide !== "NEUTRAL" && intelligence.longTermTrendSide !== oldSide) return false;
+  return ([200, 100, 50] as const).every((size) => {
+    const metric = intelligence.windows.find((item) => item.size === size);
+    return !!metric && metric.sampleSize === size && metric.persistent && metric.gainingSide === oldSide;
+  });
+}
