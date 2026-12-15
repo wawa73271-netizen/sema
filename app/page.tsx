@@ -177,7 +177,7 @@ export default function Home() {
       market.setSelectedSymbol(best.market.symbol);
       marketChallengeRef.current = null;
     }
-  }, [backgroundMarketMonitorEnabled, autoVolatilityScanEnabled, botRunning, mode, contractFamily, executionUi.contractOpen, recoveryMarketLock, volatilityScanner.bestMarket, volatilityScanner.bestStrategyMarket, volatilityScanner.results, market.selectedSymbol, market.setSelectedSymbol]);
+  }, [backgroundMarketMonitorEnabled, autoVolatilityScanEnabled, botRunning, mode, contractFamily, executionUi.contractOpen, executionUi.marketSwitchBlocked, recoveryMarketLock, volatilityScanner.bestMarket, volatilityScanner.bestStrategyMarket, volatilityScanner.results, market.selectedSymbol, market.setSelectedSymbol]);
   const total = currentMarketTicks.length;
   const recent50 = useMemo(() => summarizeParityWindow(currentMarketTicks, 50), [currentMarketTicks]);
   const recent20 = useMemo(() => summarizeParityWindow(currentMarketTicks, 20), [currentMarketTicks]);
