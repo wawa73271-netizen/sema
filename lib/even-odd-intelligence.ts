@@ -241,7 +241,9 @@ export function analyzeSlidingWindowIntelligence(
       const current = item.percentages[size];
       return typeof previous === "number" && typeof current === "number" ? current - previous : null;
     }).filter((value): value is number => value !== null);
-    const threshold = size <= 10 ? 10 : size <= 20 ? 5 : 0.2;
+    // A 1,000-tick rolling percentage can move by only 0.1pp per tick;
+    // use scale-aware thresholds so a genuine persistent drift is measurable.
+    const threshold = size === 1000 ? 0.02 : size === 200 ? 0.05 : size === 100 ? 0.1 : size === 50 ? 0.2 : size === 20 ? 5 : size === 10 ? 10 : 20;
     const directionOf = (delta: number | null) => delta === null || Math.abs(delta) < threshold ? "NEUTRAL" : delta > 0 ? "EVEN" : "ODD";
     const recentDirections = deltas.map(directionOf).filter((value) => value !== "NEUTRAL");
     const currentDirection = directionOf(percentageChangePoints);
