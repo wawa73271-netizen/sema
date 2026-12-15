@@ -488,7 +488,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     if (unprocessedTicks === 1 && strategyLatestDigit !== null) {
       const latestIsOpposite = (strategyLatestDigit % 2 === 0) !== (config.strategySide === "DIGITEVEN");
       const projectedRun = latestIsOpposite ? config.oppositeSideConsecutiveCount + 1 : 0;
-      return classifyOppositeStreak(projectedRun) !== "normal";
+      return classifyOppositeStreak(projectedRun) === "shift";
     }
     return false;
   }
@@ -1112,8 +1112,6 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     config.oppositeSideConsecutiveCount = latestIsOpposite ? config.oppositeSideConsecutiveCount + 1 : 0;
     const oppositeRun = config.oppositeSideConsecutiveCount;
 
-    const oppositeRunState = classifyOppositeStreak(oppositeRun);
-
     const reversalConfirmed = oppositeRun >= 7 &&
       isSlidingWindowReversalConfirmed(marketContext.slidingWindow, oldLabel);
     if (reversalConfirmed) {
@@ -1135,8 +1133,12 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       setExecutionMessage(`DIRECTION SHIFT CONFIRMED: ${oppositeRun}+ opposite ticks and momentum reversal. Preferred side is now ${oppositeLabel}; waiting for a fresh entry pattern.`);
       return;
     }
-
-    const warningNow = oppositeRunState !== "normal";
+    // 4-6 opposite ticks are caution only; keep eligible entries flowing.
+    // A 7+ run pauses buys unless the multi-window reversal is confirmed.
+    const warningNow = oppositeRun >= 7;
+    if (oppositeRun >= 4 && oppositeRun <= 6) {
+      setExecutionMessage(`CAUTION: ${oppositeRun} consecutive ${oppositeLabel}. Entry opportunities remain eligible while the locked direction is monitored.`);
+    }
     if (warningNow) {
       if (!config.directionWarningActive) {
         config.directionWarningActive = true;

@@ -6,18 +6,18 @@ const plan = (side, triggerRunLength, strength) => ({ side, triggerRunLength, st
 assert.deepEqual(detectExactParityEntry(digits([1, 3, 5, 2]), plan("EVEN", 3, "strong")), { side: "DIGITEVEN", oppositeRunLength: 3 });
 assert.deepEqual(detectExactParityEntry(digits([0, 2, 4, 6, 9]), plan("ODD", 4, "moderate")), { side: "DIGITODD", oppositeRunLength: 4 });
 assert.equal(detectExactParityEntry(digits([1, 3, 2]), plan("EVEN", 3, "strong")), null);
-assert.equal(detectExactParityEntry(digits([1, 3, 2]), plan("EVEN", 3, "strong")), null, "two opposite ticks are never enough to enter");
-assert.equal(detectExactParityEntry(digits([1, 3, 5, 7, 9, 2]), plan("EVEN", 2, "very_strong")), null);
-assert.deepEqual(detectExactParityEntry(digits([1, 3, 5, 2]), plan("EVEN", 4, "moderate")), { side: "DIGITEVEN", oppositeRunLength: 3 }, "three opposite ticks remain valid when four is the cautious threshold");
-assert.deepEqual(detectExactParityEntry(digits([1, 3, 5, 7, 2]), plan("EVEN", 3, "strong")), { side: "DIGITEVEN", oppositeRunLength: 4 }, "four opposite ticks remain valid when three is the normal threshold");
+assert.deepEqual(detectExactParityEntry(digits([1, 3, 2]), plan("EVEN", 2, "very_strong")), { side: "DIGITEVEN", oppositeRunLength: 2 }, "strong evidence allows a two-opposite-tick opportunity");
+assert.equal(detectExactParityEntry(digits([1, 3, 5, 7, 9, 2]), plan("EVEN", 2, "very_strong")), null, "five opposite ticks are rejected even with a strong plan");
+assert.equal(detectExactParityEntry(digits([1, 3, 5, 2]), plan("EVEN", 4, "moderate")), null, "mixed evidence requires four opposite ticks");
+assert.deepEqual(detectExactParityEntry(digits([1, 3, 5, 7, 2]), plan("EVEN", 3, "strong")), { side: "DIGITEVEN", oppositeRunLength: 4 }, "four opposite ticks remain valid for a three-tick threshold");
 
 const window = (even, odd, momentum) => ({ sampleSize: even + odd, evenCount: even, oddCount: odd, evenPercent: even / (even + odd) * 100, oddPercent: odd / (even + odd) * 100, evenMomentumPoints: null, momentum });
-assert.deepEqual(classifyShortTermDominance(window(200, 0, "EVEN"), window(70, 30, "EVEN"), window(35, 15, "EVEN"), window(21, 9, "EVEN"), window(42, 18, "EVEN")), { side: "EVEN", triggerRunLength: 3, strength: "strong" }, "even an extreme 200-tick lead must not authorize a 2-tick entry");
-assert.deepEqual(classifyShortTermDominance(window(200, 0, "EVEN"), window(70, 30, "EVEN"), window(35, 15, "EVEN"), window(21, 9, "EVEN"), window(42, 18, "EVEN"), true), { side: "EVEN", triggerRunLength: 4, strength: "moderate" }, "balanced markets use the cautious 4-tick entry");
-assert.deepEqual(classifyShortTermDominance(window(120, 80, "EVEN"), window(60, 40, "EVEN"), window(30, 20, "EVEN"), window(18, 12, "EVEN"), window(36, 24, "EVEN")), { side: "EVEN", triggerRunLength: 3, strength: "strong" });
-assert.deepEqual(classifyShortTermDominance(window(120, 80, "EVEN"), window(60, 40, "EVEN"), window(30, 20, "NEUTRAL"), window(15, 15, "NEUTRAL"), window(36, 24, "EVEN")), { side: "EVEN", triggerRunLength: 4, strength: "moderate" });
+assert.deepEqual(classifyShortTermDominance(window(200, 0, "EVEN"), window(70, 30, "EVEN"), window(35, 15, "EVEN"), window(21, 9, "EVEN"), window(42, 18, "EVEN")), { side: "EVEN", triggerRunLength: 2, strength: "very_strong" }, "strong 100/50 support allows a 2-tick entry");
+assert.deepEqual(classifyShortTermDominance(window(200, 0, "EVEN"), window(70, 30, "EVEN"), window(35, 15, "EVEN"), window(21, 9, "EVEN"), window(42, 18, "EVEN"), true), { side: "EVEN", triggerRunLength: 2, strength: "very_strong" }, "near-balance alone does not override strong supporting evidence");
+assert.deepEqual(classifyShortTermDominance(window(120, 80, "EVEN"), window(60, 40, "EVEN"), window(30, 20, "EVEN"), window(18, 12, "EVEN"), window(36, 24, "EVEN")), { side: "EVEN", triggerRunLength: 2, strength: "very_strong" });
+assert.deepEqual(classifyShortTermDominance(window(120, 80, "EVEN"), window(60, 40, "EVEN"), window(30, 20, "NEUTRAL"), window(15, 15, "NEUTRAL"), window(36, 24, "EVEN")), { side: "EVEN", triggerRunLength: 3, strength: "strong" });
 assert.equal(classifyShortTermDominance(window(120, 80, "EVEN"), window(40, 60, "ODD"), window(20, 30, "ODD"), window(12, 18, "ODD"), window(24, 36, "ODD")), null);
-assert.deepEqual(classifyShortTermDominance(window(80, 120, "ODD"), window(50, 50, "NEUTRAL"), window(25, 25, "NEUTRAL"), window(15, 15, "NEUTRAL"), window(30, 30, "NEUTRAL")), { side: "ODD", triggerRunLength: 4, strength: "moderate" }, "neutral short windows must not suppress a valid 4-tick setup");
+assert.deepEqual(classifyShortTermDominance(window(80, 120, "ODD"), window(50, 50, "NEUTRAL"), window(25, 25, "NEUTRAL"), window(15, 15, "NEUTRAL"), window(30, 30, "NEUTRAL")), { side: "ODD", triggerRunLength: 4, strength: "moderate" }, "neutral short windows use the cautious 4-tick setup");
 
 
 
@@ -29,15 +29,15 @@ assert.equal(classifyShortTermDominance(
 assert.deepEqual(classifyShortTermDominance(
   window(120, 80, "EVEN"), window(60, 40, "EVEN"), window(30, 20, "EVEN"),
   window(18, 12, "ODD"), window(30, 30, "NEUTRAL"),
-), { side: "EVEN", triggerRunLength: 3, strength: "strong" }, "30/60 timing windows must not veto aligned 200/100/50 dominance");
+), { side: "EVEN", triggerRunLength: 2, strength: "very_strong" }, "30/60 timing windows must not veto aligned 200/100/50 dominance");
 assert.deepEqual(classifyShortTermDominance(
   window(120, 80, "EVEN"), window(60, 40, "EVEN"), window(30, 20, "NEUTRAL"),
   window(18, 12, "ODD"), window(30, 30, "NEUTRAL"),
-), { side: "EVEN", triggerRunLength: 4, strength: "moderate" }, "neutral 50-tick momentum uses cautious 4-tick trigger");
+), { side: "EVEN", triggerRunLength: 3, strength: "strong" }, "one supportive window is enough for a 3-tick trigger");
 assert.deepEqual(classifyShortTermDominance(
   window(120, 80, "EVEN"), window(40, 60, "ODD"), window(30, 20, "EVEN"),
   window(18, 12, "EVEN"), window(30, 30, "EVEN"),
-), { side: "EVEN", triggerRunLength: 4, strength: "moderate" }, "one conflicting window must use the cautious trigger, not veto entry");
+), { side: "EVEN", triggerRunLength: 3, strength: "strong" }, "one supportive window keeps a 3-tick opportunity available");
 assert.equal(classifyShortTermDominance(
   window(120, 80, "EVEN"), window(40, 60, "ODD"), window(20, 30, "ODD"),
   window(18, 12, "ODD"), window(24, 36, "ODD"),
@@ -180,7 +180,7 @@ const makeIntel = ({ broad = "EVEN", momentum = "EVEN", long = "EVEN", trend = "
 assert.equal(isSlidingWindowDirectionEligible(makeIntel(), "EVEN"), true);
 assert.equal(isSlidingWindowDirectionEligible(makeIntel({ broad: "ODD", long: "ODD" }), "EVEN"), false);
 assert.equal(isSlidingWindowDirectionEligible(makeIntel({ trend: "CONTRARY", long: "ODD" }), "EVEN"), false);
-assert.equal(isSlidingWindowDirectionEligible(makeIntel({ phase: "TRANSITION" }), "EVEN"), false);
+assert.equal(isSlidingWindowDirectionEligible(makeIntel({ phase: "TRANSITION" }), "EVEN"), true, "transition alone must not block a direction supported by the 1,000/200/100 windows");
 const reversalIntel = makeIntel({ broad: "EVEN", momentum: "ODD", long: "ODD", trend: "CONTRARY", phase: "REVERSAL", mediumMomentum: "ODD" });
 assert.equal(isSlidingWindowReversalConfirmed(reversalIntel, "EVEN"), true);
 assert.equal(isSlidingWindowReversalConfirmed(reversalIntel, "ODD"), false);

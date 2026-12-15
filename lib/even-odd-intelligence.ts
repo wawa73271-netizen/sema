@@ -1,12 +1,13 @@
 export type Parity = "EVEN" | "ODD" | "NEUTRAL";
 
-export type ParityEntrySignal = { side: "DIGITEVEN" | "DIGITODD"; oppositeRunLength: 3 | 4 };
-export type DominanceEntryPlan = { side: "EVEN" | "ODD"; triggerRunLength: 3 | 4; strength: "strong" | "moderate" };
+export type ParityEntrySignal = { side: "DIGITEVEN" | "DIGITODD"; oppositeRunLength: 2 | 3 | 4 };
+export type DominanceEntryPlan = { side: "EVEN" | "ODD"; triggerRunLength: 2 | 3 | 4; strength: "very_strong" | "strong" | "moderate" };
 
-/** Uses 200 ticks as the direction anchor and 100/50 as graded evidence.
- * A single short-window disagreement must not veto a valid 3/4-tick pattern.
- * Only jointly opposing balance AND momentum in both short windows blocks entry.
- * 30/60 and 5/10/20 windows never gate authorization.
+/** Uses the 200-tick window as the anchor and grades 100/50-tick evidence.
+ * Strong, consistent evidence can authorize a 2-tick setup; partial support
+ * uses 3 ticks; mixed evidence uses 4. Only jointly opposing 100/50 balance
+ * and momentum blocks the entry. Shorter windows never independently select
+ * or reverse the session direction.
  */
 export function classifyShortTermDominance(
   recent200: ParityWindowSummary,
@@ -14,7 +15,7 @@ export function classifyShortTermDominance(
   recent50: ParityWindowSummary,
   _recent30: ParityWindowSummary,
   _recent60: ParityWindowSummary,
-  nearBalanced = false,
+  _nearBalanced = false,
 ): DominanceEntryPlan | null {
   const windows = [recent200, recent100, recent50];
   const sizes = [200, 100, 50];
@@ -25,33 +26,31 @@ export function classifyShortTermDominance(
     recent200.oddCount > recent200.evenCount ? "ODD" : null;
   if (!side) return null;
 
-  const leads = (window: ParityWindowSummary) =>
-    side === "EVEN" ? window.evenPercent! > window.oddPercent! : window.oddPercent! > window.evenPercent!;
-  const opposes = (window: ParityWindowSummary) =>
-    side === "EVEN" ? window.oddPercent! > window.evenPercent! : window.evenPercent! > window.oddPercent!;
-  const supportsMomentum = (window: ParityWindowSummary) => window.momentum === side;
-  const opposesMomentum = (window: ParityWindowSummary) =>
+  const lead = (window: ParityWindowSummary) =>
+    side === "EVEN" ? window.evenPercent! - window.oddPercent! : window.oddPercent! - window.evenPercent!;
+  const momentumSupports = (window: ParityWindowSummary) => window.momentum === side;
+  const momentumOpposes = (window: ParityWindowSummary) =>
     window.momentum !== "NEUTRAL" && window.momentum !== side;
+  const short = [recent100, recent50];
+  const jointlyOpposing = short.every((window) => lead(window) < 0 && momentumOpposes(window));
+  if (jointlyOpposing) return null;
 
-  const shortWindows = [recent100, recent50];
-  const jointlyOpposing = shortWindows.filter((window) => opposes(window) && opposesMomentum(window)).length;
-  if (jointlyOpposing === 2) return null;
+  const bothStrong = short.every((window) => lead(window) >= 10 && momentumSupports(window));
+  if (bothStrong) return { side, triggerRunLength: 2, strength: "very_strong" };
 
-  const bothSupport = shortWindows.every((window) => leads(window) && supportsMomentum(window));
-  if (bothSupport && !nearBalanced) return { side, triggerRunLength: 3, strength: "strong" };
-  if (bothSupport && nearBalanced) return { side, triggerRunLength: 4, strength: "moderate" };
+  const supporting = short.filter((window) => lead(window) > 0 && (momentumSupports(window) || window.momentum === "NEUTRAL")).length;
+  if (supporting >= 1) return { side, triggerRunLength: 3, strength: "strong" };
 
-  // Keep the established entry pattern available when evidence is mixed,
-  // neutral, or only one short window briefly disagrees. The 4-tick trigger
-  // is the cautious fallback; the exact tick-pattern detector still applies.
+  // Mixed/uncertain readings remain eligible, but require the longer pattern.
   return { side, triggerRunLength: 4, strength: "moderate" };
 }
-/** Accepts exactly 3 or 4 opposite ticks. Five or more is always rejected. */
+
+/** Accepts the plan's 2/3/4-tick threshold; five or more is rejected. */
 export function detectExactParityEntry(
   ticks: ReadonlyArray<{ digit: number }>,
   dominancePlan: DominanceEntryPlan | null,
 ): ParityEntrySignal | null {
-  if (ticks.length < 3) return null;
+  if (ticks.length < 3 || !dominancePlan) return null;
   const currentDigit = ticks[ticks.length - 1]?.digit;
   if (!Number.isInteger(currentDigit) || currentDigit < 0 || currentDigit > 9) return null;
   const currentParity = currentDigit % 2;
@@ -62,11 +61,10 @@ export function detectExactParityEntry(
     if (!Number.isInteger(digit) || digit < 0 || digit > 9 || digit % 2 !== oppositeParity) break;
     oppositeRunLength += 1;
   }
-  if (oppositeRunLength < 3 || oppositeRunLength > 4) return null;
+  if (oppositeRunLength < dominancePlan.triggerRunLength || oppositeRunLength > 4) return null;
   const entrySide = currentParity === 0 ? "EVEN" : "ODD";
-  if (!dominancePlan || dominancePlan.side !== entrySide) return null;
-
-  return { side: currentParity === 0 ? "DIGITEVEN" : "DIGITODD", oppositeRunLength: oppositeRunLength as 3 | 4 };
+  if (dominancePlan.side !== entrySide) return null;
+  return { side: currentParity === 0 ? "DIGITEVEN" : "DIGITODD", oppositeRunLength: oppositeRunLength as 2 | 3 | 4 };
 }
 
 export type ParityWindowSummary = {
@@ -357,7 +355,7 @@ export function isSlidingWindowDirectionEligible(
   intelligence: SlidingWindowIntelligence | null,
   proposedSide: "EVEN" | "ODD",
 ): boolean {
-  if (!intelligence || intelligence.phase === "COLLECTING" || intelligence.phase === "TRANSITION" || intelligence.phase === "REVERSAL") return false;
+  if (!intelligence || intelligence.phase === "COLLECTING" || intelligence.phase === "REVERSAL") return false;
   const broad = [1000, 200, 100] as const;
   if (broad.some((size) => {
     const metric = intelligence.windows.find((item) => item.size === size);

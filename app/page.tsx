@@ -233,11 +233,15 @@ export default function Home() {
       { summary: summarizeParityWindow(market.ticks, 100), size: 100 },
       { summary: summarizeParityWindow(market.ticks, 50), size: 50 },
     ];
-    const windowsAgree = windows.every(({ summary, size }) =>
+    const supports = ({ summary, size }: typeof windows[number]) =>
       summary.sampleSize >= size &&
       (greenSide === "DIGITEVEN"
-        ? summary.evenPercent! > summary.oddPercent! && summary.momentum === "EVEN"
-        : summary.oddPercent! > summary.evenPercent! && summary.momentum === "ODD"));
+        ? summary.evenPercent! > summary.oddPercent!
+        : summary.oddPercent! > summary.evenPercent!);
+    // Keep the 200-tick anchor, but do not demand perfect agreement from every
+    // shorter window. At least one of 100/50 must corroborate the anchor.
+    const windowsAgree = supports(windows[0]) &&
+      (supports(windows[1]) || supports(windows[2]));
     if (!windowsAgree) return null;
     const greenBlueGroup = [green, blue].filter((item): item is NonNullable<typeof item> => Boolean(item) &&
       item.count >= strongDigitMinimum && item.digit % 2 === green.digit % 2);
@@ -470,8 +474,8 @@ export default function Home() {
               <p className="text-[11px] text-[var(--muted)]">Noise check: {slidingWindowIntelligence.noiseWarning ? "short-window reading conflicts with broad direction; not allowed to change direction" : "no current micro-window conflict detected"}.</p>
               <p className="text-[11px] text-[var(--muted)]">Patterns: 50-tick alternation {((slidingWindowIntelligence.windows.find((item) => item.size === 50)?.alternationRate ?? 0) * 100).toFixed(0)}% · 2/3/4/5+ runs are counted.</p>
             </div>
-            <p className="mt-2 text-[11px] text-[var(--muted)]">Normal 3–4 opposite-tick entries remain unchanged. Two-tick candidates are measured for backtesting only and are not sent to the live buy path. Sliding windows overlap; their readings are not independent confirmations.</p>
-            {balancedTwoTickCandidate && <p className="mt-2 rounded-md bg-amber-50 p-2 text-[11px] font-semibold text-amber-900">Balanced 2-tick candidate detected · research only, not authorized to buy.</p>}
+            <p className="mt-2 text-[11px] text-[var(--muted)]">Live entries can use 2/3/4 opposite ticks according to evidence strength. Five or more are rejected. Short windows grade timing; they do not independently change the locked direction. Sliding windows overlap and are not independent confirmations.</p>
+            {balancedTwoTickCandidate && <p className="mt-2 rounded-md bg-amber-50 p-2 text-[11px] font-semibold text-amber-900">Balanced 2-tick candidate detected · eligible when the active evidence grade supports it.</p>}
           </div>
           <p className="mt-4 text-xs text-[var(--muted)]">Strong digit threshold: 10% of the current observation window.</p>
         </section>
