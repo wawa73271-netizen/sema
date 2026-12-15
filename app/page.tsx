@@ -120,7 +120,7 @@ export default function Home() {
   const currentEvenCount = marketDataCurrent ? market.evenCount : 0;
   const currentOddCount = marketDataCurrent ? market.oddCount : 0;
   const currentLatestTick = marketDataCurrent ? market.latestTick : null;
-  // Every Tick always activates the background scanner; the optional scanner toggle also enables it for manual market selection.
+  // Even/Odd Strategy keeps the all-market scanner active; the toggle enables scanning in other modes.
   const backgroundMarketMonitorEnabled = autoVolatilityScanEnabled || (contractFamily === "even_odd" && mode === "strategy") || (evenOddEveryTickEnabled && mode === "strategy");
   const volatilityScanner = useVolatilityScanner(backgroundMarketMonitorEnabled);
   // Near-balanced parity is a cautious mode: it limits the next Every Tick run
