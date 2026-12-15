@@ -120,6 +120,13 @@ const risingLong = analyzeSlidingWindowIntelligence(slidingTicks, risingLongHist
 assert.equal(risingLong.longTermTrendSide, "EVEN");
 assert.equal(risingLong.trendAlignment, "ALIGNED");
 assert.equal(risingLong.momentumSide, "EVEN");
+const gradualLongHistory = Array.from({ length: 5 }, (_, index) => ({
+  sequence: index + 1,
+  percentages: { 1000: 51.5 + index * 0.1, 200: 52, 100: 52, 50: 50, 20: 50, 10: 50, 5: 50 },
+}));
+const gradualLong = analyzeSlidingWindowIntelligence(slidingTicks, gradualLongHistory, 1001);
+assert.equal(gradualLong.longTermTrendSide, "EVEN", "small but persistent 0.1pp changes must be detected in the 1,000-tick window");
+
 const fallingLongHistory = Array.from({ length: 5 }, (_, index) => ({
   sequence: index + 1,
   percentages: { 1000: 52 - index * 0.5, 200: 52, 100: 52, 50: 50, 20: 50, 10: 50, 5: 50 },
