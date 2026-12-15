@@ -114,7 +114,7 @@ export default function Home() {
   const showLoginError = useCallback((message: string) => setLoginError(message), []);
   const market = useDerivMarket();
   // Every Tick always activates the background scanner; the optional scanner toggle also enables it for manual market selection.
-  const backgroundMarketMonitorEnabled = autoVolatilityScanEnabled || (evenOddEveryTickEnabled && mode === "strategy");
+  const backgroundMarketMonitorEnabled = autoVolatilityScanEnabled || (contractFamily === "even_odd" && mode === "strategy") || (evenOddEveryTickEnabled && mode === "strategy");
   const volatilityScanner = useVolatilityScanner(backgroundMarketMonitorEnabled);
   // Near-balanced parity is a cautious mode: it limits the next Every Tick run
   // to at most three individual purchases, independently of entry streak length.
@@ -130,39 +130,45 @@ export default function Home() {
   const adaptiveRunBuyLimit = capBalancedMarketBuyCount(marketRecommendedBuyCount, shortTermParityBalance.score, market.ticks.length >= 50);
   const marketChallengeRef = useRef<{ symbol: string; evaluations: number } | null>(null);
   useEffect(() => {
-    if (!autoVolatilityScanEnabled) {
+    if (!backgroundMarketMonitorEnabled) {
       marketChallengeRef.current = null;
       return;
     }
-    // Recovery debt is account-wide, not tied to the market that created it.
-    // While stopped, keep the normal scanner free to select the best eligible
-    // market; the original loss market remains recorded in the recovery ledger.
-    // Never carry a challenger streak across an active bot/contract boundary.
-    if (botRunning || executionUi.contractOpen) {
+    const strategyScanning = contractFamily === "even_odd" && mode === "strategy";
+    // Scan continuously while a trade is open, but never change the active
+    // contract's underlying market. A handoff is permitted only at a clean
+    // purchase boundary (no open contract or pending buy).
+    if (botRunning && (!strategyScanning || executionUi.contractOpen)) {
       marketChallengeRef.current = null;
       return;
     }
-    const best = volatilityScanner.bestMarket;
+    const best = strategyScanning
+      ? volatilityScanner.bestStrategyMarket
+      : volatilityScanner.bestMarket;
     if (!best || best.market.symbol === market.selectedSymbol) {
       marketChallengeRef.current = null;
       return;
     }
     const current = volatilityScanner.results.find((item) => item.market.symbol === market.selectedSymbol);
-    const hasAdvantage = !current || !current.eligible || best.score >= current.score + 8;
+    const bestCombinedScore = best.score + (strategyScanning ? best.strategyScore : 0);
+    const currentCombinedScore = current ? current.score + (strategyScanning ? current.strategyScore : 0) : 0;
+    const currentPasses = current?.eligible && (!strategyScanning || current.strategyEligible);
+    const hasAdvantage = !currentPasses || bestCombinedScore >= currentCombinedScore + 8;
     if (!hasAdvantage) {
       marketChallengeRef.current = null;
       return;
     }
-    // Require the same eligible challenger to retain its 8-point advantage
-    // for three consecutive scanner updates before changing the selected market.
+    // Two consecutive updates are enough for a live strategy handoff; while
+    // stopped retain the original three-update anti-flapping requirement.
     const previous = marketChallengeRef.current;
     const evaluations = previous?.symbol === best.market.symbol ? previous.evaluations + 1 : 1;
     marketChallengeRef.current = { symbol: best.market.symbol, evaluations };
-    if (evaluations >= 3) {
+    const requiredEvaluations = botRunning ? 2 : 3;
+    if (evaluations >= requiredEvaluations) {
       market.setSelectedSymbol(best.market.symbol);
       marketChallengeRef.current = null;
     }
-  }, [autoVolatilityScanEnabled, botRunning, executionUi.contractOpen, recoveryMarketLock, volatilityScanner.bestMarket, volatilityScanner.results, market.selectedSymbol, market.setSelectedSymbol]);
+  }, [backgroundMarketMonitorEnabled, autoVolatilityScanEnabled, botRunning, mode, contractFamily, executionUi.contractOpen, recoveryMarketLock, volatilityScanner.bestMarket, volatilityScanner.bestStrategyMarket, volatilityScanner.results, market.selectedSymbol, market.setSelectedSymbol]);
   const total = market.ticks.length;
   const recent50 = useMemo(() => summarizeParityWindow(market.ticks, 50), [market.ticks]);
   const recent20 = useMemo(() => summarizeParityWindow(market.ticks, 20), [market.ticks]);
@@ -505,12 +511,13 @@ export default function Home() {
                 {autoVolatilityScanEnabled ? "ON · scanning" : "OFF"}
               </button>
             </div>
-            <p className="bot-note">Scans every Volatility market returned by Deriv, including standard and 1-second variants. It ranks general market characteristics only; it does not evaluate the Even/Odd entry pattern or predict trade outcomes. Automatic market selection is allowed only while the bot is stopped and no contract is open.</p>
+            <p className="bot-note">Continuously scans all Volatility markets returned by Deriv, including standard and 1-second variants. In Even/Odd Strategy mode it also grades each market independently using its 1,000-tick history, parity momentum and 3/4-tick entry-pattern history. It can hand off to a better eligible market between purchases while the bot is running; an open or pending contract is never moved.</p>
             {contractFamily === "even_odd" && recoveryEnabled && recoveryMarketLock.status === "pending" && recoveryMarketLock.symbol && <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50 p-2 text-xs text-amber-900">Recovery debt originated on: {recoveryMarketLock.symbol}. Outstanding recovery debt: {recoveryMarketLock.outstandingLoss.toFixed(2)} {accountBalance?.currency ?? ""}. The debt remains account-wide; automatic scanning may select another eligible market before the next run.</p>}
             <div className="bot-row"><span>Scanner connection:</span><strong>{backgroundMarketMonitorEnabled ? volatilityScanner.connection : "OFF"}</strong></div>
             <div className="bot-row"><span>Pending run purchase limit:</span><strong>{adaptiveRunBuyLimit} / 10 buys</strong></div>
             <p className="bot-note">Market-quality ranking is separate from execution sizing. The pending Every Tick run allowance is calculated by the selected-market Even/Odd strategy assessor using its existing short-term balance, momentum and entry-pattern assessment; a general market-quality score cannot increase trade size.</p>
             {volatilityScanner.error && <p role="status" className="text-xs text-rose-700">{volatilityScanner.error}</p>}
+            {contractFamily === "even_odd" && mode === "strategy" && volatilityScanner.bestStrategyMarket && <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3"><p className="text-xs font-semibold uppercase tracking-wide text-emerald-800">Best Even/Odd strategy market</p><p className="mt-1 font-semibold text-emerald-950">{volatilityScanner.bestStrategyMarket.market.name}</p><p className="mt-1 text-xs text-emerald-800">General quality {volatilityScanner.bestStrategyMarket.score}/100 · Strategy assessment {volatilityScanner.bestStrategyMarket.strategyScore}/100 · Historical 3/4 patterns {volatilityScanner.bestStrategyMarket.strategyEntryPatterns} · 50-tick momentum {volatilityScanner.bestStrategyMarket.strategyMomentum50}</p></div>}
             {volatilityScanner.bestMarket && <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3">
               <p className="text-xs font-semibold uppercase tracking-wide text-emerald-800">Highest-quality market</p>
               <p className="mt-1 font-semibold text-emerald-950">{volatilityScanner.bestMarket.market.name}</p>
@@ -519,10 +526,10 @@ export default function Home() {
             </div>}
             <div className="space-y-2">
               {volatilityScanner.results.map((item) => <div key={item.market.symbol} className="flex items-center justify-between gap-3 rounded-lg border border-[var(--border)] p-2 text-xs">
-                <div className="min-w-0 flex-1"><p className="truncate font-semibold">{item.market.name}</p><p className="text-[var(--muted)]">{item.observedTicks}/1,000 ticks · {item.status} · E {item.evenPercent?.toFixed(1) ?? "—"}% / O {item.oddPercent?.toFixed(1) ?? "—"}%</p><p className="text-[var(--muted)]">Strong E [{item.strongEvenDigits.join(",") || "—"}] · O [{item.strongOddDigits.join(",") || "—"}] · Green {item.greenDigit ?? "—"} {item.greenSide ?? ""} · Blue {item.blueDigit ?? "—"} {item.blueSide ?? ""}</p><p className="text-[var(--muted)]">Speed {item.tickSpeedScore?.toFixed(1) ?? "—"}/15 · Digit stability {item.distributionStabilityScore?.toFixed(1) ?? "—"}/15 · Dominance {item.dominanceConsistencyScore?.toFixed(1) ?? "—"}/10</p><p className="text-[var(--muted)]">Concentration {item.concentrationScore?.toFixed(1) ?? "—"}/10 · Parity stability {item.parityStabilityScore?.toFixed(1) ?? "—"}/10 · Turnover {item.digitTurnoverScore?.toFixed(1) ?? "—"}/10 · Runs {item.runBehaviourScore?.toFixed(1) ?? "—"}/5 · Data {item.dataQualityScore?.toFixed(1) ?? "—"}/5</p></div>
+                <div className="min-w-0 flex-1"><p className="truncate font-semibold">{item.market.name}</p><p className="text-[var(--muted)]">{item.observedTicks}/1,000 ticks · {item.status} · E {item.evenPercent?.toFixed(1) ?? "—"}% / O {item.oddPercent?.toFixed(1) ?? "—"}%</p><p className="text-[var(--muted)]">Strong E [{item.strongEvenDigits.join(",") || "—"}] · O [{item.strongOddDigits.join(",") || "—"}] · Green {item.greenDigit ?? "—"} {item.greenSide ?? ""} · Blue {item.blueDigit ?? "—"} {item.blueSide ?? ""}</p><p className="text-[var(--muted)]">Even/Odd {item.strategyEligible ? `READY · ${item.strategyScore}/100 · ${item.strategyEntryPatterns} patterns` : `NOT READY · ${item.strategyEntryPatterns} patterns`} · Speed {item.tickSpeedScore?.toFixed(1) ?? "—"}/15 · Digit stability {item.distributionStabilityScore?.toFixed(1) ?? "—"}/15 · Dominance {item.dominanceConsistencyScore?.toFixed(1) ?? "—"}/10</p><p className="text-[var(--muted)]">Concentration {item.concentrationScore?.toFixed(1) ?? "—"}/10 · Parity stability {item.parityStabilityScore?.toFixed(1) ?? "—"}/10 · Turnover {item.digitTurnoverScore?.toFixed(1) ?? "—"}/10 · Runs {item.runBehaviourScore?.toFixed(1) ?? "—"}/5 · Data {item.dataQualityScore?.toFixed(1) ?? "—"}/5</p></div>
                 <div className="shrink-0 text-right"><strong className="tabular-nums">{item.status === "READY" ? item.score : "—"}</strong><p className="text-[10px] text-[var(--muted)]">{item.eligible ? "QUALITY PASS" : item.status === "READY" ? "DATA CHECK" : "COLLECTING"}</p></div>
               </div>)}
-              {!volatilityScanner.results.length && <p className="text-xs text-[var(--muted)]">{autoVolatilityScanEnabled ? "Discovering Volatility markets…" : "Enable scanning to compare markets."}</p>}
+              {!volatilityScanner.results.length && <p className="text-xs text-[var(--muted)]">{backgroundMarketMonitorEnabled ? "Discovering Volatility markets…" : "Enable scanning to compare markets."}</p>}
             </div>
             <p className="bot-note">The 100-point score ranks general market characteristics, not expected profit or win probability. Strong-digit/Green-Blue alignment (20), tick-speed consistency (15), digit-distribution stability (15), 200/100/50 dominance consistency (10), digit concentration (10), parity-percentage stability (10), Green/Blue turnover (10), natural parity-run behaviour (5), and tick-data quality (5). A separate Even/Odd strategy evaluation must validate actual results before trading.</p>
           </div>
