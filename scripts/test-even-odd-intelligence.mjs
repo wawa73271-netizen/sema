@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { analyzeSlidingWindowIntelligence, calculateExpectedValue, classifyOppositeStreak, confirmsExtremeImbalance, classifyShortTermDominance, detectBalancedTwoTickCandidate, detectExactParityEntry, summarizeHistoricalPerformance, summarizeParityWindow } from "../lib/even-odd-intelligence.ts";
+import { analyzeSlidingWindowIntelligence, isSlidingWindowDirectionEligible, isSlidingWindowReversalConfirmed, isSlidingWindowRecoveryConfirmed, calculateExpectedValue, classifyOppositeStreak, confirmsExtremeImbalance, classifyShortTermDominance, detectBalancedTwoTickCandidate, detectExactParityEntry, summarizeHistoricalPerformance, summarizeParityWindow } from "../lib/even-odd-intelligence.ts";
 
 const digits = (values) => values.map((digit) => ({ digit }));
 const plan = (side, triggerRunLength, strength) => ({ side, triggerRunLength, strength });
@@ -155,3 +155,30 @@ const balancedHistory = Array.from({ length: 5 }, (_, index) => ({
 const balancedIntelligence = analyzeSlidingWindowIntelligence(balancedTicks, balancedHistory, 1000);
 assert.equal(detectBalancedTwoTickCandidate([...balancedTicks.slice(0, -3), { digit: 1 }, { digit: 3 }, { digit: 2 }], "EVEN", balancedIntelligence), false,
   "candidate requires persistent supporting momentum, which balanced snapshots do not provide");
+
+ 
+// Live authorization tests: the sliding-window intelligence must affect the
+// actual strategy decision, not remain display-only telemetry.
+const mkMetric = (size, side, persistent = true) => ({
+  size, sampleSize: size, evenPercent: side === "EVEN" ? 55 : 45,
+  oddPercent: side === "EVEN" ? 45 : 55, gainingSide: persistent ? side : "NEUTRAL",
+  percentageChangePoints: persistent ? (side === "EVEN" ? 1 : -1) : 0,
+  persistent, longestEvenRun: 3, longestOddRun: 3, averageRunLength: 2,
+  alternationRate: 0.5, runs2: 10, runs3: 2, runs4: 1, runs5Plus: 0,
+});
+const makeIntel = ({ broad = "EVEN", momentum = "EVEN", long = "EVEN", trend = "ALIGNED", phase = "DOMINANCE", persistent = true } = {}) => ({
+  windows: [1000,200,100,50,20,10,5].map(size => mkMetric(size, size === 1000 ? long : size === 50 || size === 20 ? momentum : broad, persistent)),
+  phase, broadSide: broad, momentumSide: momentum, longTermTrendSide: long,
+  longTermTrendChangePoints: 1, trendAlignment: trend, noiseWarning: false,
+  snapshot: { sequence: 1000, percentages: {} },
+});
+assert.equal(isSlidingWindowDirectionEligible(makeIntel(), "EVEN"), true);
+assert.equal(isSlidingWindowDirectionEligible(makeIntel({ broad: "ODD", long: "ODD" }), "EVEN"), false);
+assert.equal(isSlidingWindowDirectionEligible(makeIntel({ trend: "CONTRARY", long: "ODD" }), "EVEN"), false);
+assert.equal(isSlidingWindowDirectionEligible(makeIntel({ phase: "TRANSITION" }), "EVEN"), false);
+const reversalIntel = makeIntel({ broad: "EVEN", momentum: "ODD", long: "ODD", trend: "CONTRARY", phase: "REVERSAL" });
+assert.equal(isSlidingWindowReversalConfirmed(reversalIntel, "EVEN"), true);
+assert.equal(isSlidingWindowReversalConfirmed(reversalIntel, "ODD"), false);
+assert.equal(isSlidingWindowRecoveryConfirmed(makeIntel(), "EVEN"), true);
+assert.equal(isSlidingWindowRecoveryConfirmed(makeIntel({ broad: "ODD", momentum: "ODD", long: "ODD", trend: "ALIGNED" }), "EVEN"), false);
+assert.equal(isSlidingWindowRecoveryConfirmed(makeIntel({ broad: "EVEN", momentum: "ODD", long: "EVEN" }), "EVEN"), false);
