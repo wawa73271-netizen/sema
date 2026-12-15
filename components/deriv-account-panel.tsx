@@ -2054,7 +2054,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       setContractsSymbol(symbol);
       socket.send(JSON.stringify({ contracts_for: symbol, req_id: CONTRACTS_REQ_ID }));
     }
-  }, [symbol, strategyTickSequence, onStrategyDirectionChange]);
+  }, [symbol, onStrategyDirectionChange]);
 
   useEffect(() => { setQuotes({}); setProposalError(""); }, [stake, stake2, durationTicks, accountId]);
 
