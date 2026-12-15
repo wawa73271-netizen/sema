@@ -185,7 +185,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
   const lastSettlementSnapshotRef = useRef<TickDiagnosticSnapshot | null>(null);
 
   useEffect(() => {
-    onExecutionUiStateChange({ started: hasStartedRun, running: autoRunning, paused: autoPaused, contractOpen: Boolean(activeContractId || executionBusy || pendingBuyRef.current), ticks: executionProgress.ticks, duration: executionProgress.duration, result: executionProgress.result });
+    onExecutionUiStateChange({ started: hasStartedRun, running: autoRunning, paused: autoPaused, contractOpen: Boolean(activeContractId || executionBusy || pendingBuyRef.current || autoTradeInFlightRef.current || everyTickProposalsRef.current.size || everyTickRowsRef.current.size || everyTickBuysRef.current.size || everyTickReservedStakeRef.current.size), ticks: executionProgress.ticks, duration: executionProgress.duration, result: executionProgress.result });
   }, [hasStartedRun, autoRunning, autoPaused, activeContractId, executionBusy, executionProgress, onExecutionUiStateChange]);
 
   function reserveSharedRequestBudget(count = 1): boolean {
