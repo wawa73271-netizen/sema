@@ -2048,6 +2048,8 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     setQuotes({}); setProposalError("");
     const socket = socketRef.current;
     if (socket?.readyState === WebSocket.OPEN && symbol) {
+      contractsRef.current = null;
+      contractsSymbolRef.current = symbol;
       setContracts(null);
       setContractsSymbol(symbol);
       socket.send(JSON.stringify({ contracts_for: symbol, req_id: CONTRACTS_REQ_ID }));
