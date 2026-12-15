@@ -8,7 +8,7 @@ import { BotPerformanceSidebar } from "@/components/bot-performance-sidebar";
 import { BotBuilderWorkspace, BotWidget } from "@/components/bot-builder-workspace";
 import { RiseFallWorkspace } from "@/components/rise-fall-workspace";
 import { RiseFallExecutionPanel } from "@/components/rise-fall-execution-panel";
-import { classifyShortTermDominance, detectExactParityEntry, summarizeParityWindow } from "@/lib/even-odd-intelligence";
+import { analyzeSlidingWindowIntelligence, classifyShortTermDominance, detectBalancedTwoTickCandidate, detectExactParityEntry, summarizeParityWindow, type SlidingWindowHistorySnapshot } from "@/lib/even-odd-intelligence";
 import { EvenOddHistoricalPerformance } from "@/components/even-odd-historical-performance";
 import { useVolatilityScanner } from "@/hooks/use-volatility-scanner";
 import { assessEvenOddStrategyMarket } from "@/lib/even-odd-market-assessment";
@@ -167,6 +167,24 @@ export default function Home() {
   const recent20 = useMemo(() => summarizeParityWindow(market.ticks, 20), [market.ticks]);
   const recent10 = useMemo(() => summarizeParityWindow(market.ticks, 10), [market.ticks]);
   const recent5 = useMemo(() => summarizeParityWindow(market.ticks, 5), [market.ticks]);
+  // Keep a small rolling history of per-tick snapshots. These are overlapping
+  // observations and are used for persistence/noise checks, never counted as
+  // independent statistical samples.
+  const slidingWindowHistoryRef = useRef<SlidingWindowHistorySnapshot[]>([]);
+  const slidingWindowIntelligence = useMemo(
+    () => analyzeSlidingWindowIntelligence(market.ticks, slidingWindowHistoryRef.current, market.tickSequence),
+    [market.ticks, market.tickSequence],
+  );
+  useEffect(() => {
+    const history = slidingWindowHistoryRef.current;
+    if (history[history.length - 1]?.sequence === slidingWindowIntelligence.snapshot.sequence) return;
+    slidingWindowHistoryRef.current = [...history, slidingWindowIntelligence.snapshot].slice(-8);
+  }, [slidingWindowIntelligence, market.tickSequence]);
+  const balancedTwoTickCandidate = detectBalancedTwoTickCandidate(
+    market.ticks,
+    strategyDirection === "DIGITEVEN" ? "EVEN" : strategyDirection === "DIGITODD" ? "ODD" : null,
+    slidingWindowIntelligence,
+  );
   const evenPercent = total ? (market.evenCount / total * 100).toFixed(1) : "—";
   const oddPercent = total ? (market.oddCount / total * 100).toFixed(1) : "—";
   type ParityTrend = "DIGITEVEN" | "DIGITODD" | "NEUTRAL";
@@ -272,6 +290,7 @@ export default function Home() {
     evenPercent200: null, oddPercent200: null, evenPercent100: null, oddPercent100: null,
     evenPercent50: null, oddPercent50: null,
     momentum10: "UNKNOWN", evenPercent10: null, oddPercent10: null, parityTrend: "NEUTRAL",
+    slidingWindow: null,
   });
   strategyMarketContextRef.current = {
     tickSequence: market.tickSequence,
@@ -291,6 +310,7 @@ export default function Home() {
     evenPercent50: recent50.evenPercent, oddPercent50: recent50.oddPercent,
     momentum10: recent10.momentum, evenPercent10: recent10.evenPercent, oddPercent10: recent10.oddPercent,
     parityTrend,
+    slidingWindow: slidingWindowIntelligence,
   };
   const strategyTickEpoch = Number(market.latestTick?.epoch ?? 0);
   const strategyTickSequence = market.tickSequence;
@@ -428,20 +448,29 @@ export default function Home() {
             <p className="mt-2 text-[11px] text-[var(--muted)]">Trend compares the current balance with its reading five incoming ticks earlier. Changes below 0.2 percentage points are neutral.</p>
           </div>
           <div className="mt-4 rounded-lg border border-[var(--border)] p-3">
-            <p className="text-xs font-semibold text-[var(--muted)]">SHORT-TERM MARKET MONITOR</p>
-            <div className="mt-3 grid grid-cols-2 gap-3">
-              <div>
-                <p className="text-xs text-[var(--muted)]">Last 50 ticks</p>
-                <p className="mt-1 text-sm font-semibold tabular-nums">{recent50.sampleSize ? `E ${recent50.evenPercent?.toFixed(1)}% · O ${recent50.oddPercent?.toFixed(1)}%` : "Collecting…"}</p>
-                <p className="mt-1 text-xs text-[var(--muted)]">{recent50.momentum === "NEUTRAL" ? "No half-window shift" : `${recent50.momentum} gaining in second half`}</p>
-              </div>
-              <div>
-                <p className="text-xs text-[var(--muted)]">Last 10 ticks</p>
-                <p className="mt-1 text-sm font-semibold tabular-nums">{recent10.sampleSize ? `E ${recent10.evenPercent?.toFixed(1)}% · O ${recent10.oddPercent?.toFixed(1)}%` : "Collecting…"}</p>
-                <p className="mt-1 text-xs text-[var(--muted)]">{recent10.momentum === "NEUTRAL" ? "No half-window shift" : `${recent10.momentum} gaining in second half`}</p>
-              </div>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs font-semibold text-[var(--muted)]">SLIDING-WINDOW INTELLIGENCE</p>
+              <span className="rounded-full bg-[var(--panel-soft)] px-2 py-1 text-[11px] font-semibold">{slidingWindowIntelligence.phase}</span>
             </div>
-            <p className="mt-3 text-[11px] text-[var(--muted)]">Context only: normal entries remain immediate after 3–4 opposite bits. A 2-bit entry is allowed only when 10- and 50-tick momentum, parity trend, and the 50-tick percentage lead all agree.</p>
+            <p className="mt-1 text-[11px] text-[var(--muted)]">Broad side: {slidingWindowIntelligence.broadSide} · Persistent 50/20 momentum: {slidingWindowIntelligence.momentumSide}</p>
+            <div className="mt-3 overflow-x-auto">
+              <table className="w-full min-w-[460px] text-left text-xs">
+                <thead><tr className="border-b border-[var(--border)] text-[var(--muted)]"><th className="py-2 pr-2">Window</th><th className="py-2 pr-2">E / O</th><th className="py-2 pr-2">E change</th><th className="py-2 pr-2">Gaining</th><th className="py-2">Runs E/O</th></tr></thead>
+                <tbody>{slidingWindowIntelligence.windows.map((item) => <tr key={item.size} className="border-b border-[var(--border)] last:border-0">
+                  <td className="py-2 pr-2 font-semibold">{item.size.toLocaleString()}</td>
+                  <td className="py-2 pr-2 tabular-nums">{item.evenPercent === null ? "—" : `${item.evenPercent.toFixed(1)} / ${item.oddPercent?.toFixed(1)}%`}</td>
+                  <td className="py-2 pr-2 tabular-nums">{item.percentageChangePoints === null ? "—" : `${item.percentageChangePoints > 0 ? "+" : ""}${item.percentageChangePoints.toFixed(1)}pp`}</td>
+                  <td className="py-2 pr-2">{item.persistent ? item.gainingSide : "Unconfirmed"}</td>
+                  <td className="py-2 tabular-nums">{item.longestEvenRun}/{item.longestOddRun}</td>
+                </tr>)}</tbody>
+              </table>
+            </div>
+            <div className="mt-3 grid gap-2 sm:grid-cols-2">
+              <p className="text-[11px] text-[var(--muted)]">Noise check: {slidingWindowIntelligence.noiseWarning ? "short-window reading conflicts with broad direction; not allowed to change direction" : "no current micro-window conflict detected"}.</p>
+              <p className="text-[11px] text-[var(--muted)]">Patterns: 50-tick alternation {((slidingWindowIntelligence.windows.find((item) => item.size === 50)?.alternationRate ?? 0) * 100).toFixed(0)}% · 2/3/4/5+ runs are counted.</p>
+            </div>
+            <p className="mt-2 text-[11px] text-[var(--muted)]">Normal 3–4 opposite-tick entries remain unchanged. Two-tick candidates are measured for backtesting only and are not sent to the live buy path. Sliding windows overlap; their readings are not independent confirmations.</p>
+            {balancedTwoTickCandidate && <p className="mt-2 rounded-md bg-amber-50 p-2 text-[11px] font-semibold text-amber-900">Balanced 2-tick candidate detected · research only, not authorized to buy.</p>}
           </div>
           <p className="mt-4 text-xs text-[var(--muted)]">Strong digit threshold: 10% of the current observation window.</p>
         </section>
