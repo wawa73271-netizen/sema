@@ -87,10 +87,11 @@ const makeParity = (even, odd) => [
   ...Array.from({ length: odd }, () => ({ digit: 1 })),
 ];
 const slidingTicks = [
-  ...makeParity(410, 400),
+  ...makeParity(410, 390),
   ...makeParity(58, 42),
   ...makeParity(22, 28),
   ...makeParity(22, 8),
+  ...makeParity(0, 10),
   ...makeParity(3, 2),
   ...makeParity(5, 0),
 ];
