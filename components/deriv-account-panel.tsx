@@ -56,6 +56,7 @@ type Props = {
   recoveryTarget: number;
   tradeSide: DigitContractType;
   strategyDirection: DigitContractType | null;
+  onStrategyDirectionChange: (side: "EVEN" | "ODD" | null) => void;
   strategyEntrySignal: DigitContractType | null;
   strategyTickEpoch: number;
   strategyTickSequence: number;
@@ -79,7 +80,7 @@ function accountTypeLabel(accountType: string): "Demo" | "Real" {
   return accountType.toLowerCase().includes("real") ? "Real" : "Demo";
 }
 
-export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses, targetProfit, stopLoss, durationTicks, mode, burstEnabled, everyTickEnabled, adaptiveRunBuyLimit, recoveryEnabled, recoveryLossLimitPercent, recoveryTarget, tradeSide, strategyDirection, strategyEntrySignal, strategyTickEpoch, strategyTickSequence, strategyLatestDigit, strategyEntryContext, strategyTickSnapshotRef, strategyMarketContextRef, runCommand, onRunStateChange, onRecoveryStateChange, onSettlement, onExecutionUiStateChange, onConnectionStatusChange, onLoginStateChange, onChooseAccountRequired, onLoginError, onBalanceChange }: Props) {
+export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses, targetProfit, stopLoss, durationTicks, mode, burstEnabled, everyTickEnabled, adaptiveRunBuyLimit, recoveryEnabled, recoveryLossLimitPercent, recoveryTarget, tradeSide, strategyDirection, onStrategyDirectionChange, strategyEntrySignal, strategyTickEpoch, strategyTickSequence, strategyLatestDigit, strategyEntryContext, strategyTickSnapshotRef, strategyMarketContextRef, runCommand, onRunStateChange, onRecoveryStateChange, onSettlement, onExecutionUiStateChange, onConnectionStatusChange, onLoginStateChange, onChooseAccountRequired, onLoginError, onBalanceChange }: Props) {
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [accountId, setAccountId] = useState("");
   const derivAppIdRef = useRef("");
@@ -994,6 +995,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     const confirmation = `Start automatic ${mode === "run" ? "RUN" : "Strategy"} trading on ${realAccount ? "REAL" : "demo"} account ${currentAccount.account_id}?\n\n${realAccount ? "REAL MONEY WILL BE TRADED. " : ""}Stake 1: ${amount} ${currentAccount.currency}\nStake 2 after one loss: ${secondAmount} ${currentAccount.currency}\nStop after: ${lossLimit} consecutive loss(es)\nDuration: ${duration} tick(s)\nMarket: ${symbol}\nBurst buying: ${burstEnabled ? "ON · 3 contracts per signal" : "OFF"}\nEvery Tick: ${everyTickEnabled ? `ON · ${Math.max(1, Math.min(10, adaptiveRunBuyLimit))} purchases selected for the pending run (1–10)` : "OFF"}${recoverySummary}\nStarting stake reserve: ${requiredStartBalance.toFixed(2)} ${currentAccount.currency}\n\nNo confirmation will be requested for each trade.`;
     if (!window.confirm(confirmation)) return;
 
+    onStrategyDirectionChange(null);
     sessionIdRef.current = "";
     sessionUserIdRef.current = "";
     sessionCreationPromiseRef.current = null;
@@ -1006,7 +1008,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       baseStake: amount, secondStake: secondAmount, currentStake: amount, maxConsecutiveLosses: lossLimit, duration, mode, side: tradeSide,
       // Strategy RUN may begin before the initial 1,000-tick analysis is ready.
       // Lock the first valid direction later, before allowing any purchase.
-      strategySide: mode === "strategy" ? strategyDirection : null,
+      strategySide: null,
       strategyEntryTriggered: false,
       strategyLastTickSequence: strategyTickSequence,
       directionWarningActive: false,
@@ -1086,6 +1088,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
         return;
       }
       config.strategySide = strategyDirection;
+      onStrategyDirectionChange(strategyDirection === "DIGITEVEN" ? "EVEN" : "ODD");
       config.strategyLastTickSequence = strategyTickSequence;
       void recordStrategyEvent(
         "direction_locked",
@@ -1116,6 +1119,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       isSlidingWindowReversalConfirmed(marketContext.slidingWindow, oldLabel);
     if (reversalConfirmed) {
       config.strategySide = oppositeSide;
+      onStrategyDirectionChange(oppositeSide === "DIGITEVEN" ? "EVEN" : "ODD");
       config.side = oppositeSide;
       config.oppositeSideConsecutiveCount = 0;
       config.directionWarningActive = false;
@@ -1485,7 +1489,15 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       const socket = new WebSocket(result.url);
       socketRef.current = socket;
       socketAccountIdRef.current = selectedAccountId;
+      const connectionTimeout = setTimeout(() => {
+        if (socketRef.current === socket && socket.readyState !== WebSocket.OPEN) {
+          setWsStatus("error");
+          setMessage("Deriv connection timed out. Reconnecting…");
+          try { socket.close(); } catch { /* onclose owns reconnect scheduling. */ }
+        }
+      }, 15000);
       socket.onopen = () => {
+        clearTimeout(connectionTimeout);
         reconnectAttemptsRef.current = 0;
         setWsStatus("connected");
         socket.send(JSON.stringify({ balance: 1, subscribe: 1, req_id: 1 }));
@@ -1500,6 +1512,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
         void recoverPersistedExecution();
       };
       socket.onerror = () => {
+        clearTimeout(connectionTimeout);
         if (socketRef.current !== socket) return;
         setWsStatus("error");
         setMessage("Could not connect your account.");
@@ -1507,6 +1520,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
         try { socket.close(); } catch { /* onclose schedules the reconnect. */ }
       };
       socket.onclose = () => {
+        clearTimeout(connectionTimeout);
         if (socketRef.current !== socket) return;
         if (intentionallyClosedRef.current.has(socket)) return;
         if (heartbeatTimerRef.current) clearInterval(heartbeatTimerRef.current);
