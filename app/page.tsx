@@ -453,7 +453,7 @@ export default function Home() {
               <p className="text-xs font-semibold text-[var(--muted)]">SLIDING-WINDOW INTELLIGENCE</p>
               <span className="rounded-full bg-[var(--panel-soft)] px-2 py-1 text-[11px] font-semibold">{slidingWindowIntelligence.phase}</span>
             </div>
-            <p className="mt-1 text-[11px] text-[var(--muted)]">Broad side: {slidingWindowIntelligence.broadSide} · Persistent 50/20 momentum: {slidingWindowIntelligence.momentumSide}</p>
+            <p className="mt-1 text-[11px] text-[var(--muted)]">Broad side: {slidingWindowIntelligence.broadSide} · Persistent 1,000-tick trend: {slidingWindowIntelligence.longTermTrendSide} ({slidingWindowIntelligence.longTermTrendChangePoints === null ? "collecting" : `${slidingWindowIntelligence.longTermTrendChangePoints > 0 ? "+" : ""}${slidingWindowIntelligence.longTermTrendChangePoints.toFixed(2)}pp`}) · Weighted momentum: {slidingWindowIntelligence.momentumSide} · Trend: {slidingWindowIntelligence.trendAlignment}</p>
             <div className="mt-3 overflow-x-auto">
               <table className="w-full min-w-[460px] text-left text-xs">
                 <thead><tr className="border-b border-[var(--border)] text-[var(--muted)]"><th className="py-2 pr-2">Window</th><th className="py-2 pr-2">E / O</th><th className="py-2 pr-2">E change</th><th className="py-2 pr-2">Gaining</th><th className="py-2">Runs E/O</th></tr></thead>
