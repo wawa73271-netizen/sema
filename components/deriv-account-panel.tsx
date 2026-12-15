@@ -1361,13 +1361,24 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
             setExecutionMessage("All purchases in this run have settled. Waiting for a fresh valid entry.");
           }
         } else if (autoRunningRef.current && openTradesRef.current.size === 0 && burstRemainingRef.current === 0 && !pendingBuyRef.current && !autoTradeInFlightRef.current) {
-          const nextSide = config.mode === "strategy" ? config.strategySide : config.side;
-          if (!nextSide) await finishAutomaticRun("Strategy direction was not locked.", "error");
-          else if (config.burstEnabled) {
-            burstRemainingRef.current = 3;
-            burstStakeRef.current = config.currentStake;
-            requestAutomatedProposal(nextSide, burstStakeRef.current);
-          } else requestAutomatedProposal(nextSide, config.currentStake);
+          if (config.mode === "strategy" && !config.everyTickEnabled) {
+            // Strategy mode now gives the always-on multi-market scanner a
+            // clean boundary after settlement. Do not immediately consume the
+            // old market again; the next purchase must follow a fresh valid
+            // entry on whichever eligible market the scanner selects.
+            config.strategyEntryTriggered = false;
+            config.entryContext = null;
+            config.strategyLastTickSequence = currentTickSnapshotRef.current.sequence;
+            setExecutionMessage("Trade settled. Scanning all eligible Volatility markets for the next fresh Even/Odd entry.");
+          } else {
+            const nextSide = config.mode === "strategy" ? config.strategySide : config.side;
+            if (!nextSide) await finishAutomaticRun("Strategy direction was not locked.", "error");
+            else if (config.burstEnabled) {
+              burstRemainingRef.current = 3;
+              burstStakeRef.current = config.currentStake;
+              requestAutomatedProposal(nextSide, burstStakeRef.current);
+            } else requestAutomatedProposal(nextSide, config.currentStake);
+          }
         }
       }
     }
