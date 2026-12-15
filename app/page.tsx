@@ -180,11 +180,7 @@ export default function Home() {
     if (history[history.length - 1]?.sequence === slidingWindowIntelligence.snapshot.sequence) return;
     slidingWindowHistoryRef.current = [...history, slidingWindowIntelligence.snapshot].slice(-8);
   }, [slidingWindowIntelligence, market.tickSequence]);
-  const balancedTwoTickCandidate = detectBalancedTwoTickCandidate(
-    market.ticks,
-    strategyDirection === "DIGITEVEN" ? "EVEN" : strategyDirection === "DIGITODD" ? "ODD" : null,
-    slidingWindowIntelligence,
-  );
+
   const evenPercent = total ? (market.evenCount / total * 100).toFixed(1) : "—";
   const oddPercent = total ? (market.oddCount / total * 100).toFixed(1) : "—";
   type ParityTrend = "DIGITEVEN" | "DIGITODD" | "NEUTRAL";
@@ -251,6 +247,11 @@ export default function Home() {
     if (sideStrong <= oppositeStrong) return null;
     return greenSide;
   }, [ranked, strongEven, strongOdd, strongDigitMinimum, total, market.ticks]);
+  const balancedTwoTickCandidate = detectBalancedTwoTickCandidate(
+    market.ticks,
+    strategyDirection === "DIGITEVEN" ? "EVEN" : strategyDirection === "DIGITODD" ? "ODD" : null,
+    slidingWindowIntelligence,
+  );
   // Dominance selects exactly one entry threshold: 2 (very strong), 3 (strong),
   // or 4 (moderate). Unclear/conflicting dominance produces no entry.
   const recent200 = useMemo(() => summarizeParityWindow(market.ticks, 200), [market.ticks]);
