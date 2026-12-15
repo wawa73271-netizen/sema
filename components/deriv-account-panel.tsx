@@ -488,7 +488,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     if (unprocessedTicks === 1 && strategyLatestDigit !== null) {
       const latestIsOpposite = (strategyLatestDigit % 2 === 0) !== (config.strategySide === "DIGITEVEN");
       const projectedRun = latestIsOpposite ? config.oppositeSideConsecutiveCount + 1 : 0;
-      return classifyOppositeStreak(projectedRun) !== "normal";
+      return classifyOppositeStreak(projectedRun) === "shift";
     }
     return false;
   }
@@ -1136,7 +1136,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       return;
     }
 
-    const warningNow = oppositeRunState !== "normal";
+    // 4-6 opposite ticks are caution only; keep eligible entries flowing.\n    // A 7+ run pauses buys unless the multi-window reversal is confirmed.\n    const warningNow = oppositeRun >= 7;
     if (warningNow) {
       if (!config.directionWarningActive) {
         config.directionWarningActive = true;
