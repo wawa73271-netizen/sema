@@ -1,5 +1,4 @@
 import type { TickPoint } from "@/lib/deriv";
-import { summarizeShortTermParity } from "./market-balance-learning.ts";
 
 export type StrategyMarketAssessment = {
   score: number;
@@ -36,11 +35,19 @@ export function assessEvenOddStrategyMarket(ticks: TickPoint[]): StrategyMarketA
   const momentum10 = momentum(recent10);
   const entryPatterns = countPatterns(sample);
   const shortEntryPatterns = countPatterns(recent50);
-  const balance = summarizeShortTermParity(recent10, recent50);
+  const parityBalance = (items: TickPoint[]) => {
+    if (!items.length) return 0;
+    const evenShare = items.filter((tick) => tick.digit % 2 === 0).length / items.length;
+    return Math.max(0, 1 - Math.abs(evenShare - 0.5) / 0.5);
+  };
+  const balanceScore = recent10.length >= 10 && recent50.length >= 50
+    ? parityBalance(recent10) * 0.4 + parityBalance(recent50) * 0.6
+    : recent10.length >= 10 ? parityBalance(recent10)
+    : recent50.length >= 50 ? parityBalance(recent50) : 0;
   const ready = sample.length >= 1000;
   const momentumAgreement = momentum50 !== "NEUTRAL" && momentum50 === momentum10 ? 1
     : momentum50 === "NEUTRAL" || momentum10 === "NEUTRAL" ? 0.5 : 0;
   const patternScore = Math.min(1, shortEntryPatterns / 3);
-  const score = ready ? Math.round((balance.score * 30 + momentumAgreement * 30 + patternScore * 40) * 10) / 10 : 0;
+  const score = ready ? Math.round((balanceScore * 30 + momentumAgreement * 30 + patternScore * 40) * 10) / 10 : 0;
   return { score, eligible: ready && entryPatterns > 0, entryPatterns, shortEntryPatterns, momentum50, momentum10 };
 }
