@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { DERIV_PUBLIC_WS, normalizeMarkets, normalizeTick, type TickPoint, type VolatilityMarket } from "@/lib/deriv";
+import { assessEvenOddStrategyMarket } from "@/lib/even-odd-market-assessment";
 
 type Side = "EVEN" | "ODD";
 type DigitFrequency = { digit: number; count: number; percent: number };
@@ -32,6 +33,12 @@ export type VolatilityScanResult = {
   dataQualityScore: number | null;
   status: "COLLECTING" | "READY";
   sampleHistory: number;
+  strategyScore: number;
+  strategyEligible: boolean;
+  strategyEntryPatterns: number;
+  strategyShortEntryPatterns: number;
+  strategyMomentum50: "EVEN" | "ODD" | "NEUTRAL";
+  strategyMomentum10: "EVEN" | "ODD" | "NEUTRAL";
 };
 
 const clamp = (value: number, min = 0, max = 1) => Math.max(min, Math.min(max, value));
@@ -50,6 +57,7 @@ function parityShare(ticks: TickPoint[]): number {
 function scoreMarket(market: VolatilityMarket, ticks: TickPoint[]): VolatilityScanResult {
   const sample = ticks.slice(-1000);
   const ready = sample.length >= 1000;
+  const strategy = assessEvenOddStrategyMarket(sample);
   const stats = frequencies(sample);
   const ranked = [...stats].sort((a, b) => b.count - a.count || a.digit - b.digit);
   const green = ready ? ranked[0] : null;
@@ -160,6 +168,9 @@ function scoreMarket(market: VolatilityMarket, ticks: TickPoint[]): VolatilitySc
     runBehaviourScore: ready ? Math.round(runBehaviourScore * 10) / 10 : null,
     dataQualityScore: ready ? Math.round(dataQualityScore * 10) / 10 : null,
     status: ready ? "READY" : "COLLECTING", sampleHistory: windows.length,
+    strategyScore: strategy.score, strategyEligible: strategy.eligible,
+    strategyEntryPatterns: strategy.entryPatterns, strategyShortEntryPatterns: strategy.shortEntryPatterns,
+    strategyMomentum50: strategy.momentum50, strategyMomentum10: strategy.momentum10,
   };
 }
 
@@ -259,5 +270,10 @@ export function useVolatilityScanner(enabled: boolean) {
   const results = useMemo(() => markets.map((market) => scoreMarket(market, ticksBySymbol[market.symbol] ?? []))
     .sort((a, b) => Number(b.eligible) - Number(a.eligible) || b.score - a.score), [markets, ticksBySymbol]);
   const bestMarket = results.find((item) => item.eligible) ?? null;
-  return { results, bestMarket, connection, error };
+  // Strategy mode ranks only markets that pass both the scanner quality gate
+  // and the Even/Odd-specific 1,000-tick/pattern assessment.
+  const bestStrategyMarket = results
+    .filter((item) => item.eligible && item.strategyEligible)
+    .sort((a, b) => (b.score + b.strategyScore) - (a.score + a.strategyScore))[0] ?? null;
+  return { results, bestMarket, bestStrategyMarket, connection, error };
 }
