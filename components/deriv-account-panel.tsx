@@ -1139,7 +1139,6 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     if (oppositeRun >= 4 && oppositeRun <= 6) {
       setExecutionMessage(`CAUTION: ${oppositeRun} consecutive ${oppositeLabel}. Entry opportunities remain eligible while the locked direction is monitored.`);
     }
-    // 4-6 opposite ticks are caution only; keep eligible entries flowing.\n    // A 7+ run pauses buys unless the multi-window reversal is confirmed.\n    const warningNow = oppositeRun >= 7;
     if (warningNow) {
       if (!config.directionWarningActive) {
         config.directionWarningActive = true;
