@@ -270,10 +270,11 @@ export function useVolatilityScanner(enabled: boolean) {
   const results = useMemo(() => markets.map((market) => scoreMarket(market, ticksBySymbol[market.symbol] ?? []))
     .sort((a, b) => Number(b.eligible) - Number(a.eligible) || b.score - a.score), [markets, ticksBySymbol]);
   const bestMarket = results.find((item) => item.eligible) ?? null;
-  // Strategy mode ranks only markets that pass both the scanner quality gate
-  // and the Even/Odd-specific 1,000-tick/pattern assessment.
+  // Strategy assessment ranks every quality-passing, fully sampled market.
+  // Historical 3/4-pattern frequency is a ranking input, not a hard veto:
+  // a live 2-tick setup can still be valid when 100/50-tick evidence supports it.
   const bestStrategyMarket = results
-    .filter((item) => item.eligible && item.strategyEligible)
+    .filter((item) => item.eligible && item.observedTicks >= 1000)
     .sort((a, b) => (b.score + b.strategyScore) - (a.score + a.strategyScore))[0] ?? null;
   return { results, bestMarket, bestStrategyMarket, connection, error };
 }
