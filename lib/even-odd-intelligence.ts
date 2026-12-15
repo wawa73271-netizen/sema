@@ -1,7 +1,7 @@
 export type Parity = "EVEN" | "ODD" | "NEUTRAL";
 
-export type ParityEntrySignal = { side: "DIGITEVEN" | "DIGITODD"; oppositeRunLength: 2 | 3 | 4 };
-export type DominanceEntryPlan = { side: "EVEN" | "ODD"; triggerRunLength: 2 | 3 | 4; strength: "very_strong" | "strong" | "moderate" };
+export type ParityEntrySignal = { side: "DIGITEVEN" | "DIGITODD"; oppositeRunLength: 3 | 4 };
+export type DominanceEntryPlan = { side: "EVEN" | "ODD"; triggerRunLength: 3 | 4; strength: "strong" | "moderate" };
 
 /** Uses 200 ticks as the direction anchor and 100/50 as graded evidence.
  * A single short-window disagreement must not veto a valid 3/4-tick pattern.
@@ -38,20 +38,15 @@ export function classifyShortTermDominance(
   if (jointlyOpposing === 2) return null;
 
   const bothSupport = shortWindows.every((window) => leads(window) && supportsMomentum(window));
-  if (bothSupport) {
-    if (!nearBalanced && recent200.evenPercent !== null &&
-        (side === "EVEN" ? recent200.evenPercent : recent200.oddPercent)! >= 70) {
-      return { side, triggerRunLength: 2, strength: "very_strong" };
-    }
-    return { side, triggerRunLength: 3, strength: "strong" };
-  }
+  if (bothSupport && !nearBalanced) return { side, triggerRunLength: 3, strength: "strong" };
+  if (bothSupport && nearBalanced) return { side, triggerRunLength: 4, strength: "moderate" };
 
   // Keep the established entry pattern available when evidence is mixed,
   // neutral, or only one short window briefly disagrees. The 4-tick trigger
   // is the cautious fallback; the exact tick-pattern detector still applies.
   return { side, triggerRunLength: 4, strength: "moderate" };
 }
-/** Accepts exactly 2 (exceptional), 3, or 4 opposite ticks. Five or more is always rejected. */
+/** Accepts exactly 3 or 4 opposite ticks. Five or more is always rejected. */
 export function detectExactParityEntry(
   ticks: ReadonlyArray<{ digit: number }>,
   dominancePlan: DominanceEntryPlan | null,
@@ -67,12 +62,11 @@ export function detectExactParityEntry(
     if (!Number.isInteger(digit) || digit < 0 || digit > 9 || digit % 2 !== oppositeParity) break;
     oppositeRunLength += 1;
   }
-  if (oppositeRunLength < 2 || oppositeRunLength > 4) return null;
+  if (oppositeRunLength < 3 || oppositeRunLength > 4) return null;
   const entrySide = currentParity === 0 ? "EVEN" : "ODD";
   if (!dominancePlan || dominancePlan.side !== entrySide) return null;
-  if (oppositeRunLength === 2 && dominancePlan.triggerRunLength !== 2) return null;
-  if (oppositeRunLength >= 3 && dominancePlan.triggerRunLength === 2) return null;
-  return { side: currentParity === 0 ? "DIGITEVEN" : "DIGITODD", oppositeRunLength: oppositeRunLength as 2 | 3 | 4 };
+
+  return { side: currentParity === 0 ? "DIGITEVEN" : "DIGITODD", oppositeRunLength: oppositeRunLength as 3 | 4 };
 }
 
 export type ParityWindowSummary = {
@@ -92,6 +86,7 @@ export function classifyOppositeStreak(consecutiveOppositeDigits: number): Oppos
   if (!Number.isSafeInteger(consecutiveOppositeDigits) || consecutiveOppositeDigits < 0) {
     throw new Error("Opposite streak length must be a non-negative integer.");
   }
+  if (consecutiveOppositeDigits >= 7) return "shift";
   if (consecutiveOppositeDigits >= 4) return "warning";
   return "normal";
 }

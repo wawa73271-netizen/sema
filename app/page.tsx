@@ -212,7 +212,19 @@ export default function Home() {
     const leadingParities = new Set(leadingDigits.map((item) => item.digit % 2));
     if (leadingParities.size > 1) return null;
     const greenSide = green.digit % 2 === 0 ? "DIGITEVEN" as const : "DIGITODD" as const;
-    if (parityTrend !== greenSide) return null;
+    // Session direction must be supported by the longer 200/100/50-tick
+    // windows. A five-tick rolling-balance fluctuation is too noisy to lock it.
+    const windows = [
+      { summary: summarizeParityWindow(market.ticks, 200), size: 200 },
+      { summary: summarizeParityWindow(market.ticks, 100), size: 100 },
+      { summary: summarizeParityWindow(market.ticks, 50), size: 50 },
+    ];
+    const windowsAgree = windows.every(({ summary, size }) =>
+      summary.sampleSize >= size &&
+      (greenSide === "DIGITEVEN"
+        ? summary.evenPercent! > summary.oddPercent! && summary.momentum === "EVEN"
+        : summary.oddPercent! > summary.evenPercent! && summary.momentum === "ODD"));
+    if (!windowsAgree) return null;
     const greenBlueGroup = [green, blue].filter((item): item is NonNullable<typeof item> => Boolean(item) &&
       item.count >= strongDigitMinimum && item.digit % 2 === green.digit % 2);
     if (!greenBlueGroup.some((item) => item.digit === green.digit)) return null;
@@ -220,7 +232,7 @@ export default function Home() {
     const oppositeStrong = greenSide === "DIGITEVEN" ? strongOdd : strongEven;
     if (sideStrong <= oppositeStrong) return null;
     return greenSide;
-  }, [ranked, strongEven, strongOdd, strongDigitMinimum, total, parityTrend]);
+  }, [ranked, strongEven, strongOdd, strongDigitMinimum, total, market.ticks]);
   // Dominance selects exactly one entry threshold: 2 (very strong), 3 (strong),
   // or 4 (moderate). Unclear/conflicting dominance produces no entry.
   const recent200 = useMemo(() => summarizeParityWindow(market.ticks, 200), [market.ticks]);
