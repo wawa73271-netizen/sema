@@ -142,13 +142,13 @@ export default function Home() {
       return;
     }
     const strategyScanning = contractFamily === "even_odd" && mode === "strategy";
-    // Scan continuously while a trade is open, but never change the active
-    // contract's underlying market. A handoff is permitted only at a clean
-    // purchase boundary (no open contract or pending buy).
-    if ((executionUi.marketSwitchBlocked ?? executionUi.contractOpen) || (botRunning && !strategyScanning)) {
+    // Keep evaluating and stabilizing the best challenger during a trade.
+    // Only the actual market handoff waits for a safe purchase boundary.
+    if (botRunning && !strategyScanning) {
       marketChallengeRef.current = null;
       return;
     }
+    const handoffBlocked = executionUi.marketSwitchBlocked ?? executionUi.contractOpen;
     const best = strategyScanning
       ? volatilityScanner.bestStrategyMarket
       : volatilityScanner.bestMarket;
@@ -167,11 +167,13 @@ export default function Home() {
     }
     // Two consecutive updates are enough for a live strategy handoff; while
     // stopped retain the original three-update anti-flapping requirement.
+    // If a contract/cycle is active, retain this challenger count until the
+    // safe boundary rather than discarding the work done by the scanner.
     const previous = marketChallengeRef.current;
     const evaluations = previous?.symbol === best.market.symbol ? previous.evaluations + 1 : 1;
     marketChallengeRef.current = { symbol: best.market.symbol, evaluations };
     const requiredEvaluations = botRunning ? 2 : 3;
-    if (evaluations >= requiredEvaluations) {
+    if (evaluations >= requiredEvaluations && !handoffBlocked) {
       market.setSelectedSymbol(best.market.symbol);
       marketChallengeRef.current = null;
     }
