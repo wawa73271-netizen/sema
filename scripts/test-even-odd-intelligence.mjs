@@ -31,6 +31,10 @@ assert.deepEqual(classifyShortTermDominance(
   window(18, 12, "ODD"), window(30, 30, "NEUTRAL"),
 ), { side: "EVEN", triggerRunLength: 2, strength: "very_strong" }, "30/60 timing windows must not veto aligned 200/100/50 dominance");
 assert.deepEqual(classifyShortTermDominance(
+  window(80, 120, "ODD"), window(60, 40, "EVEN"), window(30, 20, "EVEN"),
+  window(18, 12, "ODD"), window(30, 30, "NEUTRAL"), false, "EVEN",
+), { side: "EVEN", triggerRunLength: 2, strength: "very_strong" }, "locked side must remain authoritative when 200 ticks temporarily lean opposite");
+assert.deepEqual(classifyShortTermDominance(
   window(120, 80, "EVEN"), window(60, 40, "EVEN"), window(30, 20, "NEUTRAL"),
   window(18, 12, "ODD"), window(30, 30, "NEUTRAL"),
 ), { side: "EVEN", triggerRunLength: 3, strength: "strong" }, "one supportive window is enough for a 3-tick trigger");
@@ -187,3 +191,5 @@ assert.equal(isSlidingWindowReversalConfirmed(reversalIntel, "ODD"), false);
 assert.equal(isSlidingWindowRecoveryConfirmed(makeIntel(), "EVEN"), true);
 assert.equal(isSlidingWindowRecoveryConfirmed(makeIntel({ broad: "ODD", momentum: "ODD", long: "ODD", trend: "ALIGNED" }), "EVEN"), false);
 assert.equal(isSlidingWindowRecoveryConfirmed(makeIntel({ broad: "EVEN", momentum: "ODD", long: "EVEN" }), "EVEN"), false);
+assert.equal(isSlidingWindowRecoveryConfirmed(makeIntel({ broad: "EVEN", momentum: "EVEN", long: "NEUTRAL", persistent: false }), "EVEN"), true, "recovery must not wait for every medium window persistent flag");
+assert.equal(isSlidingWindowRecoveryConfirmed(makeIntel({ broad: "EVEN", momentum: "ODD", long: "EVEN", mediumMomentum: "ODD" }), "EVEN"), false, "persistent 200/100 opposition blocks recovery");
