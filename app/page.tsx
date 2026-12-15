@@ -91,6 +91,7 @@ export default function Home() {
     }
   }, [soundEnabled, profitSoundEnabled, lossSoundEnabled]);
   const [tradeSide, setTradeSide] = useState<"DIGITEVEN" | "DIGITODD">("DIGITEVEN");
+  const [strategyLockedDirection, setStrategyLockedDirection] = useState<"EVEN" | "ODD" | null>(null);
   const [contractFamily, setContractFamily] = useState<"even_odd" | "over_under" | "rise_fall">("even_odd");
   const [predictionDigit, setPredictionDigit] = useState("");
   const [mode, setMode] = useState<Mode>("strategy");
@@ -262,7 +263,8 @@ export default function Home() {
   const recent100 = useMemo(() => summarizeParityWindow(market.ticks, 100), [market.ticks]);
   const recent60 = useMemo(() => summarizeParityWindow(market.ticks, 60), [market.ticks]);
   const recent30 = useMemo(() => summarizeParityWindow(market.ticks, 30), [market.ticks]);
-  const dominanceEntryPlan = classifyShortTermDominance(recent200, recent100, recent50, recent30, recent60, nearBalancedParity);
+  const entryLockedSide = strategyLockedDirection ?? (strategyDirection === "DIGITEVEN" ? "EVEN" : strategyDirection === "DIGITODD" ? "ODD" : null);
+  const dominanceEntryPlan = classifyShortTermDominance(recent200, recent100, recent50, recent30, recent60, nearBalancedParity, entryLockedSide);
   const strategyEntry = useMemo(() => detectExactParityEntry(market.ticks, dominanceEntryPlan), [market.ticks, dominanceEntryPlan]);
   const strategyEntrySignal = strategyEntry?.side ?? null;
   const strategyEntryContext = useMemo<EntryContext | null>(() => {
@@ -751,6 +753,7 @@ export default function Home() {
               recoveryTarget={Number.isFinite(Number(recoveryTarget)) ? Number(recoveryTarget) : 0.05}
               tradeSide={tradeSide}
               strategyDirection={strategyDirection}
+              onStrategyDirectionChange={setStrategyLockedDirection}
               strategyEntrySignal={strategyEntrySignal}
               strategyTickEpoch={strategyTickEpoch}
               strategyTickSequence={strategyTickSequence}
