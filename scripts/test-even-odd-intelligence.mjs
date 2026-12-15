@@ -159,15 +159,20 @@ assert.equal(detectBalancedTwoTickCandidate([...balancedTicks.slice(0, -3), { di
  
 // Live authorization tests: the sliding-window intelligence must affect the
 // actual strategy decision, not remain display-only telemetry.
-const mkMetric = (size, side, persistent = true) => ({
+const mkMetric = (size, side, persistent = true, gainingSide = side) => ({
   size, sampleSize: size, evenPercent: side === "EVEN" ? 55 : 45,
-  oddPercent: side === "EVEN" ? 45 : 55, gainingSide: persistent ? side : "NEUTRAL",
-  percentageChangePoints: persistent ? (side === "EVEN" ? 1 : -1) : 0,
+  oddPercent: side === "EVEN" ? 45 : 55, gainingSide: persistent ? gainingSide : "NEUTRAL",
+  percentageChangePoints: persistent ? (gainingSide === "EVEN" ? 1 : -1) : 0,
   persistent, longestEvenRun: 3, longestOddRun: 3, averageRunLength: 2,
   alternationRate: 0.5, runs2: 10, runs3: 2, runs4: 1, runs5Plus: 0,
 });
-const makeIntel = ({ broad = "EVEN", momentum = "EVEN", long = "EVEN", trend = "ALIGNED", phase = "DOMINANCE", persistent = true } = {}) => ({
-  windows: [1000,200,100,50,20,10,5].map(size => mkMetric(size, size === 1000 ? long : size === 50 || size === 20 ? momentum : broad, persistent)),
+const makeIntel = ({ broad = "EVEN", momentum = "EVEN", long = "EVEN", trend = "ALIGNED", phase = "DOMINANCE", persistent = true, mediumMomentum = broad } = {}) => ({
+  windows: [1000,200,100,50,20,10,5].map(size => mkMetric(
+    size,
+    size === 1000 ? long : size === 50 || size === 20 ? momentum : broad,
+    persistent,
+    size === 200 || size === 100 ? mediumMomentum : (size === 1000 ? long : size === 50 || size === 20 ? momentum : broad),
+  )),
   phase, broadSide: broad, momentumSide: momentum, longTermTrendSide: long,
   longTermTrendChangePoints: 1, trendAlignment: trend, noiseWarning: false,
   snapshot: { sequence: 1000, percentages: {} },
@@ -176,7 +181,7 @@ assert.equal(isSlidingWindowDirectionEligible(makeIntel(), "EVEN"), true);
 assert.equal(isSlidingWindowDirectionEligible(makeIntel({ broad: "ODD", long: "ODD" }), "EVEN"), false);
 assert.equal(isSlidingWindowDirectionEligible(makeIntel({ trend: "CONTRARY", long: "ODD" }), "EVEN"), false);
 assert.equal(isSlidingWindowDirectionEligible(makeIntel({ phase: "TRANSITION" }), "EVEN"), false);
-const reversalIntel = makeIntel({ broad: "EVEN", momentum: "ODD", long: "ODD", trend: "CONTRARY", phase: "REVERSAL" });
+const reversalIntel = makeIntel({ broad: "EVEN", momentum: "ODD", long: "ODD", trend: "CONTRARY", phase: "REVERSAL", mediumMomentum: "ODD" });
 assert.equal(isSlidingWindowReversalConfirmed(reversalIntel, "EVEN"), true);
 assert.equal(isSlidingWindowReversalConfirmed(reversalIntel, "ODD"), false);
 assert.equal(isSlidingWindowRecoveryConfirmed(makeIntel(), "EVEN"), true);
