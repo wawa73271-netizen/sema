@@ -2032,7 +2032,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       config.everyTickCycleTicks = 0;
       setEveryTickProgress(0);
       onStrategyDirectionChange(null);
-      if (recoveryRunConfigRef.current) recoveryRunConfigRef.current = { ...recoveryRunConfigRef.current, symbol };
+
       void recordStrategyEvent("market_handoff", `Strategy market changed from ${previousSymbol} to ${symbol} at a safe settlement boundary. The new market must establish its own 1,000/200/100-tick direction before another entry.`, null, { previous_symbol: previousSymbol, next_symbol: symbol, existing_contracts_unchanged: true });
       setExecutionMessage(`Market handoff: ${symbol}. Establishing its own direction and entry conditions.`);
     }
