@@ -129,7 +129,7 @@ assert.equal(gradualLong.longTermTrendSide, "EVEN", "small but persistent 0.1pp 
 
 const fallingLongHistory = Array.from({ length: 5 }, (_, index) => ({
   sequence: index + 1,
-  percentages: { 1000: 52 - index * 0.5, 200: 52, 100: 52, 50: 50, 20: 50, 10: 50, 5: 50 },
+  percentages: { 1000: 54 - index * 0.5, 200: 52, 100: 52, 50: 50, 20: 50, 10: 50, 5: 50 },
 }));
 const fallingLong = analyzeSlidingWindowIntelligence(slidingTicks, fallingLongHistory, 1001);
 assert.equal(fallingLong.longTermTrendSide, "ODD");
