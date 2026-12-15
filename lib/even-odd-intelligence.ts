@@ -246,7 +246,7 @@ export function analyzeSlidingWindowIntelligence(
       recentDirections.filter((value) => value === currentDirection).length >= 2;
     const gainingSide = persistent ? currentDirection : "NEUTRAL";
 
-    let longestEvenRun = 0, longestOddRun = 0, currentRun = 0, transitions = 0;
+    let transitions = 0;
     let previousParity: number | null = null;
     const runLengths: number[] = [];
     let runLength = 0;
@@ -258,12 +258,6 @@ export function analyzeSlidingWindowIntelligence(
         runLength = 0;
       }
       runLength += 1;
-      currentRun = parity === 0 ? currentRun + 1 : 0;
-      longestEvenRun = Math.max(longestEvenRun, currentRun);
-      if (parity === 1) {
-        currentRun = 0;
-        // Longest odd run is computed from the completed run lengths below.
-      }
       previousParity = parity;
     }
     if (runLength) runLengths.push(runLength);
