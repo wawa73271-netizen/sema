@@ -19,7 +19,7 @@ type Mode = "run" | "strategy";
 type DerivConnectionStatus = "connected" | "connecting" | "error" | "disconnected";
 type AccountBalance = { accountId: string; balance: number | null; currency: string | null; accountType: "Demo" | "Real" };
 type RunCommand = { id: number; action: "start" | "stop" | "pause" | "resume" };
-type ExecutionUiState = { started: boolean; running: boolean; paused: boolean; contractOpen: boolean; ticks: number | null; duration: number; result: "won" | "lost" | null };
+type ExecutionUiState = { started: boolean; running: boolean; paused: boolean; contractOpen: boolean; marketSwitchBlocked?: boolean; ticks: number | null; duration: number; result: "won" | "lost" | null };
 const EMPTY_EXECUTION_STATE: ExecutionUiState = { started: false, running: false, paused: false, contractOpen: false, ticks: null, duration: 1, result: null };
 
 function Metric({ label, value, note }: { label: string; value: string; note: string }) {
@@ -113,68 +113,88 @@ export default function Home() {
   const showAccountPicker = useCallback(() => setActiveTab("bot-builder"), []);
   const showLoginError = useCallback((message: string) => setLoginError(message), []);
   const market = useDerivMarket();
-  // Every Tick always activates the background scanner; the optional scanner toggle also enables it for manual market selection.
-  const backgroundMarketMonitorEnabled = autoVolatilityScanEnabled || (evenOddEveryTickEnabled && mode === "strategy");
+  // Never reuse a previous market's history during a dynamic handoff.
+  const marketDataCurrent = market.ticksSymbol === market.selectedSymbol;
+  const currentMarketTicks = marketDataCurrent ? market.ticks : [];
+  const currentMarketStats = marketDataCurrent ? market.stats : [];
+  const currentEvenCount = marketDataCurrent ? market.evenCount : 0;
+  const currentOddCount = marketDataCurrent ? market.oddCount : 0;
+  const currentLatestTick = marketDataCurrent ? market.latestTick : null;
+  // Even/Odd Strategy keeps the all-market scanner active; the toggle enables scanning in other modes.
+  const backgroundMarketMonitorEnabled = autoVolatilityScanEnabled || (contractFamily === "even_odd" && mode === "strategy") || (evenOddEveryTickEnabled && mode === "strategy");
   const volatilityScanner = useVolatilityScanner(backgroundMarketMonitorEnabled);
   // Near-balanced parity is a cautious mode: it limits the next Every Tick run
   // to at most three individual purchases, independently of entry streak length.
-  const shortTermParityBalance = summarizeShortTermParity(market.ticks.slice(-10), market.ticks.slice(-50));
-  const nearBalancedParity = isNearBalancedParity(shortTermParityBalance.score, market.ticks.length >= 50);
+  const shortTermParityBalance = summarizeShortTermParity(currentMarketTicks.slice(-10), currentMarketTicks.slice(-50));
+  const nearBalancedParity = isNearBalancedParity(shortTermParityBalance.score, currentMarketTicks.length >= 50);
   // Select individual purchases for the next Every Tick run, not a number of runs.
   // Execution allowance is calculated from the selected market by the separate
   // Even/Odd strategy assessor, never from the general market-quality ranking.
-  const strategyMarketAssessment = useMemo(() => assessEvenOddStrategyMarket(market.ticks), [market.ticks]);
+  const strategyMarketAssessment = useMemo(() => assessEvenOddStrategyMarket(currentMarketTicks), [currentMarketTicks]);
   const marketRecommendedBuyCount = strategyMarketAssessment.eligible
     ? recommendMarketBuyCount(strategyMarketAssessment.score, strategyMarketAssessment.eligible)
     : 3;
-  const adaptiveRunBuyLimit = capBalancedMarketBuyCount(marketRecommendedBuyCount, shortTermParityBalance.score, market.ticks.length >= 50);
+  const adaptiveRunBuyLimit = capBalancedMarketBuyCount(marketRecommendedBuyCount, shortTermParityBalance.score, currentMarketTicks.length >= 50);
   const marketChallengeRef = useRef<{ symbol: string; evaluations: number } | null>(null);
   useEffect(() => {
-    if (!autoVolatilityScanEnabled) {
+    if (!backgroundMarketMonitorEnabled) {
       marketChallengeRef.current = null;
       return;
     }
-    // Recovery debt is account-wide, not tied to the market that created it.
-    // While stopped, keep the normal scanner free to select the best eligible
-    // market; the original loss market remains recorded in the recovery ledger.
-    // Never carry a challenger streak across an active bot/contract boundary.
-    if (botRunning || executionUi.contractOpen) {
+    const strategyScanning = contractFamily === "even_odd" && mode === "strategy";
+    // Keep evaluating and stabilizing the best challenger during a trade.
+    // Only the actual market handoff waits for a safe purchase boundary.
+    if (botRunning && !strategyScanning) {
       marketChallengeRef.current = null;
       return;
     }
-    const best = volatilityScanner.bestMarket;
+    const handoffBlocked = executionUi.marketSwitchBlocked ?? executionUi.contractOpen;
+    const best = strategyScanning
+      ? volatilityScanner.bestStrategyMarket
+      : volatilityScanner.bestMarket;
     if (!best || best.market.symbol === market.selectedSymbol) {
       marketChallengeRef.current = null;
       return;
     }
     const current = volatilityScanner.results.find((item) => item.market.symbol === market.selectedSymbol);
-    const hasAdvantage = !current || !current.eligible || best.score >= current.score + 8;
+    const bestCombinedScore = best.score + (strategyScanning ? best.strategyScore : 0);
+    const currentCombinedScore = current ? current.score + (strategyScanning ? current.strategyScore : 0) : 0;
+    const currentPasses = current?.eligible;
+    const hasAdvantage = !currentPasses || bestCombinedScore >= currentCombinedScore + 8;
     if (!hasAdvantage) {
       marketChallengeRef.current = null;
       return;
     }
-    // Require the same eligible challenger to retain its 8-point advantage
-    // for three consecutive scanner updates before changing the selected market.
+    // Two consecutive updates are enough for a live strategy handoff; while
+    // stopped retain the original three-update anti-flapping requirement.
+    // If a contract/cycle is active, retain this challenger count until the
+    // safe boundary rather than discarding the work done by the scanner.
     const previous = marketChallengeRef.current;
     const evaluations = previous?.symbol === best.market.symbol ? previous.evaluations + 1 : 1;
     marketChallengeRef.current = { symbol: best.market.symbol, evaluations };
-    if (evaluations >= 3) {
+    const requiredEvaluations = botRunning ? 2 : 3;
+    if (evaluations >= requiredEvaluations && !handoffBlocked) {
       market.setSelectedSymbol(best.market.symbol);
       marketChallengeRef.current = null;
     }
-  }, [autoVolatilityScanEnabled, botRunning, executionUi.contractOpen, recoveryMarketLock, volatilityScanner.bestMarket, volatilityScanner.results, market.selectedSymbol, market.setSelectedSymbol]);
-  const total = market.ticks.length;
-  const recent50 = useMemo(() => summarizeParityWindow(market.ticks, 50), [market.ticks]);
-  const recent20 = useMemo(() => summarizeParityWindow(market.ticks, 20), [market.ticks]);
-  const recent10 = useMemo(() => summarizeParityWindow(market.ticks, 10), [market.ticks]);
-  const recent5 = useMemo(() => summarizeParityWindow(market.ticks, 5), [market.ticks]);
+  }, [backgroundMarketMonitorEnabled, autoVolatilityScanEnabled, botRunning, mode, contractFamily, executionUi.contractOpen, executionUi.marketSwitchBlocked, recoveryMarketLock, volatilityScanner.bestMarket, volatilityScanner.bestStrategyMarket, volatilityScanner.results, market.selectedSymbol, market.setSelectedSymbol]);
+  const total = currentMarketTicks.length;
+  const recent50 = useMemo(() => summarizeParityWindow(currentMarketTicks, 50), [currentMarketTicks]);
+  const recent20 = useMemo(() => summarizeParityWindow(currentMarketTicks, 20), [currentMarketTicks]);
+  const recent10 = useMemo(() => summarizeParityWindow(currentMarketTicks, 10), [currentMarketTicks]);
+  const recent5 = useMemo(() => summarizeParityWindow(currentMarketTicks, 5), [currentMarketTicks]);
   // Keep a small rolling history of per-tick snapshots. These are overlapping
   // observations and are used for persistence/noise checks, never counted as
   // independent statistical samples.
   const slidingWindowHistoryRef = useRef<SlidingWindowHistorySnapshot[]>([]);
+  const slidingWindowHistorySymbolRef = useRef(market.selectedSymbol);
+  if (slidingWindowHistorySymbolRef.current !== market.selectedSymbol) {
+    slidingWindowHistorySymbolRef.current = market.selectedSymbol;
+    slidingWindowHistoryRef.current = [];
+  }
   const slidingWindowIntelligence = useMemo(
-    () => analyzeSlidingWindowIntelligence(market.ticks, slidingWindowHistoryRef.current, market.tickSequence),
-    [market.ticks, market.tickSequence],
+    () => analyzeSlidingWindowIntelligence(currentMarketTicks, slidingWindowHistoryRef.current, market.tickSequence),
+    [currentMarketTicks, market.tickSequence],
   );
   useEffect(() => {
     const history = slidingWindowHistoryRef.current;
@@ -182,8 +202,8 @@ export default function Home() {
     slidingWindowHistoryRef.current = [...history, slidingWindowIntelligence.snapshot].slice(-8);
   }, [slidingWindowIntelligence, market.tickSequence]);
 
-  const evenPercent = total ? (market.evenCount / total * 100).toFixed(1) : "—";
-  const oddPercent = total ? (market.oddCount / total * 100).toFixed(1) : "—";
+  const evenPercent = total ? (currentEvenCount / total * 100).toFixed(1) : "—";
+  const oddPercent = total ? (currentOddCount / total * 100).toFixed(1) : "—";
   type ParityTrend = "DIGITEVEN" | "DIGITODD" | "NEUTRAL";
   const paritySnapshotsRef = useRef<Array<{ evenPercent: number; oddPercent: number }>>([]);
   const [parityTrend, setParityTrend] = useState<ParityTrend>("NEUTRAL");
@@ -194,8 +214,8 @@ export default function Home() {
       return;
     }
     const snapshot = {
-      evenPercent: market.evenCount / total * 100,
-      oddPercent: market.oddCount / total * 100,
+      evenPercent: currentEvenCount / total * 100,
+      oddPercent: currentOddCount / total * 100,
     };
     const snapshots = [...paritySnapshotsRef.current, snapshot].slice(-6);
     paritySnapshotsRef.current = snapshots;
@@ -207,15 +227,15 @@ export default function Home() {
     // incoming ticks earlier, so rapid shifts and reversals are detected.
     const movement = snapshot.evenPercent - snapshots[0].evenPercent;
     setParityTrend(movement >= 0.2 ? "DIGITEVEN" : movement <= -0.2 ? "DIGITODD" : "NEUTRAL");
-  }, [market.ticks, market.evenCount, market.oddCount, total]);
-  const ranked = useMemo(() => [...market.stats].sort((a, b) => b.count - a.count), [market.stats]);
+  }, [currentMarketTicks, currentEvenCount, currentOddCount, total]);
+  const ranked = useMemo(() => [...currentMarketStats].sort((a, b) => b.count - a.count), [currentMarketStats]);
   const greenDigit = total ? ranked[0]?.digit : undefined;
   const blueDigit = total ? ranked[1]?.digit : undefined;
   const redDigit = total ? ranked[9]?.digit : undefined;
   const yellowDigit = total ? ranked[8]?.digit : undefined;
   const strongDigitMinimum = Math.ceil(total * 0.1);
-  const strongEven = total ? market.stats.filter((x) => x.digit % 2 === 0 && x.count >= strongDigitMinimum).length : 0;
-  const strongOdd = total ? market.stats.filter((x) => x.digit % 2 === 1 && x.count >= strongDigitMinimum).length : 0;
+  const strongEven = total ? currentMarketStats.filter((x) => x.digit % 2 === 0 && x.count >= strongDigitMinimum).length : 0;
+  const strongOdd = total ? currentMarketStats.filter((x) => x.digit % 2 === 1 && x.count >= strongDigitMinimum).length : 0;
   // Statistical analysis is performed continuously for display/readiness,
   // but Strategy mode captures this direction once when RUN is pressed.
   const strategyDirection = useMemo(() => {
@@ -230,9 +250,9 @@ export default function Home() {
     // Session direction must be supported by the longer 200/100/50-tick
     // windows. A five-tick rolling-balance fluctuation is too noisy to lock it.
     const windows = [
-      { summary: summarizeParityWindow(market.ticks, 200), size: 200 },
-      { summary: summarizeParityWindow(market.ticks, 100), size: 100 },
-      { summary: summarizeParityWindow(market.ticks, 50), size: 50 },
+      { summary: summarizeParityWindow(currentMarketTicks, 200), size: 200 },
+      { summary: summarizeParityWindow(currentMarketTicks, 100), size: 100 },
+      { summary: summarizeParityWindow(currentMarketTicks, 50), size: 50 },
     ];
     const supports = ({ summary, size }: typeof windows[number]) =>
       summary.sampleSize >= size &&
@@ -251,29 +271,29 @@ export default function Home() {
     const oppositeStrong = greenSide === "DIGITEVEN" ? strongOdd : strongEven;
     if (sideStrong <= oppositeStrong) return null;
     return greenSide;
-  }, [ranked, strongEven, strongOdd, strongDigitMinimum, total, market.ticks]);
+  }, [ranked, strongEven, strongOdd, strongDigitMinimum, total, currentMarketTicks]);
   const balancedTwoTickCandidate = detectBalancedTwoTickCandidate(
-    market.ticks,
+    currentMarketTicks,
     strategyDirection === "DIGITEVEN" ? "EVEN" : strategyDirection === "DIGITODD" ? "ODD" : null,
     slidingWindowIntelligence,
   );
   // Dominance selects exactly one entry threshold: 2 (very strong), 3 (strong),
   // or 4 (moderate). Unclear/conflicting dominance produces no entry.
-  const recent200 = useMemo(() => summarizeParityWindow(market.ticks, 200), [market.ticks]);
-  const recent100 = useMemo(() => summarizeParityWindow(market.ticks, 100), [market.ticks]);
-  const recent60 = useMemo(() => summarizeParityWindow(market.ticks, 60), [market.ticks]);
-  const recent30 = useMemo(() => summarizeParityWindow(market.ticks, 30), [market.ticks]);
+  const recent200 = useMemo(() => summarizeParityWindow(currentMarketTicks, 200), [currentMarketTicks]);
+  const recent100 = useMemo(() => summarizeParityWindow(currentMarketTicks, 100), [currentMarketTicks]);
+  const recent60 = useMemo(() => summarizeParityWindow(currentMarketTicks, 60), [currentMarketTicks]);
+  const recent30 = useMemo(() => summarizeParityWindow(currentMarketTicks, 30), [currentMarketTicks]);
   const entryLockedSide = strategyLockedDirection ?? (strategyDirection === "DIGITEVEN" ? "EVEN" : strategyDirection === "DIGITODD" ? "ODD" : null);
   const dominanceEntryPlan = classifyShortTermDominance(recent200, recent100, recent50, recent30, recent60, nearBalancedParity, entryLockedSide);
-  const strategyEntry = useMemo(() => detectExactParityEntry(market.ticks, dominanceEntryPlan), [market.ticks, dominanceEntryPlan]);
+  const strategyEntry = useMemo(() => detectExactParityEntry(currentMarketTicks, dominanceEntryPlan), [currentMarketTicks, dominanceEntryPlan]);
   const strategyEntrySignal = strategyEntry?.side ?? null;
   const strategyEntryContext = useMemo<EntryContext | null>(() => {
     if (!strategyEntry) return null;
     return {
       triggerRunLength: strategyEntry.oppositeRunLength,
       lockedSide: strategyEntry.side === "DIGITEVEN" ? "EVEN" : "ODD",
-      overallEvenPercent: total ? market.evenCount / total * 100 : null,
-      overallOddPercent: total ? market.oddCount / total * 100 : null,
+      overallEvenPercent: total ? currentEvenCount / total * 100 : null,
+      overallOddPercent: total ? currentOddCount / total * 100 : null,
       strongEven,
       strongOdd,
       greenDigit: greenDigit ?? null,
@@ -286,7 +306,7 @@ export default function Home() {
       oddPercent10: recent10.oddPercent,
       parityTrend,
     };
-  }, [strategyEntry, total, market.evenCount, market.oddCount, strongEven, strongOdd, greenDigit, blueDigit, recent50, recent10, parityTrend]);
+  }, [strategyEntry, total, currentEvenCount, currentOddCount, strongEven, strongOdd, greenDigit, blueDigit, recent50, recent10, parityTrend]);
   // Separate rolling market snapshot: unlike entry_context, this is refreshed
   // for every rendered market update and attached to each automated purchase.
   const strategyMarketContextRef = useRef<MarketContextSnapshot>({
@@ -301,14 +321,14 @@ export default function Home() {
   });
   strategyMarketContextRef.current = {
     tickSequence: market.tickSequence,
-    tickEpoch: Number(market.latestTick?.epoch ?? 0),
-    latestDigit: market.latestTick?.digit ?? null,
+    tickEpoch: Number(currentLatestTick?.epoch ?? 0),
+    latestDigit: currentLatestTick?.digit ?? null,
     observedTicks: total,
-    evenPercent: total ? market.evenCount / total * 100 : null,
-    oddPercent: total ? market.oddCount / total * 100 : null,
+    evenPercent: total ? currentEvenCount / total * 100 : null,
+    oddPercent: total ? currentOddCount / total * 100 : null,
     strongEven, strongOdd,
-    strongDigits: market.stats.filter((item) => item.count >= strongDigitMinimum).map((item) => item.digit),
-    digitCounts: market.stats.map((item) => ({ digit: item.digit, count: item.count })),
+    strongDigits: currentMarketStats.filter((item) => item.count >= strongDigitMinimum).map((item) => item.digit),
+    digitCounts: currentMarketStats.map((item) => ({ digit: item.digit, count: item.count })),
     greenDigit: greenDigit ?? null,
     blueDigit: blueDigit ?? null,
     momentum200: recent200.momentum, momentum100: recent100.momentum, momentum50: recent50.momentum,
@@ -319,7 +339,7 @@ export default function Home() {
     parityTrend,
     slidingWindow: slidingWindowIntelligence,
   };
-  const strategyTickEpoch = Number(market.latestTick?.epoch ?? 0);
+  const strategyTickEpoch = Number(currentLatestTick?.epoch ?? 0);
   const strategyTickSequence = market.tickSequence;
   const riseFallSelected = contractFamily === "rise_fall";
   const activeExecutionUi = riseFallSelected ? riseFallExecutionUi : executionUi;
@@ -387,25 +407,25 @@ export default function Home() {
       <section aria-label="Live price ticker" className="mt-6 flex min-h-20 items-center justify-between gap-4 rounded-xl border border-sky-200 bg-sky-100 px-5 py-4 text-slate-900 shadow-sm sm:px-7">
         <div className="min-w-0">
           <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-slate-500">LIVE PRICE</p>
-          <p className="mt-1 truncate text-2xl font-semibold tabular-nums tracking-tight sm:text-3xl">{market.latestTick?.quote ?? "—"}</p>
+          <p className="mt-1 truncate text-2xl font-semibold tabular-nums tracking-tight sm:text-3xl">{currentLatestTick?.quote ?? "—"}</p>
           <p className="mt-1 truncate text-xs text-slate-500">{market.selectedMarket?.name ?? "Waiting for market data"}</p>
         </div>
         <div className="shrink-0 border-l border-sky-200 pl-6 text-right sm:pl-8">
           <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-slate-500">LAST DIGIT</p>
-          <p className="mt-0.5 text-4xl font-bold tabular-nums leading-none sm:text-5xl">{market.latestTick?.digit ?? "—"}</p>
+          <p className="mt-0.5 text-4xl font-bold tabular-nums leading-none sm:text-5xl">{currentLatestTick?.digit ?? "—"}</p>
         </div>
       </section>
       <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
         <Metric label="OBSERVATION WINDOW" value={total.toLocaleString()} note="Of 1,000 target ticks" />
-        <Metric label="EVEN / ODD" value={total ? `${market.evenCount} / ${market.oddCount}` : "— / —"} note={total ? `${evenPercent}% Even · ${oddPercent}% Odd` : "Waiting for tick history"} />
+        <Metric label="EVEN / ODD" value={total ? `${currentEvenCount} / ${currentOddCount}` : "— / —"} note={total ? `${evenPercent}% Even · ${oddPercent}% Odd` : "Waiting for tick history"} />
         <Metric label="ANALYSIS STATUS" value={total >= 1000 ? "1,000 ready" : total ? "Collecting" : "Standby"} note={market.connection === "connected" ? "Market data connection open" : "Market connection unavailable"} />
       </div>
       <div className="mt-5 grid gap-4 xl:grid-cols-[1.4fr_1fr]">
         <section className="rounded-xl border border-[var(--border)] bg-[var(--panel)] p-5">
           <div className="flex items-center justify-between gap-3"><h3 className="font-semibold">Last 1,000 ticks · digit distribution</h3><span className="text-xs text-[var(--muted)]">{total}/1,000 ticks</span></div>
           <div className="mt-6 grid grid-cols-5 gap-x-2 gap-y-4 sm:grid-cols-10">
-            {market.stats.map((item) => {
-              const isCurrent = market.latestTick?.digit === item.digit;
+            {currentMarketStats.map((item) => {
+              const isCurrent = currentLatestTick?.digit === item.digit;
               const isMost = item.digit === greenDigit;
               const isSecond = item.digit === blueDigit;
               const isLeast = item.digit === redDigit;
@@ -434,11 +454,11 @@ export default function Home() {
           <h3 className="font-semibold">Even/Odd analysis</h3>
           <div className="mt-4 space-y-4">
             <div>
-              <div className="flex items-center justify-between text-sm"><span>Even <span className="ml-1 text-xs text-[var(--muted)]">({market.evenCount})</span></span><strong className="tabular-nums">{total ? `${evenPercent}%` : "—"}</strong></div>
+              <div className="flex items-center justify-between text-sm"><span>Even <span className="ml-1 text-xs text-[var(--muted)]">({currentEvenCount})</span></span><strong className="tabular-nums">{total ? `${evenPercent}%` : "—"}</strong></div>
               <div className="mt-2 h-2 overflow-hidden rounded-full bg-slate-200"><div className="h-full rounded-full bg-emerald-400 transition-all" style={{ width: total ? `${evenPercent}%` : "0%" }} /></div>
             </div>
             <div>
-              <div className="flex items-center justify-between text-sm"><span>Odd <span className="ml-1 text-xs text-[var(--muted)]">({market.oddCount})</span></span><strong className="tabular-nums">{total ? `${oddPercent}%` : "—"}</strong></div>
+              <div className="flex items-center justify-between text-sm"><span>Odd <span className="ml-1 text-xs text-[var(--muted)]">({currentOddCount})</span></span><strong className="tabular-nums">{total ? `${oddPercent}%` : "—"}</strong></div>
               <div className="mt-2 h-2 overflow-hidden rounded-full bg-slate-700"><div className="h-full rounded-full bg-sky-400 transition-all" style={{ width: total ? `${oddPercent}%` : "0%" }} /></div>
             </div>
           </div>
@@ -484,7 +504,7 @@ export default function Home() {
       </div>
       <section className="mt-4 rounded-xl border border-[var(--border)] bg-[var(--panel)] p-5">
         <div className="flex items-center justify-between"><h3 className="font-semibold">Recent E/O history</h3><span className="text-xs text-[var(--muted)]">Latest 10 outcomes</span></div>
-        <div className="mt-4 flex flex-wrap gap-2">{market.ticks.slice(-10).map((tick, index) => {
+        <div className="mt-4 flex flex-wrap gap-2">{currentMarketTicks.slice(-10).map((tick, index) => {
           const isEven = tick.digit % 2 === 0;
           return <span key={`${tick.epoch}-${index}`} title={`Digit ${tick.digit} · ${isEven ? "Even" : "Odd"}`} className={`grid size-8 place-items-center rounded-full text-xs font-bold shadow-sm ${isEven ? "bg-emerald-500 text-white" : "bg-rose-500 text-white"}`}>{isEven ? "E" : "O"}</span>;
         })}</div>
@@ -499,18 +519,19 @@ export default function Home() {
           <div className="bot-block-body">
             <div className="bot-row">
               <span>Automatic market selection:</span>
-              <button type="button" role="switch" aria-checked={autoVolatilityScanEnabled}
+              <button type="button" role="switch" aria-checked={backgroundMarketMonitorEnabled} disabled={contractFamily === "even_odd" && mode === "strategy"}
                 onClick={() => setAutoVolatilityScanEnabled((value) => !value)}
-                className={`rounded-full px-3 py-2 text-xs font-semibold ${autoVolatilityScanEnabled ? "bg-emerald-600 text-white" : "bg-slate-200 text-slate-700"}`}>
-                {autoVolatilityScanEnabled ? "ON · scanning" : "OFF"}
+                className={`rounded-full px-3 py-2 text-xs font-semibold disabled:cursor-not-allowed ${backgroundMarketMonitorEnabled ? "bg-emerald-600 text-white" : "bg-slate-200 text-slate-700"}`}>
+                {contractFamily === "even_odd" && mode === "strategy" ? "ON · strategy scan" : autoVolatilityScanEnabled ? "ON · scanning" : "OFF"}
               </button>
             </div>
-            <p className="bot-note">Scans every Volatility market returned by Deriv, including standard and 1-second variants. It ranks general market characteristics only; it does not evaluate the Even/Odd entry pattern or predict trade outcomes. Automatic market selection is allowed only while the bot is stopped and no contract is open.</p>
+            <p className="bot-note">Continuously scans all Volatility markets returned by Deriv, including standard and 1-second variants. In Even/Odd Strategy mode it also grades each market independently using its 1,000-tick history, parity momentum and 3/4-tick entry-pattern history. It can hand off to a better eligible market between purchases while the bot is running; an open or pending contract is never moved.</p>
             {contractFamily === "even_odd" && recoveryEnabled && recoveryMarketLock.status === "pending" && recoveryMarketLock.symbol && <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50 p-2 text-xs text-amber-900">Recovery debt originated on: {recoveryMarketLock.symbol}. Outstanding recovery debt: {recoveryMarketLock.outstandingLoss.toFixed(2)} {accountBalance?.currency ?? ""}. The debt remains account-wide; automatic scanning may select another eligible market before the next run.</p>}
             <div className="bot-row"><span>Scanner connection:</span><strong>{backgroundMarketMonitorEnabled ? volatilityScanner.connection : "OFF"}</strong></div>
             <div className="bot-row"><span>Pending run purchase limit:</span><strong>{adaptiveRunBuyLimit} / 10 buys</strong></div>
             <p className="bot-note">Market-quality ranking is separate from execution sizing. The pending Every Tick run allowance is calculated by the selected-market Even/Odd strategy assessor using its existing short-term balance, momentum and entry-pattern assessment; a general market-quality score cannot increase trade size.</p>
             {volatilityScanner.error && <p role="status" className="text-xs text-rose-700">{volatilityScanner.error}</p>}
+            {contractFamily === "even_odd" && mode === "strategy" && volatilityScanner.bestStrategyMarket && <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3"><p className="text-xs font-semibold uppercase tracking-wide text-emerald-800">Best Even/Odd strategy market</p><p className="mt-1 font-semibold text-emerald-950">{volatilityScanner.bestStrategyMarket.market.name}</p><p className="mt-1 text-xs text-emerald-800">General quality {volatilityScanner.bestStrategyMarket.score}/100 · Strategy assessment {volatilityScanner.bestStrategyMarket.strategyScore}/100 · Historical 3/4 patterns {volatilityScanner.bestStrategyMarket.strategyEntryPatterns} · 50-tick momentum {volatilityScanner.bestStrategyMarket.strategyMomentum50}</p></div>}
             {volatilityScanner.bestMarket && <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3">
               <p className="text-xs font-semibold uppercase tracking-wide text-emerald-800">Highest-quality market</p>
               <p className="mt-1 font-semibold text-emerald-950">{volatilityScanner.bestMarket.market.name}</p>
@@ -519,10 +540,10 @@ export default function Home() {
             </div>}
             <div className="space-y-2">
               {volatilityScanner.results.map((item) => <div key={item.market.symbol} className="flex items-center justify-between gap-3 rounded-lg border border-[var(--border)] p-2 text-xs">
-                <div className="min-w-0 flex-1"><p className="truncate font-semibold">{item.market.name}</p><p className="text-[var(--muted)]">{item.observedTicks}/1,000 ticks · {item.status} · E {item.evenPercent?.toFixed(1) ?? "—"}% / O {item.oddPercent?.toFixed(1) ?? "—"}%</p><p className="text-[var(--muted)]">Strong E [{item.strongEvenDigits.join(",") || "—"}] · O [{item.strongOddDigits.join(",") || "—"}] · Green {item.greenDigit ?? "—"} {item.greenSide ?? ""} · Blue {item.blueDigit ?? "—"} {item.blueSide ?? ""}</p><p className="text-[var(--muted)]">Speed {item.tickSpeedScore?.toFixed(1) ?? "—"}/15 · Digit stability {item.distributionStabilityScore?.toFixed(1) ?? "—"}/15 · Dominance {item.dominanceConsistencyScore?.toFixed(1) ?? "—"}/10</p><p className="text-[var(--muted)]">Concentration {item.concentrationScore?.toFixed(1) ?? "—"}/10 · Parity stability {item.parityStabilityScore?.toFixed(1) ?? "—"}/10 · Turnover {item.digitTurnoverScore?.toFixed(1) ?? "—"}/10 · Runs {item.runBehaviourScore?.toFixed(1) ?? "—"}/5 · Data {item.dataQualityScore?.toFixed(1) ?? "—"}/5</p></div>
+                <div className="min-w-0 flex-1"><p className="truncate font-semibold">{item.market.name}</p><p className="text-[var(--muted)]">{item.observedTicks}/1,000 ticks · {item.status} · E {item.evenPercent?.toFixed(1) ?? "—"}% / O {item.oddPercent?.toFixed(1) ?? "—"}%</p><p className="text-[var(--muted)]">Strong E [{item.strongEvenDigits.join(",") || "—"}] · O [{item.strongOddDigits.join(",") || "—"}] · Green {item.greenDigit ?? "—"} {item.greenSide ?? ""} · Blue {item.blueDigit ?? "—"} {item.blueSide ?? ""}</p><p className="text-[var(--muted)]">3/4 history {item.strategyEligible ? "PRESENT" : "NONE"} · strategy {item.strategyScore}/100 · {item.strategyEntryPatterns} patterns · Speed {item.tickSpeedScore?.toFixed(1) ?? "—"}/15 · Digit stability {item.distributionStabilityScore?.toFixed(1) ?? "—"}/15 · Dominance {item.dominanceConsistencyScore?.toFixed(1) ?? "—"}/10</p><p className="text-[var(--muted)]">Concentration {item.concentrationScore?.toFixed(1) ?? "—"}/10 · Parity stability {item.parityStabilityScore?.toFixed(1) ?? "—"}/10 · Turnover {item.digitTurnoverScore?.toFixed(1) ?? "—"}/10 · Runs {item.runBehaviourScore?.toFixed(1) ?? "—"}/5 · Data {item.dataQualityScore?.toFixed(1) ?? "—"}/5</p></div>
                 <div className="shrink-0 text-right"><strong className="tabular-nums">{item.status === "READY" ? item.score : "—"}</strong><p className="text-[10px] text-[var(--muted)]">{item.eligible ? "QUALITY PASS" : item.status === "READY" ? "DATA CHECK" : "COLLECTING"}</p></div>
               </div>)}
-              {!volatilityScanner.results.length && <p className="text-xs text-[var(--muted)]">{autoVolatilityScanEnabled ? "Discovering Volatility markets…" : "Enable scanning to compare markets."}</p>}
+              {!volatilityScanner.results.length && <p className="text-xs text-[var(--muted)]">{backgroundMarketMonitorEnabled ? "Discovering Volatility markets…" : "Enable scanning to compare markets."}</p>}
             </div>
             <p className="bot-note">The 100-point score ranks general market characteristics, not expected profit or win probability. Strong-digit/Green-Blue alignment (20), tick-speed consistency (15), digit-distribution stability (15), 200/100/50 dominance consistency (10), digit concentration (10), parity-percentage stability (10), Green/Blue turnover (10), natural parity-run behaviour (5), and tick-data quality (5). A separate Even/Odd strategy evaluation must validate actual results before trading.</p>
           </div>
@@ -757,7 +778,7 @@ export default function Home() {
               strategyEntrySignal={strategyEntrySignal}
               strategyTickEpoch={strategyTickEpoch}
               strategyTickSequence={strategyTickSequence}
-              strategyLatestDigit={market.latestTick?.digit ?? null}
+              strategyLatestDigit={currentLatestTick?.digit ?? null}
               strategyEntryContext={strategyEntryContext}
               strategyTickSnapshotRef={market.tickSnapshotRef}
               strategyMarketContextRef={strategyMarketContextRef}

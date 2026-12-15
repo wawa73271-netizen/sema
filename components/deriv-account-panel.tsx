@@ -34,7 +34,7 @@ type TickDiagnosticSnapshot = LiveTickSnapshot;
 type ExecutionDiagnostics = { entrySignal: TickDiagnosticSnapshot | null; proposalRequestedAt: string; proposalRequestTick: TickDiagnosticSnapshot; previousSettlement: TickDiagnosticSnapshot | null; ticksFromSettlementToProposal: number | null; ticksFromEntrySignalToProposal: number | null; ticksFromEntrySignalToBuyConfirmation?: number | null; proposalReceivedAt?: string; proposalResponseTick?: TickDiagnosticSnapshot; proposalElapsedMs?: number | null; buyRequestedAt?: string; buyRequestTick?: TickDiagnosticSnapshot; buyElapsedSinceProposalMs?: number | null; marketContextAtPurchase?: MarketContextSnapshot | null; marketContextAgeTicksAtBuyRequest?: number | null; buyConfirmedAt?: string; buyConfirmationTick?: TickDiagnosticSnapshot; buyConfirmationElapsedMs?: number | null; marketContextAtBuyConfirmation?: MarketContextSnapshot | null; ticksFromSettlementToBuyConfirmation?: number | null; everyTickOpportunity?: number | null; settlementAt?: string; settlementTick?: TickDiagnosticSnapshot; settlementElapsedMs?: number | null };
 type PendingBuy = { side: DigitContractType; proposalId: string; price: number; stake: number; currency: string; symbol: string; sentAt: number; rowId: string; sessionId: string; automated: boolean; everyTick?: boolean; entryContext: EntryContext | null; executionDiagnostics: ExecutionDiagnostics | null };
 type RunCommand = { id: number; action: "start" | "stop" | "pause" | "resume" };
-type ExecutionUiState = { started: boolean; running: boolean; paused: boolean; contractOpen: boolean; ticks: number | null; duration: number; result: "won" | "lost" | null };
+type ExecutionUiState = { started: boolean; running: boolean; paused: boolean; contractOpen: boolean; marketSwitchBlocked?: boolean; ticks: number | null; duration: number; result: "won" | "lost" | null };
 type RunConfig = { baseStake: number; secondStake: number; currentStake: number; maxConsecutiveLosses: number; duration: number; mode: "run" | "strategy"; side: DigitContractType; strategySide: DigitContractType | null; strategyEntryTriggered: boolean; strategyLastTickSequence: number; entryContext: EntryContext | null; targetProfit: number | null; stopLoss: number | null; symbol: string; burstEnabled: boolean; everyTickEnabled: boolean; everyTickCycleTicks: number; everyTickRunBuyLimit: number; everyTickRunsCompleted: number; everyTickCycleHadLoss: boolean; everyTickPreviousRunHadLoss: boolean; directionWarningActive: boolean; directionConfirmTicks: number; oppositeSideConsecutiveCount: number; recoveryEnabled: boolean; recoveryLossLimitPercent: number; recoveryTarget: number };
 type AutoProposal = { side: DigitContractType; stake: number; executionDiagnostics: ExecutionDiagnostics; recoverySizingAttempted?: boolean };
 type TrackedDigitTrade = { rowId: string; sessionId: string; trade: { automated: boolean; stake: number; side: DigitContractType }; subscriptionId: string | null; entryContext: EntryContext | null; executionDiagnostics: ExecutionDiagnostics | null };
@@ -185,8 +185,8 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
   const lastSettlementSnapshotRef = useRef<TickDiagnosticSnapshot | null>(null);
 
   useEffect(() => {
-    onExecutionUiStateChange({ started: hasStartedRun, running: autoRunning, paused: autoPaused, contractOpen: Boolean(activeContractId), ticks: executionProgress.ticks, duration: executionProgress.duration, result: executionProgress.result });
-  }, [hasStartedRun, autoRunning, autoPaused, activeContractId, executionProgress, onExecutionUiStateChange]);
+    onExecutionUiStateChange({ started: hasStartedRun, running: autoRunning, paused: autoPaused, contractOpen: Boolean(activeContractId || executionBusy || pendingBuyRef.current), marketSwitchBlocked: Boolean(activeContractId || executionBusy || pendingBuyRef.current || autoTradeInFlightRef.current || everyTickProposalsRef.current.size || everyTickRowsRef.current.size || everyTickBuysRef.current.size || everyTickReservedStakeRef.current.size || (autoConfigRef.current?.everyTickEnabled && autoConfigRef.current.everyTickCycleTicks > 0)), ticks: executionProgress.ticks, duration: executionProgress.duration, result: executionProgress.result });
+  }, [hasStartedRun, autoRunning, autoPaused, activeContractId, executionBusy, executionProgress, executionMessage, onExecutionUiStateChange]);
 
   function reserveSharedRequestBudget(count = 1): boolean {
     const now = Date.now();
@@ -281,6 +281,8 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
 
   function requestContractCheck(socket: WebSocket, marketSymbol: string) {
     if (socket.readyState !== WebSocket.OPEN || !marketSymbol) return;
+    contractsRef.current = null;
+    contractsSymbolRef.current = marketSymbol;
     setContracts(null);
     setContractsSymbol(marketSymbol);
     socket.send(JSON.stringify({ contracts_for: marketSymbol, req_id: CONTRACTS_REQ_ID }));
@@ -1076,6 +1078,9 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
   useEffect(() => {
     const config = autoConfigRef.current;
     if (!autoRunningRef.current || autoPausedRef.current || config?.mode !== "strategy") return;
+    // Do not lock a new market's direction or authorize an entry until its
+    // contract catalogue has been verified on the account socket.
+    if (config.symbol !== symbol || contractsSymbolRef.current !== config.symbol || !contractsRef.current || !contracts) return;
 
     // Lock the initial direction once. Entry checks begin only on later ticks.
     if (!config.strategySide) {
@@ -1239,7 +1244,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       setExecutionMessage(`Entry confirmed. Starting continuous ${config.strategySide === "DIGITEVEN" ? "EVEN" : "ODD"} trading.`);
     }
     requestAutomaticProposalRef.current(config.strategySide, config.currentStake);
-  }, [strategyDirection, strategyEntrySignal, strategyTickEpoch, strategyTickSequence, strategyEntryContext, autoRunning, autoPaused]);
+  }, [strategyDirection, strategyEntrySignal, strategyTickEpoch, strategyTickSequence, strategyEntryContext, autoRunning, autoPaused, contracts, symbol]);
   async function settleContract(contract: Record<string, unknown>) {
     const contractId = String(contract.contract_id ?? "");
     if (!contractId || settledContractsRef.current.has(contractId)) return;
@@ -1356,13 +1361,24 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
             setExecutionMessage("All purchases in this run have settled. Waiting for a fresh valid entry.");
           }
         } else if (autoRunningRef.current && openTradesRef.current.size === 0 && burstRemainingRef.current === 0 && !pendingBuyRef.current && !autoTradeInFlightRef.current) {
-          const nextSide = config.mode === "strategy" ? config.strategySide : config.side;
-          if (!nextSide) await finishAutomaticRun("Strategy direction was not locked.", "error");
-          else if (config.burstEnabled) {
-            burstRemainingRef.current = 3;
-            burstStakeRef.current = config.currentStake;
-            requestAutomatedProposal(nextSide, burstStakeRef.current);
-          } else requestAutomatedProposal(nextSide, config.currentStake);
+          if (config.mode === "strategy" && !config.everyTickEnabled) {
+            // Strategy mode now gives the always-on multi-market scanner a
+            // clean boundary after settlement. Do not immediately consume the
+            // old market again; the next purchase must follow a fresh valid
+            // entry on whichever eligible market the scanner selects.
+            config.strategyEntryTriggered = false;
+            config.entryContext = null;
+            config.strategyLastTickSequence = currentTickSnapshotRef.current.sequence;
+            setExecutionMessage("Trade settled. Scanning all eligible Volatility markets for the next fresh Even/Odd entry.");
+          } else {
+            const nextSide = config.mode === "strategy" ? config.strategySide : config.side;
+            if (!nextSide) await finishAutomaticRun("Strategy direction was not locked.", "error");
+            else if (config.burstEnabled) {
+              burstRemainingRef.current = 3;
+              burstStakeRef.current = config.currentStake;
+              requestAutomatedProposal(nextSide, burstStakeRef.current);
+            } else requestAutomatedProposal(nextSide, config.currentStake);
+          }
         }
       }
     }
@@ -1639,8 +1655,15 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
               : account));
           }
           if (data.msg_type === "contracts_for" && data.req_id === CONTRACTS_REQ_ID) {
-            setContracts(parseAvailableDigitContracts(data));
-            setContractsSymbol(String(data.echo_req?.contracts_for ?? symbol));
+            const responseSymbol = String(data.echo_req?.contracts_for ?? "");
+            // A slower response for the previous market must never overwrite
+            // the contract catalogue for the newly selected market.
+            if (!responseSymbol || responseSymbol !== marketSymbolRef.current) return;
+            const parsedContracts = parseAvailableDigitContracts(data);
+            contractsRef.current = parsedContracts;
+            contractsSymbolRef.current = responseSymbol;
+            setContracts(parsedContracts);
+            setContractsSymbol(responseSymbol);
           }
           if (typeof data.req_id === "number" && everyTickBuysRef.current.has(data.req_id) && data.buy) {
             const pending = everyTickBuysRef.current.get(data.req_id)!;
@@ -2008,14 +2031,41 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
   }, [onChooseAccountRequired, onLoginError]);
 
   useEffect(() => {
+    const config = autoConfigRef.current;
+    if (autoRunningRef.current && config && config.symbol !== symbol) {
+      // The parent only requests a handoff at a clean purchase boundary. Keep
+      // this second guard here so a late render can never retarget an in-flight
+      // proposal, pending buy, or already-purchased contract.
+      if (activeContractRef.current || pendingBuyRef.current || autoTradeInFlightRef.current) {
+        setExecutionMessage("Market handoff deferred until the current purchase is fully reconciled.");
+        return;
+      }
+      const previousSymbol = config.symbol;
+      config.symbol = symbol;
+      config.strategySide = null;
+      config.strategyEntryTriggered = false;
+      config.strategyLastTickSequence = strategyTickSequence;
+      config.oppositeSideConsecutiveCount = 0;
+      config.directionWarningActive = false;
+      config.directionConfirmTicks = 0;
+      config.entryContext = null;
+      config.everyTickCycleTicks = 0;
+      setEveryTickProgress(0);
+      onStrategyDirectionChange(null);
+
+      void recordStrategyEvent("market_handoff", `Strategy market changed from ${previousSymbol} to ${symbol} at a safe settlement boundary. The new market must establish its own 1,000/200/100-tick direction before another entry.`, null, { previous_symbol: previousSymbol, next_symbol: symbol, existing_contracts_unchanged: true });
+      setExecutionMessage(`Market handoff: ${symbol}. Establishing its own direction and entry conditions.`);
+    }
     setQuotes({}); setProposalError("");
     const socket = socketRef.current;
     if (socket?.readyState === WebSocket.OPEN && symbol) {
+      contractsRef.current = null;
+      contractsSymbolRef.current = symbol;
       setContracts(null);
       setContractsSymbol(symbol);
       socket.send(JSON.stringify({ contracts_for: symbol, req_id: CONTRACTS_REQ_ID }));
     }
-  }, [symbol]);
+  }, [symbol, onStrategyDirectionChange]);
 
   useEffect(() => { setQuotes({}); setProposalError(""); }, [stake, stake2, durationTicks, accountId]);
 

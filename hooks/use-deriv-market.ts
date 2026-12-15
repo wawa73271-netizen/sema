@@ -36,6 +36,8 @@ export function useDerivMarket() {
   const [markets, setMarkets] = useState<VolatilityMarket[]>([]);
   const [selectedSymbol, setSelectedSymbol] = useState("");
   const [ticks, setTicks] = useState<TickPoint[]>([]);
+  const [ticksSymbol, setTicksSymbol] = useState("");
+  const ticksSymbolRef = useRef("");
   // Monotonic counter for live ticks received by this browser session. Historical backfill is not counted.
   const [tickSequence, setTickSequence] = useState(0);
   // Mutable live snapshot is updated inside the WebSocket callback, before React renders.
@@ -65,6 +67,8 @@ export function useDerivMarket() {
       subscriptionIdRef.current = null;
     }
     setTicks([]);
+    setTicksSymbol("");
+    ticksSymbolRef.current = "";
     const reqId = requestIdRef.current++;
     historyRequestRef.current = reqId;
     socket.send(JSON.stringify({
@@ -152,13 +156,15 @@ export function useDerivMarket() {
           normalizeTick(price, times[index], message.pip_size ?? market.pipSize),
         ).filter((tick): tick is TickPoint => tick !== null).slice(-TICK_WINDOW_SIZE);
         setTicks(initial);
+        setTicksSymbol(market.symbol);
+        ticksSymbolRef.current = market.symbol;
         const latest = initial.at(-1);
         if (latest) tickSnapshotRef.current = { ...tickSnapshotRef.current, epoch: Number(latest.epoch ?? 0), digit: latest.digit, sampledAt: new Date().toISOString() };
       }
       if (message.msg_type === "tick" && message.tick) {
         const market = marketRef.current;
         const echoedSymbol = String(message.echo_req?.ticks ?? "");
-        if (!market || (echoedSymbol && echoedSymbol !== market.symbol)) return;
+        if (!market || ticksSymbolRef.current !== market.symbol || (echoedSymbol && echoedSymbol !== market.symbol)) return;
         const next = normalizeTick(message.tick.quote, message.tick.epoch,
           message.tick.pip_size ?? market.pipSize);
         if (next) {
@@ -235,7 +241,7 @@ export function useDerivMarket() {
   const oddCount = ticks.length - evenCount;
   return {
     connection, markets, selectedSymbol, setSelectedSymbol, selectedMarket,
-    ticks, stats, evenCount, oddCount, latestTick: ticks.at(-1) ?? null, tickSequence, tickSnapshotRef,
+    ticks, ticksSymbol, stats, evenCount, oddCount, latestTick: ticks.at(-1) ?? null, tickSequence, tickSnapshotRef,
     error, reconnect: connect,
   };
 }
