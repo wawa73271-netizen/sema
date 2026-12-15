@@ -110,6 +110,25 @@ assert.equal(sliding.snapshot.sequence, 1000);
 assert.equal(sliding.windows.find((item) => item.size === 5)?.longestEvenRun, 5);
 assert.equal(sliding.windows.find((item) => item.size === 5)?.longestOddRun, 0);
 
+// The persistent 1,000-tick percentage trend contributes extra weight to
+// market momentum and is compared with the broad percentage lead.
+const risingLongHistory = Array.from({ length: 5 }, (_, index) => ({
+  sequence: index + 1,
+  percentages: { 1000: 49 + index * 0.5, 200: 52, 100: 52, 50: 50, 20: 50, 10: 50, 5: 50 },
+}));
+const risingLong = analyzeSlidingWindowIntelligence(slidingTicks, risingLongHistory, 1001);
+assert.equal(risingLong.longTermTrendSide, "EVEN");
+assert.equal(risingLong.trendAlignment, "ALIGNED");
+assert.equal(risingLong.momentumSide, "EVEN");
+const fallingLongHistory = Array.from({ length: 5 }, (_, index) => ({
+  sequence: index + 1,
+  percentages: { 1000: 52 - index * 0.5, 200: 52, 100: 52, 50: 50, 20: 50, 10: 50, 5: 50 },
+}));
+const fallingLong = analyzeSlidingWindowIntelligence(slidingTicks, fallingLongHistory, 1001);
+assert.equal(fallingLong.longTermTrendSide, "ODD");
+assert.equal(fallingLong.trendAlignment, "CONTRARY");
+assert.equal(fallingLong.phase, "TRANSITION", "a persistent long-window trend against the broad lead is labelled as transition");
+
 // A single extreme micro-window does not establish persistent momentum.
 const flatHistory = Array.from({ length: 5 }, (_, index) => ({
   sequence: index + 1,
