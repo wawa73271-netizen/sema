@@ -186,7 +186,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
 
   useEffect(() => {
     onExecutionUiStateChange({ started: hasStartedRun, running: autoRunning, paused: autoPaused, contractOpen: Boolean(activeContractId || executionBusy || pendingBuyRef.current || autoTradeInFlightRef.current || everyTickProposalsRef.current.size || everyTickRowsRef.current.size || everyTickBuysRef.current.size || everyTickReservedStakeRef.current.size), ticks: executionProgress.ticks, duration: executionProgress.duration, result: executionProgress.result });
-  }, [hasStartedRun, autoRunning, autoPaused, activeContractId, executionBusy, executionProgress, onExecutionUiStateChange]);
+  }, [hasStartedRun, autoRunning, autoPaused, activeContractId, executionBusy, executionProgress, executionMessage, onExecutionUiStateChange]);
 
   function reserveSharedRequestBudget(count = 1): boolean {
     const now = Date.now();
