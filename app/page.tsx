@@ -138,7 +138,7 @@ export default function Home() {
     // Scan continuously while a trade is open, but never change the active
     // contract's underlying market. A handoff is permitted only at a clean
     // purchase boundary (no open contract or pending buy).
-    if (botRunning && (!strategyScanning || executionUi.contractOpen)) {
+    if (executionUi.contractOpen || (botRunning && !strategyScanning)) {
       marketChallengeRef.current = null;
       return;
     }
