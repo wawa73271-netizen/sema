@@ -1,5 +1,5 @@
 import type { TickPoint } from "@/lib/deriv";
-import { summarizeShortTermParity } from "@/lib/market-balance-learning";
+import { summarizeShortTermParity } from "./market-balance-learning.ts";
 
 export type StrategyMarketAssessment = {
   score: number;
