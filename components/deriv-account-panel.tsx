@@ -281,6 +281,8 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
 
   function requestContractCheck(socket: WebSocket, marketSymbol: string) {
     if (socket.readyState !== WebSocket.OPEN || !marketSymbol) return;
+    contractsRef.current = null;
+    contractsSymbolRef.current = marketSymbol;
     setContracts(null);
     setContractsSymbol(marketSymbol);
     socket.send(JSON.stringify({ contracts_for: marketSymbol, req_id: CONTRACTS_REQ_ID }));
@@ -1078,7 +1080,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     if (!autoRunningRef.current || autoPausedRef.current || config?.mode !== "strategy") return;
     // Do not lock a new market's direction or authorize an entry until its
     // contract catalogue has been verified on the account socket.
-    if (config.symbol !== symbol || contractsSymbolRef.current !== config.symbol || !contracts) return;
+    if (config.symbol !== symbol || contractsSymbolRef.current !== config.symbol || !contractsRef.current || !contracts) return;
 
     // Lock the initial direction once. Entry checks begin only on later ticks.
     if (!config.strategySide) {
@@ -1642,8 +1644,15 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
               : account));
           }
           if (data.msg_type === "contracts_for" && data.req_id === CONTRACTS_REQ_ID) {
-            setContracts(parseAvailableDigitContracts(data));
-            setContractsSymbol(String(data.echo_req?.contracts_for ?? symbol));
+            const responseSymbol = String(data.echo_req?.contracts_for ?? "");
+            // A slower response for the previous market must never overwrite
+            // the contract catalogue for the newly selected market.
+            if (!responseSymbol || responseSymbol !== marketSymbolRef.current) return;
+            const parsedContracts = parseAvailableDigitContracts(data);
+            contractsRef.current = parsedContracts;
+            contractsSymbolRef.current = responseSymbol;
+            setContracts(parsedContracts);
+            setContractsSymbol(responseSymbol);
           }
           if (typeof data.req_id === "number" && everyTickBuysRef.current.has(data.req_id) && data.buy) {
             const pending = everyTickBuysRef.current.get(data.req_id)!;
