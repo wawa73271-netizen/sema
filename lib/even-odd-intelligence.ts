@@ -66,7 +66,7 @@ export function detectExactParityEntry(
   const entrySide = currentParity === 0 ? "EVEN" : "ODD";
   if (!dominancePlan || dominancePlan.side !== entrySide) return null;
 
-  return { side: currentParity === 0 ? "DIGITEVEN" : "DIGITODD", oppositeRunLength: oppositeRunLength as 2 | 3 | 4 };
+  return { side: currentParity === 0 ? "DIGITEVEN" : "DIGITODD", oppositeRunLength: oppositeRunLength as 3 | 4 };
 }
 
 export type ParityWindowSummary = {
