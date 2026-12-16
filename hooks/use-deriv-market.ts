@@ -30,6 +30,8 @@ export function useDerivMarket() {
   const requestIdRef = useRef(1);
   const historyRequestRef = useRef<number | null>(null);
   const subscriptionIdRef = useRef<string | null>(null);
+  const subscribedSocketRef = useRef<WebSocket | null>(null);
+  const subscribedSymbolRef = useRef("");
   const marketRef = useRef<VolatilityMarket | null>(null);
   const lastMessageAtRef = useRef(0);
   const [connection, setConnection] = useState<ConnectionState>("connecting");
@@ -38,9 +40,7 @@ export function useDerivMarket() {
   const [ticks, setTicks] = useState<TickPoint[]>([]);
   const [ticksSymbol, setTicksSymbol] = useState("");
   const ticksSymbolRef = useRef("");
-  // Monotonic counter for live ticks received by this browser session. Historical backfill is not counted.
   const [tickSequence, setTickSequence] = useState(0);
-  // Mutable live snapshot is updated inside the WebSocket callback, before React renders.
   const tickSequenceRef = useRef(0);
   const tickSnapshotRef = useRef({ sequence: 0, epoch: 0, digit: null as number | null, sampledAt: new Date().toISOString() });
   const [error, setError] = useState("");
@@ -62,10 +62,15 @@ export function useDerivMarket() {
   const subscribeSelectedMarket = useCallback((socket: WebSocket) => {
     const market = marketRef.current;
     if (!market || socket.readyState !== WebSocket.OPEN) return;
-    if (subscriptionIdRef.current) {
+    // The connection-open handler and React selection effect can run in the
+    // same render cycle. Treat the socket+symbol pair as the subscription key.
+    if (subscribedSocketRef.current === socket && subscribedSymbolRef.current === market.symbol) return;
+    if (subscriptionIdRef.current && subscribedSocketRef.current === socket) {
       socket.send(JSON.stringify({ forget: subscriptionIdRef.current, req_id: requestIdRef.current++ }));
-      subscriptionIdRef.current = null;
     }
+    subscriptionIdRef.current = null;
+    subscribedSocketRef.current = socket;
+    subscribedSymbolRef.current = market.symbol;
     setTicks([]);
     setTicksSymbol("");
     ticksSymbolRef.current = "";
@@ -93,6 +98,8 @@ export function useDerivMarket() {
     previousSocket?.close();
     subscriptionIdRef.current = null;
     historyRequestRef.current = null;
+    subscribedSocketRef.current = null;
+    subscribedSymbolRef.current = "";
     setConnection("connecting");
     setError("");
     const socket = new WebSocket(DERIV_PUBLIC_WS);
@@ -104,8 +111,6 @@ export function useDerivMarket() {
       lastMessageAtRef.current = Date.now();
       setConnection("connected");
       socket.send(JSON.stringify({ active_symbols: "full", req_id: requestIdRef.current++ }));
-      // Keep the public feed alive and detect half-open connections that never
-      // emit close/error events (common after network changes or laptop sleep).
       heartbeatTimerRef.current = setInterval(() => {
         if (socketRef.current !== socket || socket.readyState !== WebSocket.OPEN) return;
         socket.send(JSON.stringify({ ping: 1, req_id: requestIdRef.current++ }));
@@ -123,8 +128,8 @@ export function useDerivMarket() {
           }
         }
       }, 10000);
-      // The selected market may already be known from a previous connection.
-      subscribeSelectedMarket(socket);
+      // Subscription is started only by the selection/connection effect below.
+      // Keeping it out of onopen prevents a duplicate history+subscribe request.
     };
 
     socket.onmessage = (event) => {
@@ -139,16 +144,13 @@ export function useDerivMarket() {
       if (message.msg_type === "active_symbols" || message.active_symbols || message.data?.active_symbols) {
         const found = normalizeMarkets(message);
         setMarkets(found);
-        setSelectedSymbol((current) => {
-          const next = current && found.some((item) => item.symbol === current)
-            ? current
-            : found.find((item) => /Volatility 75 \(1s\)/i.test(item.name))?.symbol ?? found[0]?.symbol ?? "";
-          return next;
-        });
+        setSelectedSymbol((current) => current && found.some((item) => item.symbol === current)
+          ? current
+          : found.find((item) => /Volatility 75 \(1s\)/i.test(item.name))?.symbol ?? found[0]?.symbol ?? "");
       }
       if (message.msg_type === "history" && message.req_id === historyRequestRef.current) {
         const market = marketRef.current;
-        if (!market) return;
+        if (!market || subscribedSocketRef.current !== socket || subscribedSymbolRef.current !== market.symbol) return;
         if (message.subscription?.id) subscriptionIdRef.current = message.subscription.id;
         const prices = message.history?.prices ?? [];
         const times = message.history?.times ?? [];
@@ -164,7 +166,8 @@ export function useDerivMarket() {
       if (message.msg_type === "tick" && message.tick) {
         const market = marketRef.current;
         const echoedSymbol = String(message.echo_req?.ticks ?? "");
-        if (!market || ticksSymbolRef.current !== market.symbol || (echoedSymbol && echoedSymbol !== market.symbol)) return;
+        if (!market || subscribedSocketRef.current !== socket || subscribedSymbolRef.current !== market.symbol ||
+            ticksSymbolRef.current !== market.symbol || (echoedSymbol && echoedSymbol !== market.symbol)) return;
         const next = normalizeTick(message.tick.quote, message.tick.epoch,
           message.tick.pip_size ?? market.pipSize);
         if (next) {
@@ -181,8 +184,6 @@ export function useDerivMarket() {
       if (socketRef.current !== socket) return;
       setConnection("error");
       setError("Market-data connection interrupted. Reconnecting…");
-      // onclose normally follows; force-close so reconnect does not depend on
-      // the browser eventually delivering a close event.
       try { socket.close(); } catch { scheduleReconnect(); }
     };
     socket.onclose = () => {
@@ -191,10 +192,12 @@ export function useDerivMarket() {
       socketRef.current = null;
       subscriptionIdRef.current = null;
       historyRequestRef.current = null;
+      subscribedSocketRef.current = null;
+      subscribedSymbolRef.current = "";
       setConnection("disconnected");
       scheduleReconnect();
     };
-  }, [clearSocketTimers, subscribeSelectedMarket]);
+  }, [clearSocketTimers]);
 
   function scheduleReconnect() {
     if (reconnectTimerRef.current) return;
