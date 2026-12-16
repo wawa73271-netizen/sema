@@ -908,6 +908,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     burstRemainingRef.current = 0;
     autoProposalRef.current = null;
     autoTradeInFlightRef.current = false;
+    multiMarketCatalogueRequestsRef.current.clear();
     const sessionId = sessionIdRef.current;
     if (sessionId) {
       try {
