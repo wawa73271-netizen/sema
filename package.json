@@ -15,7 +15,8 @@
     "test:even-odd": "node --experimental-strip-types scripts/test-even-odd-intelligence.mjs",
     "test:recovery": "node --experimental-strip-types scripts/test-recovery-strategy.mjs",
     "test:market-balance": "node --experimental-strip-types scripts/test-market-balance-learning.mjs",
-    "test:market-selection": "node --experimental-strip-types scripts/test-even-odd-market-assessment.mjs"
+    "test:market-selection": "node --experimental-strip-types scripts/test-even-odd-market-assessment.mjs",
+    "test:multi-market": "node --experimental-strip-types scripts/test-per-market-even-odd-engine.mjs"
   },
   "dependencies": {
     "@supabase/ssr": "^0.12.7",
