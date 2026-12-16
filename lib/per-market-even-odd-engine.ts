@@ -7,8 +7,8 @@ import {
   isSlidingWindowRecoveryConfirmed,
   summarizeParityWindow,
   type SlidingWindowIntelligence,
-} from "./even-odd-intelligence";
-import type { TickPoint } from "./deriv";
+} from "./even-odd-intelligence.ts";
+import type { TickPoint } from "./deriv.ts";
 
 export type MarketStrategySide = "EVEN" | "ODD";
 export type LiveMarketEntryCandidate = {
