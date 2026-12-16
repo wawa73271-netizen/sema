@@ -164,7 +164,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
   const currentTickSnapshotRef = strategyTickSnapshotRef;
   const entrySignalSnapshotRef = useRef<TickDiagnosticSnapshot | null>(null);
   const liveMarketCandidatesRef = useRef<LiveMarketEntryCandidate[]>(liveMarketEntryCandidates);
-  liveMarketCandidatesRef.current = liveMarketEntryCandidates;
+  useEffect(() => { liveMarketCandidatesRef.current = liveMarketEntryCandidates; }, [liveMarketEntryCandidates]);
   const multiMarketCatalogueRequestIdRef = useRef(30000);
   const multiMarketCatalogueRequestsRef = useRef(new Map<number, LiveMarketEntryCandidate>());
   const processedMultiMarketCandidatesRef = useRef(new Set<string>());
