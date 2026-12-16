@@ -318,6 +318,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
 
   function requestContractCheck(socket: WebSocket, marketSymbol: string) {
     if (socket.readyState !== WebSocket.OPEN || !marketSymbol) return;
+    if (multiMarketCatalogueRequestsRef.current.size || autoConfigRef.current?.multiMarketEntryActive) return;
     contractsRef.current = null;
     contractsSymbolRef.current = marketSymbol;
     setContracts(null);
@@ -1621,6 +1622,10 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
           const data = JSON.parse(String(event.data));
           if (data.error) {
             const errorMessage = String(data.error.message ?? "Account connection error.");
+            if (typeof data.req_id === "number" && multiMarketCatalogueRequestsRef.current.has(data.req_id)) {
+              multiMarketCatalogueRequestsRef.current.delete(data.req_id);
+              setExecutionMessage("Cross-market contract lookup failed: " + errorMessage + ". Waiting for another valid entry.");
+            }
             setMessage(errorMessage);
             if (data.req_id === EVEN_PROPOSAL_REQ_ID || data.req_id === ODD_PROPOSAL_REQ_ID) { setProposalError(errorMessage); setRequestingQuotes(false); }
             if (data.req_id === AUTO_PROPOSAL_REQ_ID || (typeof data.req_id === "number" && everyTickProposalsRef.current.has(data.req_id))) {
@@ -1691,6 +1696,55 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
             setAccounts((current) => current.map((account) => account.account_id === selectedAccountId
               ? { ...account, currency: currency || account.currency, balance: Number.isFinite(balance) ? balance : account.balance }
               : account));
+          }
+          if (data.msg_type === "contracts_for" && typeof data.req_id === "number" &&
+              multiMarketCatalogueRequestsRef.current.has(data.req_id)) {
+            const requestId = data.req_id as number;
+            const candidate = multiMarketCatalogueRequestsRef.current.get(requestId)!;
+            multiMarketCatalogueRequestsRef.current.delete(requestId);
+            const keyStillLive = liveMarketCandidatesRef.current.some((item) =>
+              item.symbol === candidate.symbol && item.side === candidate.side &&
+              item.tickEpoch === candidate.tickEpoch && item.tickSequence === candidate.tickSequence);
+            const config = autoConfigRef.current;
+            if (!keyStillLive || !config || !autoRunningRef.current || autoPausedRef.current) {
+              setExecutionMessage("The cross-market entry expired before its contract was verified. Waiting for a fresh signal.");
+              return;
+            }
+            const marketContracts = parseAvailableDigitContracts(data);
+            if (!supportsContractDuration(marketContracts, candidate.side, config.duration)) {
+              setExecutionMessage(candidate.symbol + " does not offer the required " + config.duration + "-tick " +
+                (candidate.side === "DIGITEVEN" ? "Even" : "Odd") + " contract. This signal was skipped.");
+              return;
+            }
+            contractsRef.current = marketContracts;
+            contractsSymbolRef.current = candidate.symbol;
+            config.symbol = candidate.symbol;
+            config.strategySide = candidate.side;
+            config.multiMarketEntryActive = true;
+            config.strategyEntryTriggered = true;
+            config.directionWarningActive = false;
+            config.oppositeSideConsecutiveCount = 0;
+            config.strategyLastTickSequence = strategyTickSequence;
+            config.entryContext = {
+              ...(config.entryContext ?? {
+                triggerRunLength: candidate.oppositeRunLength, lockedSide: candidate.lockedSide,
+                overallEvenPercent: null, overallOddPercent: null, strongEven: 0, strongOdd: 0,
+                greenDigit: null, blueDigit: null, momentum50: candidate.intelligence.momentumSide,
+                evenPercent50: null, oddPercent50: null, momentum10: "NEUTRAL",
+                evenPercent10: null, oddPercent10: null, parityTrend: candidate.intelligence.longTermTrendSide,
+              }),
+              triggerRunLength: candidate.oppositeRunLength,
+              lockedSide: candidate.lockedSide,
+            };
+            entrySignalSnapshotRef.current = {
+              sequence: candidate.tickSequence, epoch: candidate.tickEpoch, digit: candidate.latestDigit,
+              sampledAt: new Date().toISOString(),
+            };
+            autoTradeInFlightRef.current = false;
+            setExecutionMessage("Entry verified on " + candidate.symbol + ". Requesting a fresh " +
+              (candidate.side === "DIGITEVEN" ? "EVEN" : "ODD") + " proposal.");
+            requestAutomatedProposal(candidate.side, config.currentStake);
+            return;
           }
           if (data.msg_type === "contracts_for" && data.req_id === CONTRACTS_REQ_ID) {
             const responseSymbol = String(data.echo_req?.contracts_for ?? "");
