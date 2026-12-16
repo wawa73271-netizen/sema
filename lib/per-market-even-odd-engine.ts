@@ -7,6 +7,7 @@ import {
   isSlidingWindowRecoveryConfirmed,
   summarizeParityWindow,
   type SlidingWindowIntelligence,
+  type SlidingWindowHistorySnapshot,
 } from "./even-odd-intelligence.ts";
 import type { TickPoint } from "./deriv.ts";
 
