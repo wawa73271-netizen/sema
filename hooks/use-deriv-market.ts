@@ -71,20 +71,18 @@ export function useDerivMarket() {
     subscriptionIdRef.current = null;
     subscribedSocketRef.current = socket;
     subscribedSymbolRef.current = market.symbol;
-    setTicks([]);
-    setTicksSymbol("");
-    ticksSymbolRef.current = "";
+    const hasReusableHistory = ticksSymbolRef.current === market.symbol && ticks.length > 0;
+    if (!hasReusableHistory) {
+      setTicks([]);
+      setTicksSymbol("");
+      ticksSymbolRef.current = "";
+    }
     const reqId = requestIdRef.current++;
-    historyRequestRef.current = reqId;
-    socket.send(JSON.stringify({
-      ticks_history: market.symbol,
-      count: TICK_WINDOW_SIZE,
-      end: "latest",
-      style: "ticks",
-      subscribe: 1,
-      req_id: reqId,
-    }));
-  }, []);
+    historyRequestRef.current = hasReusableHistory ? null : reqId;
+    socket.send(JSON.stringify(hasReusableHistory
+      ? { ticks: market.symbol, subscribe: 1, req_id: reqId }
+      : { ticks_history: market.symbol, count: TICK_WINDOW_SIZE, end: "latest", style: "ticks", subscribe: 1, req_id: reqId }));
+  }, [ticks]);
 
   const connect = useCallback(() => {
     if (typeof window === "undefined") return;
