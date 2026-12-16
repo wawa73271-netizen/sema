@@ -41,6 +41,7 @@ export default function Home() {
   const [durationTicks, setDurationTicks] = useState("1");
   const [evenOddBurstEnabled, setEvenOddBurstEnabled] = useState(false);
   const [evenOddEveryTickEnabled, setEvenOddEveryTickEnabled] = useState(false);
+  const [dynamicEvenOddMomentumEnabled, setDynamicEvenOddMomentumEnabled] = useState(false);
   const [autoVolatilityScanEnabled, setAutoVolatilityScanEnabled] = useState(false);
   const [recoveryEnabled, setRecoveryEnabled] = useState(false);
   const [recoveryLossLimitPercent, setRecoveryLossLimitPercent] = useState("10");
@@ -715,6 +716,21 @@ export default function Home() {
               </div>
               <p className="mt-2 text-xs text-[var(--muted)]">Plays once after a confirmed settlement. Use the test buttons to check browser audio. Sound settings are saved with the bot configuration and never affect trading.</p>
             </div>
+            {contractFamily === "even_odd" && <section className="rounded-lg border border-sky-400/30 bg-sky-50/40 p-3">
+              <div className="bot-row">
+                <label htmlFor="dynamic-even-odd-momentum">Dynamic EVEN/ODD momentum:</label>
+                <div className="flex items-center gap-3">
+                  <button id="dynamic-even-odd-momentum" type="button" role="switch" aria-checked={dynamicEvenOddMomentumEnabled}
+                    onClick={() => { setDynamicEvenOddMomentumEnabled((enabled) => !enabled); if (!dynamicEvenOddMomentumEnabled) { setEvenOddEveryTickEnabled(false); setEvenOddBurstEnabled(false); } }}
+                    disabled={botRunning}
+                    className={`rounded-full px-3 py-2 text-xs font-semibold ${dynamicEvenOddMomentumEnabled ? "bg-sky-600 text-white" : "bg-slate-200 text-slate-700"} disabled:opacity-50`}>
+                    {dynamicEvenOddMomentumEnabled ? "ON · momentum selected" : "OFF"}
+                  </button>
+                  <span className="bot-note">Separate strategy selection. Uses the 5, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 150 and 200 tick windows to assess EVEN/ODD momentum and digit patterns.</span>
+                </div>
+              </div>
+              {dynamicEvenOddMomentumEnabled && <p className="mt-2 text-xs text-sky-800">Experimental selection only: live purchases remain disabled until the independent momentum signal is implemented and validated against historical outcomes. The existing locked-direction strategy is not substituted.</p>}
+            </section>}
             {contractFamily === "even_odd" && <div className="bot-row">
               <label htmlFor="even-odd-every-tick">EVERY TICK:</label>
               <div className="flex items-center gap-3">
