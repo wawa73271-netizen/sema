@@ -17,7 +17,7 @@ const evenHistory = [
     digit: index < 15 ? [2, 4, 6, 8][index % 4] : 1, quote: String(950 + index), epoch: 951 + index,
   })),
   ...Array.from({ length: 25 }, (_, index) => ({
-    digit: index < 23 ? [2, 4, 6, 8][index % 4] : 1, quote: String(975 + index), epoch: 976 + index,
+    digit: [2, 4, 6, 8][index % 4], quote: String(975 + index), epoch: 976 + index,
   })),
 ];
 const oddHistory = evenHistory.map((tick, index) => ({
