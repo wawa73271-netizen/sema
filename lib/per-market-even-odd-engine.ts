@@ -62,7 +62,6 @@ export class PerMarketEvenOddEngine {
 
   update(symbol: string, ticks: ReadonlyArray<TickPoint>, sequence: number): MarketStrategySnapshot | null {
     if (!symbol || !Number.isSafeInteger(sequence) || sequence < 0 || !ticks.length) return null;
-    const latest = ticks[ticks.length - 1];
     const lastSequence = this.lastSequences.get(symbol);
     if (lastSequence === sequence) return this.evaluate(symbol, ticks, sequence);
     this.lastSequences.set(symbol, sequence);
