@@ -89,9 +89,8 @@ export class PerMarketEvenOddEngine {
       const strongSide = greenSide === "EVEN" ? evenStrong : oddStrong;
       const strongOther = greenSide === "EVEN" ? oddStrong : evenStrong;
       const greenHasThreshold = green.count >= 100;
-      const blueOrSoloGreen = blueSupports || !blueSupports;
       const broadDirectionEligible = isSlidingWindowDirectionEligible(intelligence, greenSide);
-      if (greenHasThreshold && !greenTiedAcrossSides && blueOrSoloGreen &&
+      if (greenHasThreshold && !greenTiedAcrossSides &&
           strongSide > strongOther && parityGaining && broadDirectionEligible &&
           (greenSide === "EVEN" ? parityShare > 0.5 : parityShare < 0.5)) {
         lockedSide = greenSide;
@@ -117,11 +116,22 @@ export class PerMarketEvenOddEngine {
 
   private evaluate(symbol: string, ticks: ReadonlyArray<TickPoint>, sequence: number): MarketStrategySnapshot | null {
     const history = this.histories.get(symbol) ?? [];
-    const intelligence = analyzeSlidingWindowIntelligence(ticks, history, sequence);
+    const intelligence = analyzeSlidingWindowIntelligence(ticks, history.slice(0, -1), sequence);
     const lockedSide = this.locks.get(symbol) ?? null;
-    const oppositeRunLength = this.oppositeRuns.get(symbol) ?? 0;
+    const latestParity = ticks[ticks.length - 1].digit % 2 === 0 ? "EVEN" : "ODD";
+    let oppositeRunLength = 0;
+    if (lockedSide && latestParity === lockedSide) {
+      const opposite = lockedSide === "EVEN" ? "ODD" : "EVEN";
+      for (let index = ticks.length - 2; index >= 0; index -= 1) {
+        const parity = ticks[index].digit % 2 === 0 ? "EVEN" : "ODD";
+        if (parity !== opposite) break;
+        oppositeRunLength += 1;
+      }
+    } else {
+      oppositeRunLength = this.oppositeRuns.get(symbol) ?? 0;
+    }
     let candidate: LiveMarketEntryCandidate | null = null;
-    if (lockedSide && ticks.length >= 200 && oppositeRunLength >= 2 && oppositeRunLength <= 4) {
+    if (lockedSide && latestParity === lockedSide && ticks.length >= 200 && oppositeRunLength >= 2 && oppositeRunLength <= 4) {
       const recent200 = summarizeParityWindow(ticks, 200);
       const recent100 = summarizeParityWindow(ticks, 100);
       const recent50 = summarizeParityWindow(ticks, 50);
