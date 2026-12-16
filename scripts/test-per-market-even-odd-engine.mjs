@@ -31,21 +31,21 @@ assert.equal(oddState?.lockedSide, "ODD", "the second market independently locks
 assert.equal(evenState?.candidate, null);
 assert.equal(oddState?.candidate, null);
 
-// Three ODD ticks followed by the first EVEN tick must signal only on R_100.
+// Four ODD ticks followed by the first EVEN tick must signal only on R_100.
 const candidateTicks = [
   ...evenHistory,
-  ...makeTicks(1, 3, 1001),
-  { digit: 2, quote: "1004", epoch: 1004 },
+  ...makeTicks(1, 4, 1001),
+  { digit: 2, quote: "1005", epoch: 1005 },
 ];
-const candidateState = engine.update("R_100", candidateTicks, 1004);
+const candidateState = engine.update("R_100", candidateTicks, 1005);
 assert.equal(candidateState?.candidate?.symbol, "R_100");
 assert.equal(candidateState?.candidate?.side, "DIGITEVEN");
-assert.equal(candidateState?.candidate?.oppositeRunLength, 3);
+assert.equal(candidateState?.candidate?.oppositeRunLength, 4);
 assert.equal(engine.update("R_random", oddHistory, 1000)?.candidate, null,
   "a candidate and direction on one symbol must not leak into another symbol");
 
 engine.reset("R_100");
-assert.equal(engine.update("R_100", [], 1004), null,
+assert.equal(engine.update("R_100", [], 1005), null,
   "reset clears only the selected market's lock and history");
 assert.equal(engine.update("R_random", oddHistory, 1000)?.lockedSide, "ODD",
   "resetting one symbol preserves every other market state");
