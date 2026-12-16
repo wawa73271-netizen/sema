@@ -33,7 +33,7 @@ export type MarketContextSnapshot = {
 };
 type TickDiagnosticSnapshot = LiveTickSnapshot;
 type ExecutionDiagnostics = { entrySignal: TickDiagnosticSnapshot | null; proposalRequestedAt: string; proposalRequestTick: TickDiagnosticSnapshot; previousSettlement: TickDiagnosticSnapshot | null; ticksFromSettlementToProposal: number | null; ticksFromEntrySignalToProposal: number | null; ticksFromEntrySignalToBuyConfirmation?: number | null; proposalReceivedAt?: string; proposalResponseTick?: TickDiagnosticSnapshot; proposalElapsedMs?: number | null; buyRequestedAt?: string; buyRequestTick?: TickDiagnosticSnapshot; buyElapsedSinceProposalMs?: number | null; marketContextAtPurchase?: MarketContextSnapshot | null; marketContextAgeTicksAtBuyRequest?: number | null; buyConfirmedAt?: string; buyConfirmationTick?: TickDiagnosticSnapshot; buyConfirmationElapsedMs?: number | null; marketContextAtBuyConfirmation?: MarketContextSnapshot | null; ticksFromSettlementToBuyConfirmation?: number | null; everyTickOpportunity?: number | null; settlementAt?: string; settlementTick?: TickDiagnosticSnapshot; settlementElapsedMs?: number | null };
-type PendingBuy = { side: DigitContractType; proposalId: string; price: number; stake: number; currency: string; symbol: string; sentAt: number; rowId: string; sessionId: string; automated: boolean; everyTick?: boolean; entryContext: EntryContext | null; executionDiagnostics: ExecutionDiagnostics | null };
+type PendingBuy = { side: DigitContractType; proposalId: string; price: number; stake: number; currency: string; symbol: string; sentAt: number; rowId: string; sessionId: string; rowPromise?: Promise<{ rowId: string; sessionId: string }>; automated: boolean; everyTick?: boolean; entryContext: EntryContext | null; executionDiagnostics: ExecutionDiagnostics | null };
 type RunCommand = { id: number; action: "start" | "stop" | "pause" | "resume" };
 type ExecutionUiState = { started: boolean; running: boolean; paused: boolean; contractOpen: boolean; marketSwitchBlocked?: boolean; ticks: number | null; duration: number; result: "won" | "lost" | null };
 type RunConfig = { multiMarketEntryActive?: boolean; baseStake: number; secondStake: number; currentStake: number; maxConsecutiveLosses: number; duration: number; mode: "run" | "strategy"; side: DigitContractType; strategySide: DigitContractType | null; strategyEntryTriggered: boolean; strategyLastTickSequence: number; entryContext: EntryContext | null; targetProfit: number | null; stopLoss: number | null; symbol: string; burstEnabled: boolean; everyTickEnabled: boolean; everyTickCycleTicks: number; everyTickRunBuyLimit: number; everyTickRunsCompleted: number; everyTickCycleHadLoss: boolean; everyTickPreviousRunHadLoss: boolean; directionWarningActive: boolean; directionConfirmTicks: number; oppositeSideConsecutiveCount: number; recoveryEnabled: boolean; recoveryLossLimitPercent: number; recoveryTarget: number };
@@ -437,6 +437,16 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     if (!pending) return;
     const contractId = String(buy.contract_id ?? "");
     if (!/^\d+$/.test(contractId)) throw new Error("Trade confirmation was incomplete.");
+    // The Deriv buy is sent without waiting for Supabase. Resolve the audit row
+    // only after confirmation, then attach the confirmed contract to that row.
+    if (pending.rowPromise && (!pending.rowId || !pending.sessionId)) {
+      const prepared = await pending.rowPromise;
+      pending.rowId = prepared.rowId;
+      pending.sessionId = prepared.sessionId;
+      pending.rowPromise = undefined;
+      if (pendingBuyRef.current === pending) contractRowRef.current = prepared.rowId;
+    }
+    if (!pending.rowId || !pending.sessionId) throw new Error("The trade was confirmed, but its audit record is not available yet. Do not retry the purchase; reconcile this contract.");
     const supabase = createSupabaseClient();
     const buyPrice = Number(buy.buy_price ?? pending.price);
     const payout = Number(buy.payout);
@@ -599,13 +609,15 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       !window.confirm(`You are about to place a REAL ${type === "DIGITEVEN" ? "EVEN" : "ODD"} trade for ${amount} ${currentAccount.currency} on ${symbol}. Continue?`)) return;
     try {
       setExecutionBusy(true); setExecutionMessage("");
-      let currentSessionId: string;
-      let rowId: string;
+      let currentSessionId = "";
+      let rowId = "";
+      let automatedRowPromise: Promise<{ rowId: string; sessionId: string }> | undefined;
       if (automated) {
-        const prepared = autoPendingRowPromiseRef.current;
-        if (!prepared) throw new Error("The trade record was not prepared. Request a fresh price.");
-        ({ rowId, sessionId: currentSessionId } = await prepared);
-        if (autoPendingRowPromiseRef.current === prepared) autoPendingRowPromiseRef.current = null;
+        automatedRowPromise = autoPendingRowPromiseRef.current ?? undefined;
+        if (!automatedRowPromise) throw new Error("The trade record was not prepared. Request a fresh price.");
+        // The audit row is already being inserted in parallel with the quote.
+        // Do not await Supabase here: submit the fresh, validated Deriv buy first.
+        if (autoPendingRowPromiseRef.current === automatedRowPromise) autoPendingRowPromiseRef.current = null;
       } else {
         currentSessionId = await ensureTradingSession();
         const supabase = createSupabaseClient();
@@ -633,9 +645,10 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
           : strategyPurchaseBlocked
             ? "Strategy direction changed or an opposite-side streak paused this purchase."
             : "Automation stopped before submitting the buy.";
+        const cancelledRow = automatedRowPromise ? await automatedRowPromise : null;
         const { error: cancelError } = await createSupabaseClient().from("trading_contracts").update({
           status: "error", details: { purchase_cancelled: reason },
-        }).eq("id", rowId).eq("status", "pending");
+        }).eq("id", cancelledRow?.rowId ?? rowId).eq("status", "pending");
         if (cancelError) throw cancelError;
         setExecutionBusy(false);
         autoTradeInFlightRef.current = false;
@@ -644,9 +657,10 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       }
       if (automated && autoConfigRef.current?.everyTickEnabled && executionDiagnostics &&
         currentTickSnapshotRef.current.sequence > executionDiagnostics.proposalRequestTick.sequence) {
+        const skippedRow = automatedRowPromise ? await automatedRowPromise : null;
         await createSupabaseClient().from("trading_contracts").update({
           status: "error", details: { purchase_skipped: "Tick advanced while the trade record was prepared; stale proposal was not purchased." },
-        }).eq("id", rowId).eq("status", "pending");
+        }).eq("id", skippedRow?.rowId ?? rowId).eq("status", "pending");
         setExecutionBusy(false);
         autoTradeInFlightRef.current = false;
         setExecutionMessage("Tick advanced while preparing the trade record. Stale quote discarded; waiting for the next tick.");
@@ -656,9 +670,10 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       // was captured at function entry. Never send a buy through a stale socket.
       if (socketRef.current !== socket || socket.readyState !== WebSocket.OPEN ||
         socketAccountIdRef.current !== accountIdRef.current) {
+        const cancelledRow = automatedRowPromise ? await automatedRowPromise : null;
         await createSupabaseClient().from("trading_contracts").update({
           status: "error", details: { purchase_cancelled: "Connection was lost before the buy request was submitted." },
-        }).eq("id", rowId).eq("status", "pending");
+        }).eq("id", cancelledRow?.rowId ?? rowId).eq("status", "pending");
         setExecutionBusy(false);
         autoTradeInFlightRef.current = false;
         setExecutionMessage("Connection lost before the buy request was sent. Reconnect before trying again.");
@@ -666,7 +681,8 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
         return;
       }
       if (!reserveSharedRequestBudget(2)) {
-        await createSupabaseClient().from("trading_contracts").update({ status: "error", details: { purchase_skipped: "Deriv rolling request safety budget exhausted before buy." } }).eq("id", rowId).eq("status", "pending");
+        const skippedRow = automatedRowPromise ? await automatedRowPromise : null;
+        await createSupabaseClient().from("trading_contracts").update({ status: "error", details: { purchase_skipped: "Deriv rolling request safety budget exhausted before buy." } }).eq("id", skippedRow?.rowId ?? rowId).eq("status", "pending");
         setExecutionBusy(false);
         autoTradeInFlightRef.current = false;
         setExecutionMessage("Deriv request safety limit reached (60 per rolling minute). This tick was skipped; waiting for the next tick.");
@@ -677,7 +693,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       const marketContextAtPurchase = automated ? strategyMarketContextRef.current : null;
       pendingBuyRef.current = { side: type, proposalId: quote.id, price: quote.askPrice, stake: amount, currency: currentAccount.currency,
         symbol: automated ? autoConfigRef.current?.symbol ?? symbol : symbol, sentAt: Date.now(), rowId,
-        sessionId: currentSessionId, automated, entryContext: automated ? autoConfigRef.current?.entryContext ?? null : null,
+        sessionId: currentSessionId, rowPromise: automatedRowPromise, automated, entryContext: automated ? autoConfigRef.current?.entryContext ?? null : null,
         executionDiagnostics: executionDiagnostics ? { ...executionDiagnostics, buyRequestedAt: new Date().toISOString(), buyRequestTick,
           marketContextAtPurchase,
           marketContextAgeTicksAtBuyRequest: marketContextAtPurchase ? Math.max(0, buyRequestTick.sequence - marketContextAtPurchase.tickSequence) : null,
