@@ -286,9 +286,6 @@ export function useVolatilityScanner(enabled: boolean) {
         strategySequenceRef.current.set(market.symbol, sequence);
         const snapshot = strategyEngineRef.current.update(market.symbol, ticks, sequence);
         if (snapshot) updates[market.symbol] = snapshot;
-      } else {
-        const previous = strategyBySymbol[market.symbol];
-        if (previous) updates[market.symbol] = previous;
       }
     }
     if (Object.keys(updates).length) setStrategyBySymbol((current) => ({ ...current, ...updates }));
