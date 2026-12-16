@@ -18,6 +18,7 @@ export type LiveMarketEntryCandidate = {
   oppositeRunLength: 2 | 3 | 4;
   strength: "very_strong" | "strong" | "moderate";
   tickEpoch: number;
+  latestDigit: number;
   tickSequence: number;
   intelligence: SlidingWindowIntelligence;
 };
@@ -140,7 +141,7 @@ export class PerMarketEvenOddEngine {
         candidate = {
           symbol, side: entry.side, lockedSide, oppositeRunLength: entry.oppositeRunLength,
           strength: plan?.strength ?? "moderate", tickEpoch: Number(ticks[ticks.length - 1]?.epoch ?? 0),
-          tickSequence: sequence, intelligence,
+          latestDigit: ticks[ticks.length - 1].digit, tickSequence: sequence, intelligence,
         };
       }
     }
