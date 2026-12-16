@@ -303,6 +303,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     }
     const requestId = multiMarketCatalogueRequestIdRef.current++;
     multiMarketCatalogueRequestsRef.current.set(requestId, candidate);
+    setExecutionBusy(true);
     socket.send(JSON.stringify({ contracts_for: candidate.symbol, req_id: requestId }));
     setExecutionMessage("Valid entry detected on " + candidate.symbol + ". Verifying its contract before purchase…");
   }
@@ -909,6 +910,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     autoProposalRef.current = null;
     autoTradeInFlightRef.current = false;
     multiMarketCatalogueRequestsRef.current.clear();
+    setExecutionBusy(false);
     const sessionId = sessionIdRef.current;
     if (sessionId) {
       try {
@@ -1635,6 +1637,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
             const errorMessage = String(data.error.message ?? "Account connection error.");
             if (typeof data.req_id === "number" && multiMarketCatalogueRequestsRef.current.has(data.req_id)) {
               multiMarketCatalogueRequestsRef.current.delete(data.req_id);
+              setExecutionBusy(false);
               setExecutionMessage("Cross-market contract lookup failed: " + errorMessage + ". Waiting for another valid entry.");
             }
             setMessage(errorMessage);
@@ -1713,6 +1716,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
             const requestId = data.req_id as number;
             const candidate = multiMarketCatalogueRequestsRef.current.get(requestId)!;
             multiMarketCatalogueRequestsRef.current.delete(requestId);
+            setExecutionBusy(false);
             const keyStillLive = liveMarketCandidatesRef.current.some((item) =>
               item.symbol === candidate.symbol && item.side === candidate.side &&
               item.tickEpoch === candidate.tickEpoch && item.tickSequence === candidate.tickSequence);
