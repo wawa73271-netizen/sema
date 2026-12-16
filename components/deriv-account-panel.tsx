@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { createClient as createSupabaseClient } from "@/lib/supabase/client";
 import { classifyOppositeStreak, isSlidingWindowDirectionEligible, isSlidingWindowReversalConfirmed, isSlidingWindowRecoveryConfirmed, type SlidingWindowIntelligence } from "@/lib/even-odd-intelligence";
 import { applyRecoverySettlement, calculateRecoveryStake, canPlaceRecoveryExposure, createRecoveryLedger, type RecoveryLedger } from "@/lib/recovery-strategy";
-import { BuyAttemptGuard, buildDigitProposal, buildOpenContractSubscription, buildProposalBuy, parseAvailableDigitContracts, supportsContractDuration, type AvailableDigitContracts, type DigitContractType } from "@/lib/deriv-trading";
+import { BuyAttemptGuard, buildDigitProposal, buildOpenContractSubscription, buildProposalBuy, parseAvailableDigitContracts, supportsContractDuration, isContractDurationExplicitlyUnsupported, type AvailableDigitContracts, type DigitContractType } from "@/lib/deriv-trading";
 import type { LiveMarketEntryCandidate } from "@/lib/per-market-even-odd-engine";
 
 type Account = { account_id: string; account_type: string; currency: string; balance?: number };
@@ -577,12 +577,14 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     const activeContracts = contractsRef.current;
     const activeSymbol = contractsSymbolRef.current;
     const duration = automated ? autoConfigRef.current?.duration : Number(durationTicks);
-    if (!activeContracts || activeSymbol !== (automated ? autoConfigRef.current?.symbol : symbol) ||
-      !supportsContractDuration(activeContracts, type, Number(duration))) {
-      setExecutionMessage(`This trade isn't available for ${duration} ticks on this market.`);
-      if (automated) void finishAutomaticRun("Selected contract duration is unavailable.", "error");
+    if (activeContracts && activeSymbol === (automated ? autoConfigRef.current?.symbol : symbol) &&
+      isContractDurationExplicitlyUnsupported(activeContracts, type, Number(duration))) {
+      setExecutionMessage(`Deriv's catalogue explicitly excludes ${duration}-tick ${type === "DIGITEVEN" ? "Even" : "Odd"} contracts on this market.`);
+      if (automated) autoTradeInFlightRef.current = false;
       return;
     }
+    // Missing or stale duration metadata is inconclusive. The fresh Deriv
+    // proposal is the authoritative check before any purchase.
     if (!Number.isFinite(amount) || amount < 0.35 || !currentAccount?.currency) {
       setExecutionMessage("Enter a stake of at least 0.35 and wait for your balance to load.");
       if (automated) void finishAutomaticRun("Invalid stake or account currency.", "error");
@@ -805,11 +807,17 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       return;
     }
     const activeContracts = contractsRef.current;
-    if (!currentAccount?.currency || !activeContracts || contractsSymbolRef.current !== config.symbol ||
-      !supportsContractDuration(activeContracts, side, config.duration)) {
-      void finishAutomaticRun("The selected market or contract duration is not verified as available.", "error");
+    if (!currentAccount?.currency) {
+      void finishAutomaticRun("The selected account currency is unavailable.", "error");
       return;
     }
+    if (activeContracts && contractsSymbolRef.current === config.symbol &&
+      isContractDurationExplicitlyUnsupported(activeContracts, side, config.duration)) {
+      setExecutionMessage(`Skipping ${config.symbol}: Deriv's catalogue explicitly excludes this ${side === "DIGITEVEN" ? "Even" : "Odd"} duration.`);
+      autoTradeInFlightRef.current = false;
+      return;
+    }
+    // If the catalogue cannot verify the range, continue to a fresh proposal.
     const committedExposure = Array.from(openTradesRef.current.values()).reduce((total, trade) => total + trade.trade.stake, 0)
       + Array.from(everyTickReservedStakeRef.current.values()).reduce((total, reserved) => total + reserved, 0)
       + (pendingBuyRef.current?.stake ?? 0);
@@ -1024,11 +1032,14 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       setExecutionMessage("Recovery requires a 1–50% account safety limit and a non-negative recovery target.");
       return;
     }
-    if (!contracts || contractsSymbol !== symbol || !supportsContractDuration(contracts, "DIGITEVEN", duration) ||
-      !supportsContractDuration(contracts, "DIGITODD", duration)) {
-      setExecutionMessage(`Even and Odd trades aren't available for ${duration} ticks on this market.`);
+    if (contracts && contractsSymbol === symbol &&
+      (isContractDurationExplicitlyUnsupported(contracts, "DIGITEVEN", duration) ||
+       isContractDurationExplicitlyUnsupported(contracts, "DIGITODD", duration))) {
+      setExecutionMessage("Deriv's catalogue explicitly excludes one or both Even/Odd contracts at this duration.");
       return;
     }
+    // An absent/stale catalogue or missing range is not a stop condition.
+    // RUN may start; the proposal response validates each actual entry.
     if (everyTickEnabled && mode !== "strategy") {
       setExecutionMessage("EVERY TICK is available only in Strategy mode because each cycle must begin with a fresh valid entry.");
       return;
@@ -1682,9 +1693,13 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
               if (prepared) void prepared.then(({ rowId }) => createSupabaseClient().from("trading_contracts").update({
                 status: "error", details: { proposal_error: errorMessage },
               }).eq("id", rowId));
-              setExecutionMessage(`Could not get a trade price: ${errorMessage}`);
-              if (autoConfigRef.current?.everyTickEnabled) setExecutionMessage(`Every Tick proposal rejected; this opportunity is skipped: ${errorMessage}`);
-              else void finishAutomaticRun(`Could not get a trade price: ${errorMessage}`, "error");
+              const activeConfig = autoConfigRef.current;
+              if (activeConfig?.everyTickEnabled || activeConfig?.mode === "strategy") {
+                setExecutionMessage(`Deriv rejected this ${activeConfig?.mode === "strategy" ? "strategy" : "Every Tick"} proposal; this opportunity was skipped and monitoring continues: ${errorMessage}`);
+              } else {
+                setExecutionMessage(`Could not get a trade price: ${errorMessage}`);
+                void finishAutomaticRun(`Could not get a trade price: ${errorMessage}`, "error");
+              }
               }
             }
             if (typeof data.req_id === "number" && everyTickBuysRef.current.has(data.req_id)) {
@@ -1747,8 +1762,8 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
               return;
             }
             const marketContracts = parseAvailableDigitContracts(data);
-            if (!supportsContractDuration(marketContracts, candidate.side, config.duration)) {
-              setExecutionMessage(candidate.symbol + " does not offer the required " + config.duration + "-tick " +
+            if (isContractDurationExplicitlyUnsupported(marketContracts, candidate.side, config.duration)) {
+              setExecutionMessage(candidate.symbol + " explicitly excludes the required " + config.duration + "-tick " +
                 (candidate.side === "DIGITEVEN" ? "Even" : "Odd") + " contract. This signal was skipped.");
               return;
             }
@@ -1911,8 +1926,9 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
               if (prepared) void prepared.then(({ rowId }) => createSupabaseClient().from("trading_contracts").update({
                 status: "error", details: { proposal_error: "Deriv returned an incomplete proposal." },
               }).eq("id", rowId));
-              if (autoConfigRef.current?.everyTickEnabled) setExecutionMessage("Every Tick proposal was incomplete; this opportunity is skipped.");
-              else void finishAutomaticRun("Could not get a trade price.", "error");
+              if (autoConfigRef.current?.everyTickEnabled || autoConfigRef.current?.mode === "strategy") {
+                setExecutionMessage("Deriv returned an incomplete proposal; this entry was skipped and strategy monitoring continues.");
+              } else void finishAutomaticRun("Could not get a trade price.", "error");
             } else {
               const activeConfig = autoConfigRef.current;
               const currentLedger = recoveryLedgerRef.current;
@@ -2238,8 +2254,8 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     <div className="mt-4 rounded-lg border border-[var(--border)] bg-[var(--panel-soft)] p-3">
       <p className="text-xs font-semibold">TRADE AVAILABILITY · {contractsSymbol || symbol}</p>
       {contracts ? <div className="mt-2 grid gap-2 text-xs sm:grid-cols-2">
-        <p>Even: <strong className={contracts.even ? "text-emerald-300" : "text-rose-300"}>{contracts.even ? "Available" : "Unavailable"}</strong> · {durationTicks} ticks: {supportsContractDuration(contracts, "DIGITEVEN", Number(durationTicks)) ? "Supported" : "Not supported"}</p>
-        <p>Odd: <strong className={contracts.odd ? "text-emerald-300" : "text-rose-300"}>{contracts.odd ? "Available" : "Unavailable"}</strong> · {durationTicks} ticks: {supportsContractDuration(contracts, "DIGITODD", Number(durationTicks)) ? "Supported" : "Not supported"}</p>
+        <p>Even: <strong className={contracts.even ? "text-emerald-300" : "text-rose-300"}>{contracts.even ? "Listed" : "Not listed"}</strong> · {durationTicks} ticks: {contracts.evenDurationRange ? (supportsContractDuration(contracts, "DIGITEVEN", Number(durationTicks)) ? "Within listed range" : "Outside listed range") : contracts.even ? "Verify by proposal" : "Not listed"}</p>
+        <p>Odd: <strong className={contracts.odd ? "text-emerald-300" : "text-rose-300"}>{contracts.odd ? "Listed" : "Not listed"}</strong> · {durationTicks} ticks: {contracts.oddDurationRange ? (supportsContractDuration(contracts, "DIGITODD", Number(durationTicks)) ? "Within listed range" : "Outside listed range") : contracts.odd ? "Verify by proposal" : "Not listed"}</p>
       </div> : <p className="mt-2 text-xs text-[var(--muted)]">Connect your account to check which trades are available. This check does not place a trade.</p>}
     </div>
     <div className="mt-4 rounded-lg border border-[var(--border)] bg-[var(--panel-soft)] p-4">

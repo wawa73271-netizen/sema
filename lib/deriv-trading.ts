@@ -125,8 +125,22 @@ export function supportsContractDuration(
   contractType: DigitContractType,
   duration: number,
 ): boolean {
+  const available = contractType === "DIGITEVEN" ? contracts.even : contracts.odd;
   const range = contractType === "DIGITEVEN" ? contracts.evenDurationRange : contracts.oddDurationRange;
-  return Boolean(range && Number.isSafeInteger(duration) && duration >= range.min && duration <= range.max);
+  return available && Number.isSafeInteger(duration) && duration >= 1 && duration <= 100 &&
+    (range === null || (duration >= range.min && duration <= range.max));
+}
+
+/** True only when Deriv supplied a range that explicitly excludes the requested duration. */
+export function isContractDurationExplicitlyUnsupported(
+  contracts: AvailableDigitContracts,
+  contractType: DigitContractType,
+  duration: number,
+): boolean {
+  const available = contractType === "DIGITEVEN" ? contracts.even : contracts.odd;
+  const range = contractType === "DIGITEVEN" ? contracts.evenDurationRange : contracts.oddDurationRange;
+  return !available || !Number.isSafeInteger(duration) || duration < 1 || duration > 100 ||
+    (range !== null && (duration < range.min || duration > range.max));
 }
 
 export type BuyAttemptState = "idle" | "pending" | "confirmed" | "uncertain";
