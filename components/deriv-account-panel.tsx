@@ -289,7 +289,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
   function requestMultiMarketCandidateCatalogue(candidate: LiveMarketEntryCandidate) {
     const socket = socketRef.current;
     const config = autoConfigRef.current;
-    if (!socket || socket.readyState !== WebSocket.OPEN || !config || config.mode !== "strategy" ||
+    if (!socket || socket.readyState !== WebSocket.OPEN || !config || config.mode !== "strategy" || config.everyTickEnabled ||
         !autoRunningRef.current || autoPausedRef.current || executionBusy || pendingBuyRef.current ||
         activeContractRef.current || openTradesRef.current.size || autoTradeInFlightRef.current || multiMarketCatalogueRequestsRef.current.size) return;
     if (config.recoveryEnabled && recoveryLedgerRef.current.status !== "clear" &&
@@ -1126,7 +1126,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
 
   useEffect(() => {
     const config = autoConfigRef.current;
-    if (!autoRunningRef.current || autoPausedRef.current || config?.mode !== "strategy") return;
+    if (!autoRunningRef.current || autoPausedRef.current || config?.mode !== "strategy" || config.multiMarketEntryActive) return;
     // Do not lock a new market's direction or authorize an entry until its
     // contract catalogue has been verified on the account socket.
     if (config.symbol !== symbol || contractsSymbolRef.current !== config.symbol || !contractsRef.current || !contracts) return;
