@@ -790,6 +790,7 @@ export default function Home() {
               strategyDirection={strategyDirection}
               onStrategyDirectionChange={setStrategyLockedDirection}
               strategyEntrySignal={strategyEntrySignal}
+              liveMarketEntryCandidates={volatilityScanner.liveEntryCandidates}
               strategyTickEpoch={strategyTickEpoch}
               strategyTickSequence={strategyTickSequence}
               strategyLatestDigit={currentLatestTick?.digit ?? null}
