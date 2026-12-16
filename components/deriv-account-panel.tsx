@@ -291,7 +291,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     const config = autoConfigRef.current;
     if (!socket || socket.readyState !== WebSocket.OPEN || !config || config.mode !== "strategy" ||
         !autoRunningRef.current || autoPausedRef.current || executionBusy || pendingBuyRef.current ||
-        activeContractRef.current || autoTradeInFlightRef.current || multiMarketCatalogueRequestsRef.current.size) return;
+        activeContractRef.current || openTradesRef.current.size || autoTradeInFlightRef.current || multiMarketCatalogueRequestsRef.current.size) return;
     if (config.recoveryEnabled && recoveryLedgerRef.current.status !== "clear" &&
         recoveryRunConfigRef.current?.symbol && recoveryRunConfigRef.current.symbol !== candidate.symbol) return;
     const key = [candidate.symbol, candidate.side, candidate.tickEpoch, candidate.latestDigit, candidate.tickSequence].join(":");
@@ -1415,6 +1415,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
             // old market again; the next purchase must follow a fresh valid
             // entry on whichever eligible market the scanner selects.
             config.strategyEntryTriggered = false;
+            config.multiMarketEntryActive = false;
             config.entryContext = null;
             config.strategyLastTickSequence = currentTickSnapshotRef.current.sequence;
             setExecutionMessage("Trade settled. Scanning all eligible Volatility markets for the next fresh Even/Odd entry.");
