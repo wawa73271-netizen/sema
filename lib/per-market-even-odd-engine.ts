@@ -99,8 +99,12 @@ export class PerMarketEvenOddEngine {
 
     if (lockedSide) {
       const opposite = lockedSide === "EVEN" ? "ODD" : "EVEN";
-      const currentSide = latest.digit % 2 === 0 ? "EVEN" : "ODD";
-      const run = currentSide === opposite ? (this.oppositeRuns.get(symbol) ?? 0) + 1 : 0;
+      let run = 0;
+      for (let index = ticks.length - 1; index >= 0; index -= 1) {
+        const parity = ticks[index].digit % 2 === 0 ? "EVEN" : "ODD";
+        if (parity !== opposite) break;
+        run += 1;
+      }
       this.oppositeRuns.set(symbol, run);
       if (run >= 7 && isSlidingWindowReversalConfirmed(intelligence, lockedSide)) {
         lockedSide = opposite;
