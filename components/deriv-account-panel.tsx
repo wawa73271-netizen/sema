@@ -304,8 +304,14 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     const requestId = multiMarketCatalogueRequestIdRef.current++;
     multiMarketCatalogueRequestsRef.current.set(requestId, candidate);
     setExecutionBusy(true);
-    socket.send(JSON.stringify({ contracts_for: candidate.symbol, req_id: requestId }));
-    setExecutionMessage("Valid entry detected on " + candidate.symbol + ". Verifying its contract before purchase…");
+    try {
+      socket.send(JSON.stringify({ contracts_for: candidate.symbol, req_id: requestId }));
+      setExecutionMessage("Valid entry detected on " + candidate.symbol + ". Verifying its contract before purchase…");
+    } catch (error) {
+      multiMarketCatalogueRequestsRef.current.delete(requestId);
+      setExecutionBusy(false);
+      setExecutionMessage(error instanceof Error ? error.message : "Could not verify the cross-market contract.");
+    }
   }
 
   useEffect(() => {
