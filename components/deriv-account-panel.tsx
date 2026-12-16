@@ -168,6 +168,12 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
   const multiMarketCatalogueRequestIdRef = useRef(30000);
   const multiMarketCatalogueRequestsRef = useRef(new Map<number, LiveMarketEntryCandidate>());
   const processedMultiMarketCandidatesRef = useRef(new Set<string>());
+  const multiMarketCandidateCacheRef = useRef(new Map<string, { candidate: LiveMarketEntryCandidate; receivedAt: number }>());
+  const multiMarketCandidateKey = (candidate: LiveMarketEntryCandidate) => [candidate.symbol, candidate.side, candidate.tickEpoch, candidate.latestDigit, candidate.tickSequence].join(":");
+  const isMultiMarketCandidateFresh = (candidate: LiveMarketEntryCandidate) => {
+    const cached = multiMarketCandidateCacheRef.current.get(multiMarketCandidateKey(candidate));
+    return Boolean(cached && Date.now() - cached.receivedAt <= 2500);
+  };
 
   // Refresh the next-run recommendation continuously. Never alter the
   // purchase limit of a run already in progress.
@@ -294,7 +300,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
         activeContractRef.current || openTradesRef.current.size || autoTradeInFlightRef.current || multiMarketCatalogueRequestsRef.current.size) return;
     if (config.recoveryEnabled && recoveryLedgerRef.current.status !== "clear" &&
         recoveryRunConfigRef.current?.symbol && recoveryRunConfigRef.current.symbol !== candidate.symbol) return;
-    const key = [candidate.symbol, candidate.side, candidate.tickEpoch, candidate.latestDigit, candidate.tickSequence].join(":");
+    const key = multiMarketCandidateKey(candidate);
     if (processedMultiMarketCandidatesRef.current.has(key)) return;
     processedMultiMarketCandidatesRef.current.add(key);
     if (!reserveSharedRequestBudget(1)) {
@@ -315,6 +321,14 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
   }
 
   useEffect(() => {
+    for (const candidate of liveMarketEntryCandidates) {
+      multiMarketCandidateCacheRef.current.set(multiMarketCandidateKey(candidate), { candidate, receivedAt: Date.now() });
+    }
+    while (multiMarketCandidateCacheRef.current.size > 100) {
+      const oldest = multiMarketCandidateCacheRef.current.keys().next().value;
+      if (oldest === undefined) break;
+      multiMarketCandidateCacheRef.current.delete(oldest);
+    }
     if (!liveMarketEntryCandidates.length || !autoRunning || autoPaused || autoConfigRef.current?.mode !== "strategy") return;
     const ranked = [...liveMarketEntryCandidates].sort((a, b) => {
       const rank = (strength: LiveMarketEntryCandidate["strength"]) => strength === "very_strong" ? 3 : strength === "strong" ? 2 : 1;
@@ -607,10 +621,10 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       const strategyPurchaseBlocked = isStrategyPurchaseBlocked(type);
       const activeConfigForPurchase = autoConfigRef.current;
       const multiMarketSignalExpired = Boolean(activeConfigForPurchase?.multiMarketEntryActive &&
-        !liveMarketCandidatesRef.current.some((candidate) =>
-          candidate.symbol === activeConfigForPurchase.symbol && candidate.side === type &&
-          candidate.tickEpoch === entrySignalSnapshotRef.current?.epoch &&
-          candidate.tickSequence === entrySignalSnapshotRef.current?.sequence));
+        !entrySignalSnapshotRef.current || activeConfigForPurchase?.multiMarketEntryActive &&
+        Date.now() - (multiMarketCandidateCacheRef.current.get(
+          [activeConfigForPurchase.symbol, type, entrySignalSnapshotRef.current?.epoch, entrySignalSnapshotRef.current?.digit, entrySignalSnapshotRef.current?.sequence].join(":")
+        )?.receivedAt ?? 0) > 2500);
       if (automated && (!autoRunningRef.current || autoPausedRef.current || strategyPurchaseBlocked || multiMarketSignalExpired)) {
         const reason = multiMarketSignalExpired
           ? "The cross-market entry tick passed before the proposal was ready. No stale purchase was sent."
@@ -1055,6 +1069,9 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     if (!window.confirm(confirmation)) return;
 
     onStrategyDirectionChange(null);
+    for (const candidate of liveMarketCandidatesRef.current) {
+      processedMultiMarketCandidatesRef.current.add(multiMarketCandidateKey(candidate));
+    }
     sessionIdRef.current = "";
     sessionUserIdRef.current = "";
     sessionCreationPromiseRef.current = null;
@@ -1723,9 +1740,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
             const candidate = multiMarketCatalogueRequestsRef.current.get(requestId)!;
             multiMarketCatalogueRequestsRef.current.delete(requestId);
             setExecutionBusy(false);
-            const keyStillLive = liveMarketCandidatesRef.current.some((item) =>
-              item.symbol === candidate.symbol && item.side === candidate.side &&
-              item.tickEpoch === candidate.tickEpoch && item.tickSequence === candidate.tickSequence);
+            const keyStillLive = isMultiMarketCandidateFresh(candidate);
             const config = autoConfigRef.current;
             if (!keyStillLive || !config || !autoRunningRef.current || autoPausedRef.current) {
               setExecutionMessage("The cross-market entry expired before its contract was verified. Waiting for a fresh signal.");
