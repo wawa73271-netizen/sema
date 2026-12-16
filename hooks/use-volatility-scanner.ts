@@ -155,6 +155,8 @@ export function useVolatilityScanner(enabled: boolean) {
   const strategySequenceRef = useRef(new Map<string, number>());
   const strategyLastTickRef = useRef(new Map<string, string>());
   const [strategyBySymbol, setStrategyBySymbol] = useState<Record<string, MarketStrategySnapshot>>({});
+  const ticksBySymbolRef = useRef(ticksBySymbol);
+  useEffect(() => { ticksBySymbolRef.current = ticksBySymbol; }, [ticksBySymbol]);
 
   useEffect(() => {
     if (!enabled) return;
@@ -162,6 +164,8 @@ export function useVolatilityScanner(enabled: boolean) {
     let retry: ReturnType<typeof setTimeout> | null = null;
     let closed = false;
     let reqId = 50000;
+    let retryDelay = 3000;
+    let stableTimer: ReturnType<typeof setTimeout> | null = null;
     const requestMarkets = new Map<number, VolatilityMarket>();
     const marketLookup = new Map<string, VolatilityMarket>();
     const connect = () => {
@@ -175,6 +179,8 @@ export function useVolatilityScanner(enabled: boolean) {
       current.onopen = () => {
         if (closed || socket !== current) return;
         setConnection("connected");
+        if (stableTimer) clearTimeout(stableTimer);
+        stableTimer = setTimeout(() => { retryDelay = 3000; }, 30000);
         current.send(JSON.stringify({ active_symbols: "full", req_id: reqId++ }));
       };
       current.onmessage = (event) => {
@@ -195,9 +201,14 @@ export function useVolatilityScanner(enabled: boolean) {
           marketLookup.clear();
           for (const market of found) {
             marketLookup.set(market.symbol, market);
+            const existing = ticksBySymbolRef.current[market.symbol] ?? [];
             const id = reqId++;
-            requestMarkets.set(id, market);
-            current.send(JSON.stringify({ ticks_history: market.symbol, count: 4000, end: "latest", style: "ticks", subscribe: 1, req_id: id }));
+            if (existing.length) {
+              current.send(JSON.stringify({ ticks: market.symbol, subscribe: 1, req_id: id }));
+            } else {
+              requestMarkets.set(id, market);
+              current.send(JSON.stringify({ ticks_history: market.symbol, count: 4000, end: "latest", style: "ticks", subscribe: 1, req_id: id }));
+            }
           }
           if (!found.length) setError("Deriv returned no Volatility markets for scanning.");
           else setError("");
@@ -235,13 +246,16 @@ export function useVolatilityScanner(enabled: boolean) {
       current.onclose = () => {
         if (closed || socket !== current) return;
         setConnection("disconnected");
-        retry = setTimeout(connect, 3000);
+        if (stableTimer) clearTimeout(stableTimer);
+        retry = setTimeout(connect, retryDelay);
+        retryDelay = Math.min(30000, retryDelay * 2);
       };
     };
     connect();
     return () => {
       closed = true;
       if (retry) clearTimeout(retry);
+      if (stableTimer) clearTimeout(stableTimer);
       const active = socket;
       socket = null;
       active?.close();
