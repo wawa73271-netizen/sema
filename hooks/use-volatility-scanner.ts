@@ -266,10 +266,19 @@ export function useVolatilityScanner(enabled: boolean) {
     if (Object.keys(updates).length) setStrategyBySymbol((current) => ({ ...current, ...updates }));
   }, [markets, ticksBySymbol]);
 
-  const results = useMemo(() => markets.map((market) => ({
-    ...scoreMarket(market, ticksBySymbol[market.symbol] ?? []),
-    liveStrategy: strategyBySymbol[market.symbol] ?? null,
-  })).sort((a, b) => Number(b.eligible) - Number(a.eligible) || b.score - a.score), [markets, ticksBySymbol, strategyBySymbol]);
+  // Re-score only markets whose tick-buffer reference changed. A live tick for
+  // one symbol must not rescan 4,000 ticks for every other symbol.
+  const scoreCacheRef = useRef(new Map<string, { ticks: TickPoint[]; result: Omit<VolatilityScanResult, "liveStrategy"> }>());
+  const results = useMemo(() => markets.map((market) => {
+    const marketTicks = ticksBySymbol[market.symbol] ?? [];
+    const cached = scoreCacheRef.current.get(market.symbol);
+    let scored = cached?.ticks === marketTicks ? cached.result : null;
+    if (!scored) {
+      scored = scoreMarket(market, marketTicks);
+      scoreCacheRef.current.set(market.symbol, { ticks: marketTicks, result: scored });
+    }
+    return { ...scored, liveStrategy: strategyBySymbol[market.symbol] ?? null };
+  }).sort((a, b) => Number(b.eligible) - Number(a.eligible) || b.score - a.score), [markets, ticksBySymbol, strategyBySymbol]);
   const bestMarket = results.find((item) => item.eligible) ?? null;
   const liveEntryCandidates = results.flatMap((item) => item.liveStrategy?.candidate ? [item.liveStrategy.candidate] : []);
   const bestStrategyMarket = results
