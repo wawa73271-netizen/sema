@@ -598,16 +598,25 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
         rowId = row.id;
       }
       const strategyPurchaseBlocked = isStrategyPurchaseBlocked(type);
-      if (automated && (!autoRunningRef.current || autoPausedRef.current || strategyPurchaseBlocked)) {
-        const reason = strategyPurchaseBlocked
-          ? "Strategy direction changed or an opposite-side streak paused this purchase."
-          : "Automation stopped before submitting the buy.";
+      const activeConfigForPurchase = autoConfigRef.current;
+      const multiMarketSignalExpired = Boolean(activeConfigForPurchase?.multiMarketEntryActive &&
+        !liveMarketCandidatesRef.current.some((candidate) =>
+          candidate.symbol === activeConfigForPurchase.symbol && candidate.side === type &&
+          candidate.tickEpoch === entrySignalSnapshotRef.current?.epoch &&
+          candidate.tickSequence === entrySignalSnapshotRef.current?.sequence));
+      if (automated && (!autoRunningRef.current || autoPausedRef.current || strategyPurchaseBlocked || multiMarketSignalExpired)) {
+        const reason = multiMarketSignalExpired
+          ? "The cross-market entry tick passed before the proposal was ready. No stale purchase was sent."
+          : strategyPurchaseBlocked
+            ? "Strategy direction changed or an opposite-side streak paused this purchase."
+            : "Automation stopped before submitting the buy.";
         const { error: cancelError } = await createSupabaseClient().from("trading_contracts").update({
           status: "error", details: { purchase_cancelled: reason },
         }).eq("id", rowId).eq("status", "pending");
         if (cancelError) throw cancelError;
         setExecutionBusy(false);
         autoTradeInFlightRef.current = false;
+        if (multiMarketSignalExpired) { activeConfigForPurchase!.multiMarketEntryActive = false; setExecutionMessage(reason); }
         return;
       }
       if (automated && autoConfigRef.current?.everyTickEnabled && executionDiagnostics &&
