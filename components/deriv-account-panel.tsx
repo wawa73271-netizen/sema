@@ -1886,11 +1886,40 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
             } else if (pending && candidates?.length) {
               setExecutionMessage("A trade was found, but its result is unclear. Another trade is blocked until it is checked.");
             } else if (pending) {
-              if (buyGuardRef.current.currentState === "uncertain") buyGuardRef.current.resolveUncertain(false);
-              pendingBuyRef.current = null; setExecutionBusy(false);
-              if (statementTimerRef.current) clearTimeout(statementTimerRef.current);
-              void createSupabaseClient().from("trading_contracts").update({ status: "error", details: { reconciliation: "No matching buy transaction found in Deriv statement." } }).eq("id", pending.rowId);
-              setExecutionMessage("No trade was found. Get a new price and try again.");
+              // The automated buy path may still be waiting for its parallel
+              // audit-row insert. Resolve that row before closing reconciliation;
+              // otherwise an empty rowId leaves a permanent pending database row.
+              void (async () => {
+                try {
+                  if (pending.rowPromise && (!pending.rowId || !pending.sessionId)) {
+                    const prepared = await pending.rowPromise;
+                    pending.rowId = prepared.rowId;
+                    pending.sessionId = prepared.sessionId;
+                    pending.rowPromise = undefined;
+                    if (pendingBuyRef.current === pending) contractRowRef.current = prepared.rowId;
+                  }
+                  if (!pending.rowId) throw new Error("The trade audit record is still unavailable.");
+                  const { error: updateError } = await createSupabaseClient().from("trading_contracts").update({
+                    status: "error",
+                    details: { reconciliation: "No matching buy transaction found in Deriv statement.", checked_at: new Date().toISOString() },
+                  }).eq("id", pending.rowId).eq("status", "pending");
+                  if (updateError) throw updateError;
+                  // Do not clear a newer attempt if another event has replaced this one.
+                  if (pendingBuyRef.current !== pending) return;
+                  if (buyGuardRef.current.currentState === "uncertain") buyGuardRef.current.resolveUncertain(false);
+                  pendingBuyRef.current = null;
+                  contractRowRef.current = null;
+                  setExecutionBusy(false);
+                  if (statementTimerRef.current) clearTimeout(statementTimerRef.current);
+                  setExecutionMessage("Deriv's statement shows no matching purchase. You can request a fresh price.");
+                } catch (error) {
+                  // Fail closed: keep the uncertain attempt locked until its
+                  // audit/reconciliation state can be checked safely.
+                  setExecutionMessage(error instanceof Error
+                    ? error.message + " Another purchase remains blocked until reconciliation succeeds."
+                    : "Could not finish trade reconciliation. Another purchase remains blocked.");
+                }
+              })();
             }
           }
           if (data.msg_type === "proposal_open_contract" && data.proposal_open_contract) {
