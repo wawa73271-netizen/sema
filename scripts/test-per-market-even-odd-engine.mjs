@@ -34,8 +34,8 @@ assert.equal(engine.update("R_random", oddHistory, 1000)?.candidate, null,
   "a candidate and direction on one symbol must not leak into another symbol");
 
 engine.reset("R_100");
-assert.equal(engine.update("R_100", candidateTicks, 1004)?.lockedSide, null,
-  "reset clears only the selected market's lock");
+assert.equal(engine.update("R_100", [], 1004), null,
+  "reset clears only the selected market's lock and history");
 assert.equal(engine.update("R_random", oddHistory, 1000)?.lockedSide, "ODD",
   "resetting one symbol preserves every other market state");
 
