@@ -66,7 +66,9 @@ export default function Home() {
     if (profit < 0 && !lossSoundEnabled) return;
     const context = audioContextRef.current;
     if (!context) return;
-    // Reserve the ID while resuming so duplicate settlement messages cannot queue duplicate tones.
+
+    // Reserve the contract ID before resuming audio so duplicate settlement
+    // messages can never play the same notification twice.
     soundedContractsRef.current.add(contractId);
     try {
       if (context.state === "suspended") await context.resume();
@@ -74,20 +76,32 @@ export default function Home() {
         soundedContractsRef.current.delete(contractId);
         return;
       }
-      const oscillator = context.createOscillator();
-      const gain = context.createGain();
-      oscillator.type = "sine";
-      oscillator.frequency.value = profit > 0 ? 880 : 220;
-      gain.gain.setValueAtTime(0.0001, context.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.2, context.currentTime + 0.02);
-      gain.gain.exponentialRampToValueAtTime(0.0001, context.currentTime + 0.32);
-      oscillator.connect(gain);
-      gain.connect(context.destination);
-      oscillator.start();
-      oscillator.stop(context.currentTime + 0.33);
+
+      // Two-note, clearly audible trading alerts. Keep the gain high enough
+      // to hear over normal desktop activity without driving the output into
+      // digital clipping. The two outcomes use different pitch movement.
+      const notes = profit > 0 ? [784, 1046.5] : [392, 196];
+      const noteDuration = 0.22;
+      const noteGap = 0.035;
+      notes.forEach((frequency, index) => {
+        const oscillator = context.createOscillator();
+        const gain = context.createGain();
+        const noteStart = context.currentTime + index * (noteDuration + noteGap);
+        const noteEnd = noteStart + noteDuration;
+        oscillator.type = "triangle";
+        oscillator.frequency.setValueAtTime(frequency, noteStart);
+        gain.gain.setValueAtTime(0.0001, noteStart);
+        gain.gain.exponentialRampToValueAtTime(0.78, noteStart + 0.025);
+        gain.gain.setValueAtTime(0.78, noteEnd - 0.055);
+        gain.gain.exponentialRampToValueAtTime(0.0001, noteEnd);
+        oscillator.connect(gain);
+        gain.connect(context.destination);
+        oscillator.start(noteStart);
+        oscillator.stop(noteEnd + 0.01);
+      });
     } catch {
       soundedContractsRef.current.delete(contractId);
-      // Sound failure must never interrupt a trade or settlement.
+      // Audio failure must never interrupt trading or settlement handling.
     }
   }, [soundEnabled, profitSoundEnabled, lossSoundEnabled]);
   const [tradeSide, setTradeSide] = useState<"DIGITEVEN" | "DIGITODD">("DIGITEVEN");
