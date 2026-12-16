@@ -79,7 +79,6 @@ export class PerMarketEvenOddEngine {
       const evenStrong = counts.filter((count, digit) => digit % 2 === 0 && count >= 100).length;
       const oddStrong = counts.filter((count, digit) => digit % 2 === 1 && count >= 100).length;
       const greenSide: MarketStrategySide = green.digit % 2 === 0 ? "EVEN" : "ODD";
-      const blueSupports = blue.count >= 100 && blue.digit % 2 === green.digit % 2;
       const parityShare = sample.filter((tick) => tick.digit % 2 === 0).length / sample.length;
       const parityGaining = intelligence.longTermTrendSide === greenSide ||
         (intelligence.longTermTrendSide === "NEUTRAL" && intelligence.broadSide === greenSide);
