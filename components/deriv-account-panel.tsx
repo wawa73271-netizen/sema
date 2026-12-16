@@ -655,15 +655,35 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
         if (multiMarketSignalExpired) { activeConfigForPurchase!.multiMarketEntryActive = false; setExecutionMessage(reason); }
         return;
       }
-      if (automated && autoConfigRef.current?.everyTickEnabled && executionDiagnostics &&
-        currentTickSnapshotRef.current.sequence > executionDiagnostics.proposalRequestTick.sequence) {
+      const proposalTickDelta = executionDiagnostics
+        ? currentTickSnapshotRef.current.sequence - executionDiagnostics.proposalRequestTick.sequence
+        : 0;
+      const everyTickOpportunityExpired = Boolean(automated && autoConfigRef.current?.everyTickEnabled &&
+        executionDiagnostics && proposalTickDelta > 0);
+      // A strategy entry is tied to the exact signal tick. Allow at most one
+      // subsequent tick for quote transport; after that, discard the proposal
+      // instead of buying several ticks late on an expired entry signal.
+      const strategyEntryExpired = Boolean(automated && autoConfigRef.current?.mode === "strategy" &&
+        !autoConfigRef.current.everyTickEnabled && executionDiagnostics && proposalTickDelta > 1);
+      if (everyTickOpportunityExpired || strategyEntryExpired) {
         const skippedRow = automatedRowPromise ? await automatedRowPromise : null;
-        await createSupabaseClient().from("trading_contracts").update({
-          status: "error", details: { purchase_skipped: "Tick advanced while the trade record was prepared; stale proposal was not purchased." },
+        const reason = everyTickOpportunityExpired
+          ? "Tick advanced while the trade record was prepared; stale Every Tick proposal was not purchased."
+          : "The strategy entry moved more than one tick while the quote was in transit; stale proposal was not purchased.";
+        const { error: skipError } = await createSupabaseClient().from("trading_contracts").update({
+          status: "error", details: { purchase_skipped: reason },
         }).eq("id", skippedRow?.rowId ?? rowId).eq("status", "pending");
+        if (skipError) throw skipError;
         setExecutionBusy(false);
         autoTradeInFlightRef.current = false;
-        setExecutionMessage("Tick advanced while preparing the trade record. Stale quote discarded; waiting for the next tick.");
+        if (strategyEntryExpired && autoConfigRef.current) {
+          autoConfigRef.current.strategyEntryTriggered = false;
+          autoConfigRef.current.entryContext = null;
+          entrySignalSnapshotRef.current = null;
+        }
+        setExecutionMessage(everyTickOpportunityExpired
+          ? "Tick advanced while preparing the trade record. Stale quote discarded; waiting for the next tick."
+          : "The entry signal became stale while waiting for Deriv's quote. No late purchase was sent; monitoring for the next valid entry.");
         return;
       }
       // The database preparation above may have outlived the WebSocket that
