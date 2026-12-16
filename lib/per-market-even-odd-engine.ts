@@ -6,10 +6,9 @@ import {
   isSlidingWindowReversalConfirmed,
   isSlidingWindowRecoveryConfirmed,
   summarizeParityWindow,
-  type SlidingWindowHistorySnapshot,
   type SlidingWindowIntelligence,
-} from "@/lib/even-odd-intelligence";
-import type { TickPoint } from "@/lib/deriv";
+} from "./even-odd-intelligence";
+import type { TickPoint } from "./deriv";
 
 export type MarketStrategySide = "EVEN" | "ODD";
 export type LiveMarketEntryCandidate = {
