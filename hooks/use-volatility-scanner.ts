@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { DERIV_PUBLIC_WS, normalizeMarkets, normalizeTick, type TickPoint, type VolatilityMarket } from "@/lib/deriv";
 import { assessEvenOddStrategyMarket } from "@/lib/even-odd-market-assessment";
+import { PerMarketEvenOddEngine, type MarketStrategySnapshot } from "@/lib/per-market-even-odd-engine";
 
 type Side = "EVEN" | "ODD";
 type DigitFrequency = { digit: number; count: number; percent: number };
@@ -39,6 +40,7 @@ export type VolatilityScanResult = {
   strategyShortEntryPatterns: number;
   strategyMomentum50: "EVEN" | "ODD" | "NEUTRAL";
   strategyMomentum10: "EVEN" | "ODD" | "NEUTRAL";
+  liveStrategy: MarketStrategySnapshot | null;
 };
 
 const clamp = (value: number, min = 0, max = 1) => Math.max(min, Math.min(max, value));
@@ -170,7 +172,7 @@ function scoreMarket(market: VolatilityMarket, ticks: TickPoint[]): VolatilitySc
     status: ready ? "READY" : "COLLECTING", sampleHistory: windows.length,
     strategyScore: strategy.score, strategyEligible: strategy.eligible,
     strategyEntryPatterns: strategy.entryPatterns, strategyShortEntryPatterns: strategy.shortEntryPatterns,
-    strategyMomentum50: strategy.momentum50, strategyMomentum10: strategy.momentum10,
+    strategyMomentum50: strategy.momentum50, strategyMomentum10: strategy.momentum10, liveStrategy: null,
   };
 }
 
@@ -179,6 +181,10 @@ export function useVolatilityScanner(enabled: boolean) {
   const [ticksBySymbol, setTicksBySymbol] = useState<Record<string, TickPoint[]>>({});
   const [connection, setConnection] = useState<"connecting" | "connected" | "disconnected">("connecting");
   const [error, setError] = useState("");
+  const strategyEngineRef = useRef(new PerMarketEvenOddEngine());
+  const strategySequenceRef = useRef(new Map<string, number>());
+  const strategyLastTickRef = useRef(new Map<string, string>());
+  const [strategyBySymbol, setStrategyBySymbol] = useState<Record<string, MarketStrategySnapshot>>({});
 
   useEffect(() => {
     if (!enabled) return;
@@ -267,14 +273,38 @@ export function useVolatilityScanner(enabled: boolean) {
     };
   }, [enabled]);
 
-  const results = useMemo(() => markets.map((market) => scoreMarket(market, ticksBySymbol[market.symbol] ?? []))
-    .sort((a, b) => Number(b.eligible) - Number(a.eligible) || b.score - a.score), [markets, ticksBySymbol]);
+  useEffect(() => {
+    const updates: Record<string, MarketStrategySnapshot> = {};
+    for (const market of markets) {
+      const ticks = ticksBySymbol[market.symbol] ?? [];
+      if (!ticks.length) continue;
+      const last = ticks[ticks.length - 1];
+      const signature = String(last.epoch) + ":" + String(last.quote);
+      if (strategyLastTickRef.current.get(market.symbol) !== signature) {
+        strategyLastTickRef.current.set(market.symbol, signature);
+        const sequence = (strategySequenceRef.current.get(market.symbol) ?? 0) + 1;
+        strategySequenceRef.current.set(market.symbol, sequence);
+        const snapshot = strategyEngineRef.current.update(market.symbol, ticks, sequence);
+        if (snapshot) updates[market.symbol] = snapshot;
+      } else {
+        const previous = strategyBySymbol[market.symbol];
+        if (previous) updates[market.symbol] = previous;
+      }
+    }
+    if (Object.keys(updates).length) setStrategyBySymbol((current) => ({ ...current, ...updates }));
+  }, [markets, ticksBySymbol]);
+
+  const results = useMemo(() => markets.map((market) => ({
+    ...scoreMarket(market, ticksBySymbol[market.symbol] ?? []),
+    liveStrategy: strategyBySymbol[market.symbol] ?? null,
+  })).sort((a, b) => Number(b.eligible) - Number(a.eligible) || b.score - a.score), [markets, ticksBySymbol, strategyBySymbol]);
   const bestMarket = results.find((item) => item.eligible) ?? null;
+  const liveEntryCandidates = results.flatMap((item) => item.liveStrategy?.candidate ? [item.liveStrategy.candidate] : []);
   // Strategy assessment ranks every quality-passing, fully sampled market.
   // Historical 3/4-pattern frequency is a ranking input, not a hard veto:
   // a live 2-tick setup can still be valid when 100/50-tick evidence supports it.
   const bestStrategyMarket = results
     .filter((item) => item.eligible && item.observedTicks >= 1000)
     .sort((a, b) => (b.score + b.strategyScore) - (a.score + a.strategyScore))[0] ?? null;
-  return { results, bestMarket, bestStrategyMarket, connection, error };
+  return { results, bestMarket, bestStrategyMarket, liveEntryCandidates, connection, error };
 }
