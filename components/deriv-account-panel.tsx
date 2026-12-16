@@ -1693,9 +1693,13 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
               if (prepared) void prepared.then(({ rowId }) => createSupabaseClient().from("trading_contracts").update({
                 status: "error", details: { proposal_error: errorMessage },
               }).eq("id", rowId));
-              setExecutionMessage(`Could not get a trade price: ${errorMessage}`);
-              if (autoConfigRef.current?.everyTickEnabled) setExecutionMessage(`Every Tick proposal rejected; this opportunity is skipped: ${errorMessage}`);
-              else void finishAutomaticRun(`Could not get a trade price: ${errorMessage}`, "error");
+              const activeConfig = autoConfigRef.current;
+              if (activeConfig?.everyTickEnabled || activeConfig?.mode === "strategy") {
+                setExecutionMessage(`Deriv rejected this ${activeConfig?.mode === "strategy" ? "strategy" : "Every Tick"} proposal; this opportunity was skipped and monitoring continues: ${errorMessage}`);
+              } else {
+                setExecutionMessage(`Could not get a trade price: ${errorMessage}`);
+                void finishAutomaticRun(`Could not get a trade price: ${errorMessage}`, "error");
+              }
               }
             }
             if (typeof data.req_id === "number" && everyTickBuysRef.current.has(data.req_id)) {
@@ -1922,8 +1926,9 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
               if (prepared) void prepared.then(({ rowId }) => createSupabaseClient().from("trading_contracts").update({
                 status: "error", details: { proposal_error: "Deriv returned an incomplete proposal." },
               }).eq("id", rowId));
-              if (autoConfigRef.current?.everyTickEnabled) setExecutionMessage("Every Tick proposal was incomplete; this opportunity is skipped.");
-              else void finishAutomaticRun("Could not get a trade price.", "error");
+              if (autoConfigRef.current?.everyTickEnabled || autoConfigRef.current?.mode === "strategy") {
+                setExecutionMessage("Deriv returned an incomplete proposal; this entry was skipped and strategy monitoring continues.");
+              } else void finishAutomaticRun("Could not get a trade price.", "error");
             } else {
               const activeConfig = autoConfigRef.current;
               const currentLedger = recoveryLedgerRef.current;
