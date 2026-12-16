@@ -6,11 +6,22 @@ const makeTicks = (digit, count, start = 1) => Array.from({ length: count }, (_,
 }));
 
 const engine = new PerMarketEvenOddEngine();
-const evenHistory = Array.from({ length: 1000 }, (_, index) => ({
-  digit: [2, 4, 6, 8][index % 4], quote: String(index), epoch: index + 1,
-}));
-const oddHistory = Array.from({ length: 1000 }, (_, index) => ({
-  digit: [1, 3, 5, 7][index % 4], quote: String(index), epoch: index + 1,
+const evenHistory = [
+  ...Array.from({ length: 900 }, (_, index) => ({
+    digit: [2, 4, 6, 8][index % 4], quote: String(index), epoch: index + 1,
+  })),
+  ...Array.from({ length: 50 }, (_, index) => ({
+    digit: index < 30 ? [2, 4, 6, 8][index % 4] : 1, quote: String(900 + index), epoch: 901 + index,
+  })),
+  ...Array.from({ length: 25 }, (_, index) => ({
+    digit: index < 15 ? [2, 4, 6, 8][index % 4] : 1, quote: String(950 + index), epoch: 951 + index,
+  })),
+  ...Array.from({ length: 25 }, (_, index) => ({
+    digit: index < 23 ? [2, 4, 6, 8][index % 4] : 1, quote: String(975 + index), epoch: 976 + index,
+  })),
+];
+const oddHistory = evenHistory.map((tick, index) => ({
+  ...tick, digit: tick.digit % 2 === 0 ? 1 : 2, epoch: index + 1,
 }));
 
 const evenState = engine.update("R_100", evenHistory, 1000);
