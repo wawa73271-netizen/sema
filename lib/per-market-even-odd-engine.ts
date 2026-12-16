@@ -76,7 +76,6 @@ export class PerMarketEvenOddEngine {
       const counts = Array.from({ length: 10 }, (_, digit) => sample.filter((tick) => tick.digit === digit).length);
       const ranked = counts.map((count, digit) => ({ digit, count })).sort((a, b) => b.count - a.count || a.digit - b.digit);
       const green = ranked[0];
-      const blue = ranked[1];
       const evenStrong = counts.filter((count, digit) => digit % 2 === 0 && count >= 100).length;
       const oddStrong = counts.filter((count, digit) => digit % 2 === 1 && count >= 100).length;
       const greenSide: MarketStrategySide = green.digit % 2 === 0 ? "EVEN" : "ODD";
