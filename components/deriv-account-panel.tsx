@@ -5,6 +5,7 @@ import { createClient as createSupabaseClient } from "@/lib/supabase/client";
 import { classifyOppositeStreak, isSlidingWindowDirectionEligible, isSlidingWindowReversalConfirmed, isSlidingWindowRecoveryConfirmed, type SlidingWindowIntelligence } from "@/lib/even-odd-intelligence";
 import { applyRecoverySettlement, calculateRecoveryStake, canPlaceRecoveryExposure, createRecoveryLedger, type RecoveryLedger } from "@/lib/recovery-strategy";
 import { BuyAttemptGuard, buildDigitProposal, buildOpenContractSubscription, buildProposalBuy, parseAvailableDigitContracts, supportsContractDuration, type AvailableDigitContracts, type DigitContractType } from "@/lib/deriv-trading";
+import type { LiveMarketEntryCandidate } from "@/lib/per-market-even-odd-engine";
 
 type Account = { account_id: string; account_type: string; currency: string; balance?: number };
 type ProposalQuote = { id: string; askPrice: number; payout: number; receivedAt: number };
@@ -35,7 +36,7 @@ type ExecutionDiagnostics = { entrySignal: TickDiagnosticSnapshot | null; propos
 type PendingBuy = { side: DigitContractType; proposalId: string; price: number; stake: number; currency: string; symbol: string; sentAt: number; rowId: string; sessionId: string; automated: boolean; everyTick?: boolean; entryContext: EntryContext | null; executionDiagnostics: ExecutionDiagnostics | null };
 type RunCommand = { id: number; action: "start" | "stop" | "pause" | "resume" };
 type ExecutionUiState = { started: boolean; running: boolean; paused: boolean; contractOpen: boolean; marketSwitchBlocked?: boolean; ticks: number | null; duration: number; result: "won" | "lost" | null };
-type RunConfig = { baseStake: number; secondStake: number; currentStake: number; maxConsecutiveLosses: number; duration: number; mode: "run" | "strategy"; side: DigitContractType; strategySide: DigitContractType | null; strategyEntryTriggered: boolean; strategyLastTickSequence: number; entryContext: EntryContext | null; targetProfit: number | null; stopLoss: number | null; symbol: string; burstEnabled: boolean; everyTickEnabled: boolean; everyTickCycleTicks: number; everyTickRunBuyLimit: number; everyTickRunsCompleted: number; everyTickCycleHadLoss: boolean; everyTickPreviousRunHadLoss: boolean; directionWarningActive: boolean; directionConfirmTicks: number; oppositeSideConsecutiveCount: number; recoveryEnabled: boolean; recoveryLossLimitPercent: number; recoveryTarget: number };
+type RunConfig = { multiMarketEntryActive?: boolean; baseStake: number; secondStake: number; currentStake: number; maxConsecutiveLosses: number; duration: number; mode: "run" | "strategy"; side: DigitContractType; strategySide: DigitContractType | null; strategyEntryTriggered: boolean; strategyLastTickSequence: number; entryContext: EntryContext | null; targetProfit: number | null; stopLoss: number | null; symbol: string; burstEnabled: boolean; everyTickEnabled: boolean; everyTickCycleTicks: number; everyTickRunBuyLimit: number; everyTickRunsCompleted: number; everyTickCycleHadLoss: boolean; everyTickPreviousRunHadLoss: boolean; directionWarningActive: boolean; directionConfirmTicks: number; oppositeSideConsecutiveCount: number; recoveryEnabled: boolean; recoveryLossLimitPercent: number; recoveryTarget: number };
 type AutoProposal = { side: DigitContractType; stake: number; executionDiagnostics: ExecutionDiagnostics; recoverySizingAttempted?: boolean };
 type TrackedDigitTrade = { rowId: string; sessionId: string; trade: { automated: boolean; stake: number; side: DigitContractType }; subscriptionId: string | null; entryContext: EntryContext | null; executionDiagnostics: ExecutionDiagnostics | null };
 type ConnectionStatus = "connected" | "connecting" | "error" | "disconnected";
@@ -58,6 +59,7 @@ type Props = {
   strategyDirection: DigitContractType | null;
   onStrategyDirectionChange: (side: "EVEN" | "ODD" | null) => void;
   strategyEntrySignal: DigitContractType | null;
+  liveMarketEntryCandidates: LiveMarketEntryCandidate[];
   strategyTickEpoch: number;
   strategyTickSequence: number;
   strategyLatestDigit: number | null;
@@ -80,7 +82,7 @@ function accountTypeLabel(accountType: string): "Demo" | "Real" {
   return accountType.toLowerCase().includes("real") ? "Real" : "Demo";
 }
 
-export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses, targetProfit, stopLoss, durationTicks, mode, burstEnabled, everyTickEnabled, adaptiveRunBuyLimit, recoveryEnabled, recoveryLossLimitPercent, recoveryTarget, tradeSide, strategyDirection, onStrategyDirectionChange, strategyEntrySignal, strategyTickEpoch, strategyTickSequence, strategyLatestDigit, strategyEntryContext, strategyTickSnapshotRef, strategyMarketContextRef, runCommand, onRunStateChange, onRecoveryStateChange, onSettlement, onExecutionUiStateChange, onConnectionStatusChange, onLoginStateChange, onChooseAccountRequired, onLoginError, onBalanceChange }: Props) {
+export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses, targetProfit, stopLoss, durationTicks, mode, burstEnabled, everyTickEnabled, adaptiveRunBuyLimit, recoveryEnabled, recoveryLossLimitPercent, recoveryTarget, tradeSide, strategyDirection, onStrategyDirectionChange, strategyEntrySignal, liveMarketEntryCandidates, strategyTickEpoch, strategyTickSequence, strategyLatestDigit, strategyEntryContext, strategyTickSnapshotRef, strategyMarketContextRef, runCommand, onRunStateChange, onRecoveryStateChange, onSettlement, onExecutionUiStateChange, onConnectionStatusChange, onLoginStateChange, onChooseAccountRequired, onLoginError, onBalanceChange }: Props) {
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [accountId, setAccountId] = useState("");
   const derivAppIdRef = useRef("");
@@ -161,6 +163,11 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
   // Read the market hook's source-updated ref directly, not through React renders.
   const currentTickSnapshotRef = strategyTickSnapshotRef;
   const entrySignalSnapshotRef = useRef<TickDiagnosticSnapshot | null>(null);
+  const liveMarketCandidatesRef = useRef<LiveMarketEntryCandidate[]>(liveMarketEntryCandidates);
+  liveMarketCandidatesRef.current = liveMarketEntryCandidates;
+  const multiMarketCatalogueRequestIdRef = useRef(30000);
+  const multiMarketCatalogueRequestsRef = useRef(new Map<number, LiveMarketEntryCandidate>());
+  const processedMultiMarketCandidatesRef = useRef(new Set<string>());
 
   // Refresh the next-run recommendation continuously. Never alter the
   // purchase limit of a run already in progress.
@@ -278,6 +285,36 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     if (!response.ok || !result.ok) throw new Error(result.error ?? "Could not save your selected account.");
     setMessage("Account selected.");
   }
+
+  function requestMultiMarketCandidateCatalogue(candidate: LiveMarketEntryCandidate) {
+    const socket = socketRef.current;
+    const config = autoConfigRef.current;
+    if (!socket || socket.readyState !== WebSocket.OPEN || !config || config.mode !== "strategy" ||
+        !autoRunningRef.current || autoPausedRef.current || executionBusy || pendingBuyRef.current ||
+        activeContractRef.current || autoTradeInFlightRef.current || multiMarketCatalogueRequestsRef.current.size) return;
+    if (config.recoveryEnabled && recoveryLedgerRef.current.status !== "clear" &&
+        recoveryRunConfigRef.current?.symbol && recoveryRunConfigRef.current.symbol !== candidate.symbol) return;
+    const key = [candidate.symbol, candidate.side, candidate.tickEpoch, candidate.latestDigit, candidate.tickSequence].join(":");
+    if (processedMultiMarketCandidatesRef.current.has(key)) return;
+    processedMultiMarketCandidatesRef.current.add(key);
+    if (!reserveSharedRequestBudget(1)) {
+      setExecutionMessage("Multi-market entry skipped: Deriv request safety budget is temporarily full.");
+      return;
+    }
+    const requestId = multiMarketCatalogueRequestIdRef.current++;
+    multiMarketCatalogueRequestsRef.current.set(requestId, candidate);
+    socket.send(JSON.stringify({ contracts_for: candidate.symbol, req_id: requestId }));
+    setExecutionMessage("Valid entry detected on " + candidate.symbol + ". Verifying its contract before purchase…");
+  }
+
+  useEffect(() => {
+    if (!liveMarketEntryCandidates.length || !autoRunning || autoPaused || autoConfigRef.current?.mode !== "strategy") return;
+    const ranked = [...liveMarketEntryCandidates].sort((a, b) => {
+      const rank = (strength: LiveMarketEntryCandidate["strength"]) => strength === "very_strong" ? 3 : strength === "strong" ? 2 : 1;
+      return rank(b.strength) - rank(a.strength) || a.tickEpoch - b.tickEpoch;
+    });
+    requestMultiMarketCandidateCatalogue(ranked[0]);
+  }, [liveMarketEntryCandidates, autoRunning, autoPaused]);
 
   function requestContractCheck(socket: WebSocket, marketSymbol: string) {
     if (socket.readyState !== WebSocket.OPEN || !marketSymbol) return;
@@ -481,6 +518,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
   function isStrategyPurchaseBlocked(type: DigitContractType) {
     const config = autoConfigRef.current;
     if (config?.mode !== "strategy") return false;
+    if (config.multiMarketEntryActive) return false;
     if (config.directionWarningActive || config.strategySide !== type) return true;
 
     // React effects may not yet have processed the latest incoming tick when
