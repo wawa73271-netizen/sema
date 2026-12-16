@@ -1732,7 +1732,13 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
               const pending = pendingBuyRef.current; pendingBuyRef.current = null; contractRowRef.current = null; setExecutionBusy(false); buyGuardRef.current = new BuyAttemptGuard();
               activeTradeRef.current = null;
               if (statementTimerRef.current) clearTimeout(statementTimerRef.current);
-              void createSupabaseClient().from("trading_contracts").update({ status: "error", details: { buy_error: errorMessage } }).eq("id", pending.rowId);
+              void (async () => {
+                const prepared = pending.rowPromise ? await pending.rowPromise : { rowId: pending.rowId, sessionId: pending.sessionId };
+                if (!prepared.rowId) return;
+                await createSupabaseClient().from("trading_contracts").update({
+                  status: "error", details: { buy_error: errorMessage },
+                }).eq("id", prepared.rowId).eq("status", "pending");
+              })().catch((error) => console.error("Could not finalize rejected buy record:", error));
               setExecutionMessage(errorMessage);
               if (pending.automated) {
                 autoTradeInFlightRef.current = false;
