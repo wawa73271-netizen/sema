@@ -67,26 +67,17 @@ function scoreMarket(market: VolatilityMarket, ticks: TickPoint[]): VolatilitySc
   const strong = stats.filter((item) => item.percent >= 10);
   const strongEvenDigits = strong.filter((item) => item.digit % 2 === 0).map((item) => item.digit);
   const strongOddDigits = strong.filter((item) => item.digit % 2 === 1).map((item) => item.digit);
-
-  // 1) Strong-digit balance and Green/Blue alignment: 20 points.
   const strongDifference = strongEvenDigits.length - strongOddDigits.length;
   const strongDistribution = clamp(0.5 + strongDifference / 8);
-  const greenBlueAlignment = green && blue
-    ? (parity(green.digit) === parity(blue.digit) ? 1 : 0.55)
-    : 0;
+  const greenBlueAlignment = green && blue ? (parity(green.digit) === parity(blue.digit) ? 1 : 0.55) : 0;
   const strongAlignmentScore = ready ? (strongDistribution * 0.65 + greenBlueAlignment * 0.35) * 20 : 0;
-
-  // 2) Tick-speed consistency: 15 points. Use timestamp intervals, not digit outcomes.
   const intervals = sample.slice(1).map((tick, index) => (tick.epoch - sample[index].epoch) * 1000)
     .filter((interval) => Number.isFinite(interval) && interval >= 0);
   const meanInterval = intervals.length ? intervals.reduce((sum, value) => sum + value, 0) / intervals.length : null;
   const variance = meanInterval !== null && intervals.length
-    ? intervals.reduce((sum, value) => sum + (value - meanInterval) ** 2, 0) / intervals.length
-    : null;
+    ? intervals.reduce((sum, value) => sum + (value - meanInterval) ** 2, 0) / intervals.length : null;
   const intervalCv = meanInterval && variance !== null ? Math.sqrt(variance) / meanInterval : null;
   const tickSpeedScore = intervalCv !== null ? clamp(1 - intervalCv) * 15 : 0;
-
-  // Compare up to four non-overlapping 1,000-tick windows for genuine persistence.
   const history = ticks.slice(-4000);
   const windows: TickPoint[][] = [];
   for (let end = history.length; end >= 1000; end -= 1000) windows.push(history.slice(end - 1000, end));
@@ -94,41 +85,23 @@ function scoreMarket(market: VolatilityMarket, ticks: TickPoint[]): VolatilitySc
   const historyEvenShares = windows.map(parityShare);
   const historyGreens = historyStats.map((items) => [...items].sort((a, b) => b.count - a.count || a.digit - b.digit)[0]?.digit);
   const historyBlues = historyStats.map((items) => [...items].sort((a, b) => b.count - a.count || a.digit - b.digit)[1]?.digit);
-
-  // 3) Digit-distribution stability: 15 points.
   const leadingDigitRetention = historyGreens.length > 1
-    ? historyGreens.slice(1).filter((digit) => digit === historyGreens[0]).length / (historyGreens.length - 1)
-    : 0.5;
+    ? historyGreens.slice(1).filter((digit) => digit === historyGreens[0]).length / (historyGreens.length - 1) : 0.5;
   const distributionRange = historyStats.length > 1
     ? Math.max(...historyStats.map((items) => Math.max(...items.map((item) => item.percent))))
-      - Math.min(...historyStats.map((items) => Math.max(...items.map((item) => item.percent))))
-    : 20;
+      - Math.min(...historyStats.map((items) => Math.max(...items.map((item) => item.percent)))) : 20;
   const distributionStabilityScore = (leadingDigitRetention * 0.5 + clamp(1 - distributionRange / 15) * 0.5) * 15;
-
-  // 4) Dominance consistency across 200/100/50 tick windows: 10 points.
-  const last = sample;
-  const windowsBySize = [last.slice(-200), last.slice(-100), last.slice(-50)];
-  const shares = windowsBySize.map(parityShare);
+  const shares = [sample.slice(-200), sample.slice(-100), sample.slice(-50)].map(parityShare);
   const dominantSides = shares.map((share) => share === 50 ? "NEUTRAL" : share > 50 ? "EVEN" : "ODD");
   const nonNeutral = dominantSides.filter((side) => side !== "NEUTRAL");
   const dominanceConsistencyScore = ready
-    ? (nonNeutral.length === 0 ? 5 : nonNeutral.length / 3 * (nonNeutral.every((side) => side === nonNeutral[0]) ? 10 : 4))
-    : 0;
-
-  // 5) Leading-digit concentration: 10 points; strength is descriptive, not a forecast.
+    ? (nonNeutral.length === 0 ? 5 : nonNeutral.length / 3 * (nonNeutral.every((side) => side === nonNeutral[0]) ? 10 : 4)) : 0;
   const concentrationScore = ready ? clamp((Number(green?.percent ?? 0) + Number(blue?.percent ?? 0) - 20) / 15) * 10 : 0;
-
-  // 6) Even/odd percentage stability across the available 1,000-tick samples: 10 points.
   const parityRange = historyEvenShares.length > 1 ? Math.max(...historyEvenShares) - Math.min(...historyEvenShares) : 25;
   const parityStabilityScore = clamp(1 - parityRange / 25) * 10;
-
-  // 7) Digit turnover: 10 points, based on how often Green/Blue identities persist.
   const blueRetention = historyBlues.length > 1
-    ? historyBlues.slice(1).filter((digit) => digit === historyBlues[0]).length / (historyBlues.length - 1)
-    : 0.5;
+    ? historyBlues.slice(1).filter((digit) => digit === historyBlues[0]).length / (historyBlues.length - 1) : 0.5;
   const digitTurnoverScore = (leadingDigitRetention * 0.5 + blueRetention * 0.5) * 10;
-
-  // 8) Natural consecutive-parity run behaviour: 5 points for a measurable, non-pathological mix.
   const runLengths: number[] = [];
   for (let index = 0; index < sample.length;) {
     let end = index + 1;
@@ -138,8 +111,6 @@ function scoreMarket(market: VolatilityMarket, ticks: TickPoint[]): VolatilitySc
   }
   const meanRun = runLengths.length ? runLengths.reduce((sum, value) => sum + value, 0) / runLengths.length : 0;
   const runBehaviourScore = ready ? clamp(1 - Math.abs(meanRun - 2) / 6) * 5 : 0;
-
-  // 9) Tick data quality: 5 points. Reject non-monotonic/duplicate records.
   let ordered = 0;
   let duplicate = 0;
   for (let index = 1; index < sample.length; index += 1) {
@@ -147,7 +118,6 @@ function scoreMarket(market: VolatilityMarket, ticks: TickPoint[]): VolatilitySc
     if (sample[index].epoch === sample[index - 1].epoch && sample[index].quote === sample[index - 1].quote) duplicate += 1;
   }
   const dataQualityScore = ready ? clamp(1 - (ordered + duplicate) / Math.max(1, sample.length - 1)) * 5 : 0;
-
   const score = ready ? Math.round((strongAlignmentScore + tickSpeedScore + distributionStabilityScore
     + dominanceConsistencyScore + concentrationScore + parityStabilityScore + digitTurnoverScore
     + runBehaviourScore + dataQualityScore) * 10) / 10 : 0;
@@ -199,6 +169,9 @@ export function useVolatilityScanner(enabled: boolean) {
       setConnection("connecting");
       socket = new WebSocket(DERIV_PUBLIC_WS);
       const current = socket;
+      // Deriv may emit catalogue updates more than once. Request each market's
+      // initial history only once for this socket connection.
+      let catalogueHandled = false;
       current.onopen = () => {
         if (closed || socket !== current) return;
         setConnection("connected");
@@ -215,6 +188,8 @@ export function useVolatilityScanner(enabled: boolean) {
         }
         const msgType = String(message.msg_type ?? "");
         if (msgType === "active_symbols" || message.active_symbols || (message.data as Record<string, unknown> | undefined)?.active_symbols) {
+          if (catalogueHandled) return;
+          catalogueHandled = true;
           const found = normalizeMarkets(message);
           setMarkets(found);
           marketLookup.clear();
@@ -297,9 +272,6 @@ export function useVolatilityScanner(enabled: boolean) {
   })).sort((a, b) => Number(b.eligible) - Number(a.eligible) || b.score - a.score), [markets, ticksBySymbol, strategyBySymbol]);
   const bestMarket = results.find((item) => item.eligible) ?? null;
   const liveEntryCandidates = results.flatMap((item) => item.liveStrategy?.candidate ? [item.liveStrategy.candidate] : []);
-  // Strategy assessment ranks every quality-passing, fully sampled market.
-  // Historical 3/4-pattern frequency is a ranking input, not a hard veto:
-  // a live 2-tick setup can still be valid when 100/50-tick evidence supports it.
   const bestStrategyMarket = results
     .filter((item) => item.eligible && item.observedTicks >= 1000)
     .sort((a, b) => (b.score + b.strategyScore) - (a.score + a.strategyScore))[0] ?? null;
