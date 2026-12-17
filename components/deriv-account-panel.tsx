@@ -2083,7 +2083,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
                 if (sized.stake > expected.stake + 0.001) {
                   const committed = Array.from(openTradesRef.current.values()).reduce((total, trade) => total + trade.trade.stake, 0)
                     + Array.from(everyTickReservedStakeRef.current.values()).reduce((total, reserved) => total + reserved, 0)
-                    + (pendingBuyRef.current?.stake ?? 0);
+            ;
                   const referenceBalance = recoveryRunConfigRef.current?.referenceBalance ?? balanceRef.current ?? 0;
                   const recoveryExposureMultiplier = activeConfig.burstEnabled ? Math.max(1, burstRemainingRef.current) : 1;
                   const plannedRecoveryExposure = sized.stake * recoveryExposureMultiplier;
