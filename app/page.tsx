@@ -502,10 +502,9 @@ export default function Home() {
             </div>
             <div className="mt-3 grid gap-2 sm:grid-cols-2">
               <p className="text-[11px] text-[var(--muted)]">Noise check: {slidingWindowIntelligence.noiseWarning ? "short-window reading conflicts with broad direction; not allowed to change direction" : "no current micro-window conflict detected"}.</p>
-              <p className="text-[11px] text-[var(--muted)]">Patterns: 50-tick alternation {((slidingWindowIntelligence.windows.find((item) => item.size === 50)?.alternationRate ?? 0) * 100).toFixed(0)}% · 2/3/4/5+ runs are counted.</p>
+              <p className="text-[11px] text-[var(--muted)]">Patterns: 50-tick alternation {((slidingWindowIntelligence.windows.find((item) => item.size === 50)?.alternationRate ?? 0) * 100).toFixed(0)}% · 3/4/5+ runs are counted.</p>
             </div>
-            <p className="mt-2 text-[11px] text-[var(--muted)]">Live entries can use 2/3/4 opposite ticks according to evidence strength. Five or more are rejected. Short windows grade timing; they do not independently change the locked direction. Sliding windows overlap and are not independent confirmations.</p>
-            {balancedTwoTickCandidate && <p className="mt-2 rounded-md bg-amber-50 p-2 text-[11px] font-semibold text-amber-900">Balanced 2-tick candidate detected · eligible when the active evidence grade supports it.</p>}
+            <p className="mt-2 text-[11px] text-[var(--muted)]">Live entries require exactly 3 or 4 consecutive opposite-parity ticks followed by the locked side. Two and five or more are rejected. Short windows grade timing; they do not independently change the locked direction. Sliding windows overlap and are not independent confirmations.</p>
           </div>
           <p className="mt-4 text-xs text-[var(--muted)]">Strong digit threshold: 10% of the current observation window.</p>
         </section>
