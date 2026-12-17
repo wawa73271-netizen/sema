@@ -8,7 +8,7 @@ import { BotPerformanceSidebar } from "@/components/bot-performance-sidebar";
 import { BotBuilderWorkspace, BotWidget } from "@/components/bot-builder-workspace";
 import { RiseFallWorkspace } from "@/components/rise-fall-workspace";
 import { RiseFallExecutionPanel } from "@/components/rise-fall-execution-panel";
-import { analyzeSlidingWindowIntelligence, classifyShortTermDominance, detectBalancedTwoTickCandidate, detectExactParityEntry, summarizeParityWindow, type SlidingWindowHistorySnapshot } from "@/lib/even-odd-intelligence";
+import { analyzeSlidingWindowIntelligence, classifyShortTermDominance, detectExactParityEntry, summarizeParityWindow, type SlidingWindowHistorySnapshot } from "@/lib/even-odd-intelligence";
 import { EvenOddHistoricalPerformance } from "@/components/even-odd-historical-performance";
 import { useVolatilityScanner } from "@/hooks/use-volatility-scanner";
 import { assessEvenOddStrategyMarket } from "@/lib/even-odd-market-assessment";
@@ -287,14 +287,7 @@ export default function Home() {
     if (sideStrong <= oppositeStrong) return null;
     return greenSide;
   }, [ranked, strongEven, strongOdd, strongDigitMinimum, total, currentMarketTicks]);
-  const balancedTwoTickCandidate = detectBalancedTwoTickCandidate(
-    currentMarketTicks,
-    strategyDirection === "DIGITEVEN" ? "EVEN" : strategyDirection === "DIGITODD" ? "ODD" : null,
-    slidingWindowIntelligence,
-  );
-  // Dominance selects exactly one entry threshold: 2 (very strong), 3 (strong),
-  // or 4 (moderate). Unclear/conflicting dominance produces no entry.
-  const recent200 = useMemo(() => summarizeParityWindow(currentMarketTicks, 200), [currentMarketTicks]);
+  // The preserved strategy accepts exactly 3 or 4 opposite-parity ticks.\n  const recent200 = useMemo(() => summarizeParityWindow(currentMarketTicks, 200), [currentMarketTicks]);
   const recent100 = useMemo(() => summarizeParityWindow(currentMarketTicks, 100), [currentMarketTicks]);
   const recent60 = useMemo(() => summarizeParityWindow(currentMarketTicks, 60), [currentMarketTicks]);
   const recent30 = useMemo(() => summarizeParityWindow(currentMarketTicks, 30), [currentMarketTicks]);
