@@ -24,6 +24,7 @@ jobs:
       - run: npm run test:market-balance
       - run: npm run test:market-selection
       - run: npm run test:multi-market
+      - run: npm run test:balanced-risk
       - run: npm run cf:build
         env:
           NEXT_PUBLIC_SUPABASE_URL: https://example.supabase.co
