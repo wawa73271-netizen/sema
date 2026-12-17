@@ -287,7 +287,8 @@ export default function Home() {
     if (sideStrong <= oppositeStrong) return null;
     return greenSide;
   }, [ranked, strongEven, strongOdd, strongDigitMinimum, total, currentMarketTicks]);
-  // The preserved strategy accepts exactly 3 or 4 opposite-parity ticks.\n  const recent200 = useMemo(() => summarizeParityWindow(currentMarketTicks, 200), [currentMarketTicks]);
+  // The preserved strategy accepts exactly 3 or 4 opposite-parity ticks.
+  const recent200 = useMemo(() => summarizeParityWindow(currentMarketTicks, 200), [currentMarketTicks]);
   const recent100 = useMemo(() => summarizeParityWindow(currentMarketTicks, 100), [currentMarketTicks]);
   const recent60 = useMemo(() => summarizeParityWindow(currentMarketTicks, 60), [currentMarketTicks]);
   const recent30 = useMemo(() => summarizeParityWindow(currentMarketTicks, 30), [currentMarketTicks]);
