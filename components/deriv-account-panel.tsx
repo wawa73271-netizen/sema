@@ -6,6 +6,7 @@ import { classifyOppositeStreak, isSlidingWindowDirectionEligible, isSlidingWind
 import { applyRecoverySettlement, calculateRecoveryStake, canPlaceRecoveryExposure, createRecoveryLedger, type RecoveryLedger } from "@/lib/recovery-strategy";
 import { BuyAttemptGuard, buildDigitProposal, buildOpenContractSubscription, buildProposalBuy, parseAvailableDigitContracts, supportsContractDuration, isContractDurationExplicitlyUnsupported, type AvailableDigitContracts, type DigitContractType } from "@/lib/deriv-trading";
 import type { LiveMarketEntryCandidate } from "@/lib/per-market-even-odd-engine";
+import { evaluateBalancedTradeRisk } from "@/lib/balanced-risk";
 
 type Account = { account_id: string; account_type: string; currency: string; balance?: number };
 type ProposalQuote = { id: string; askPrice: number; payout: number; receivedAt: number };
@@ -17,7 +18,7 @@ const STATEMENT_REQ_ID = 9202;
 const OPEN_CONTRACT_REQ_ID = 9203;
 const AUTO_PROPOSAL_REQ_ID = 9301;
 const EVERY_TICK_PROPOSAL_REQ_ID_BASE = 10000;
-export type EntryContext = { triggerRunLength: 2 | 3 | 4; lockedSide: "EVEN" | "ODD"; overallEvenPercent: number | null; overallOddPercent: number | null; strongEven: number; strongOdd: number; greenDigit: number | null; blueDigit: number | null; momentum50: string; evenPercent50: number | null; oddPercent50: number | null; momentum10: string; evenPercent10: number | null; oddPercent10: number | null; parityTrend: string };
+export type EntryContext = { triggerRunLength: 3 | 4; lockedSide: "EVEN" | "ODD"; overallEvenPercent: number | null; overallOddPercent: number | null; strongEven: number; strongOdd: number; greenDigit: number | null; blueDigit: number | null; momentum50: string; evenPercent50: number | null; oddPercent50: number | null; momentum10: string; evenPercent10: number | null; oddPercent10: number | null; parityTrend: string };
 export type LiveTickSnapshot = { sequence: number; epoch: number; digit: number | null; sampledAt: string };
 export type MarketContextSnapshot = {
   tickSequence: number; tickEpoch: number; latestDigit: number | null; observedTicks: number;
@@ -551,7 +552,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     const config = autoConfigRef.current;
     if (config?.mode !== "strategy") return false;
     if (config.multiMarketEntryActive) return false;
-    if (config.directionWarningActive || config.strategySide !== type) return true;
+    if (config.directionWarningActive || config.strategySide !== type || (config.oppositeSideConsecutiveCount >= 4 && config.oppositeSideConsecutiveCount <= 6)) return true;
 
     // React effects may not yet have processed the latest incoming tick when
     // an asynchronous proposal/database response arrives. Project that tick
@@ -561,7 +562,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     if (unprocessedTicks === 1 && strategyLatestDigit !== null) {
       const latestIsOpposite = (strategyLatestDigit % 2 === 0) !== (config.strategySide === "DIGITEVEN");
       const projectedRun = latestIsOpposite ? config.oppositeSideConsecutiveCount + 1 : 0;
-      return classifyOppositeStreak(projectedRun) === "shift";
+      return classifyOppositeStreak(projectedRun) === "shift" || (projectedRun >= 4 && projectedRun <= 6);
     }
     return false;
   }
@@ -604,6 +605,29 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       setExecutionMessage("The next stake exceeds the selected account's live balance. Automation stopped.");
       void finishAutomaticRun("Next stake exceeds live account balance.");
       return;
+    }
+    if (automated) {
+      const config = autoConfigRef.current;
+      const committedExposure = Array.from(openTradesRef.current.values()).reduce((total, trade) => total + trade.trade.stake, 0)
+        + Array.from(everyTickReservedStakeRef.current.values()).reduce((total, reserved) => total + reserved, 0)
+        + (pendingBuyRef.current?.stake ?? 0);
+      if (!config) { autoTradeInFlightRef.current = false; return; }
+      const decision = evaluateBalancedTradeRisk({
+        stake: amount, baseStake: config.baseStake, balance: balanceRef.current,
+        openExposure: committedExposure, pendingExposure: 0,
+        sessionProfit: sessionProfitRef.current, stopLoss: config.stopLoss,
+        targetProfit: config.targetProfit, consecutiveLosses: consecutiveLossesRef.current,
+        maxConsecutiveLosses: config.maxConsecutiveLosses,
+      });
+      if (!decision.allowed) {
+        setExecutionMessage("BALANCED RISK HOLD: " + decision.reason);
+        autoTradeInFlightRef.current = false;
+        void recordStrategyEvent("balanced_risk_block", decision.reason, type, { stake: amount, open_exposure: committedExposure, session_profit: sessionProfitRef.current });
+        if (decision.reason.includes("limit reached") || decision.reason.includes("stop-loss") || decision.reason.includes("profit target")) {
+          void finishAutomaticRun("Balanced risk protection stopped the session: " + decision.reason);
+        }
+        return;
+      }
     }
     if (!automated && currentAccount.account_type.toLowerCase().includes("real") &&
       !window.confirm(`You are about to place a REAL ${type === "DIGITEVEN" ? "EVEN" : "ODD"} trade for ${amount} ${currentAccount.currency} on ${symbol}. Continue?`)) return;
@@ -857,6 +881,26 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
     const committedExposure = Array.from(openTradesRef.current.values()).reduce((total, trade) => total + trade.trade.stake, 0)
       + Array.from(everyTickReservedStakeRef.current.values()).reduce((total, reserved) => total + reserved, 0)
       + (pendingBuyRef.current?.stake ?? 0);
+    const riskDecision = evaluateBalancedTradeRisk({
+      stake: amount, baseStake: config.baseStake, balance: balanceRef.current,
+      openExposure: committedExposure, pendingExposure: Math.max(0, plannedExposure - amount),
+      sessionProfit: sessionProfitRef.current, stopLoss: config.stopLoss,
+      targetProfit: config.targetProfit, consecutiveLosses: consecutiveLossesRef.current,
+      maxConsecutiveLosses: config.maxConsecutiveLosses,
+    });
+    if (!riskDecision.allowed) {
+      setExecutionMessage("BALANCED RISK HOLD: " + riskDecision.reason);
+      void recordStrategyEvent("balanced_risk_block", riskDecision.reason, side, {
+        stake: amount, base_stake: config.baseStake, open_exposure: committedExposure,
+        planned_exposure: plannedExposure, session_profit: sessionProfitRef.current,
+        stop_loss: config.stopLoss, target_profit: config.targetProfit,
+      });
+      if (riskDecision.reason.includes("limit reached") || riskDecision.reason.includes("stop-loss") || riskDecision.reason.includes("profit target")) {
+        void finishAutomaticRun("Balanced risk protection stopped the session: " + riskDecision.reason);
+      }
+      autoTradeInFlightRef.current = false;
+      return;
+    }
     if (config.recoveryEnabled && !canPlaceRecoveryExposure(
       recoveryLedgerRef.current,
       committedExposure + plannedExposure,
@@ -1064,6 +1108,10 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       setExecutionMessage("Enter positive amounts for your target profit and stop loss.");
       return;
     }
+    if (secondAmount > amount * 2 + 1e-9) {
+      setExecutionMessage("Balanced risk limit: Stake 2 cannot exceed twice Stake 1.");
+      return;
+    }
     if (recoveryEnabled && (!Number.isFinite(recoveryLossLimitPercent) || recoveryLossLimitPercent < 1 || recoveryLossLimitPercent > 50 || !Number.isFinite(recoveryTarget) || recoveryTarget < 0)) {
       setExecutionMessage("Recovery requires a 1–50% account safety limit and a non-negative recovery target.");
       return;
@@ -1261,11 +1309,12 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       setExecutionMessage(`DIRECTION SHIFT CONFIRMED: ${oppositeRun}+ opposite ticks and momentum reversal. Preferred side is now ${oppositeLabel}; waiting for a fresh entry pattern.`);
       return;
     }
-    // 4-6 opposite ticks are caution only; keep eligible entries flowing.
+    // Four to six opposite ticks pause new purchases until the streak breaks.
     // A 7+ run pauses buys unless the multi-window reversal is confirmed.
     const warningNow = oppositeRun >= 7;
     if (oppositeRun >= 4 && oppositeRun <= 6) {
-      setExecutionMessage(`CAUTION: ${oppositeRun} consecutive ${oppositeLabel}. Entry opportunities remain eligible while the locked direction is monitored.`);
+      setExecutionMessage(`CAUTION / ENTRY PAUSED: ${oppositeRun} consecutive ${oppositeLabel}. New purchases are paused until the opposite streak breaks.`);
+      return;
     }
     if (warningNow) {
       if (!config.directionWarningActive) {
@@ -2355,7 +2404,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
             {autoRunning && autoConfigRef.current?.strategySide ? <span className="rounded-full bg-emerald-500/15 px-2.5 py-1 text-xs font-bold text-emerald-300">LOCKED · {autoConfigRef.current.strategySide === "DIGITEVEN" ? "EVEN" : "ODD"}</span> : autoRunning ? <span className="text-xs font-semibold text-amber-300">ANALYZING · NOT LOCKED</span> : <span className="text-xs font-semibold text-[var(--muted)]">NOT LOCKED</span>}
           </div>
           <p className="mt-2 text-xs text-[var(--muted)]">{autoRunning && autoConfigRef.current?.strategySide ? `Automatic purchases stay on ${autoConfigRef.current.strategySide === "DIGITEVEN" ? "EVEN" : "ODD"} until a confirmed direction shift. EVEN and ODD do not alternate.` : "The direction is selected from the initial 1,000-tick analysis after RUN starts."}</p>
-          <p className="mt-1 text-xs text-[var(--muted)]">Entry: exact opposite-parity streak, then the first digit on the locked side (2, 3 or 4 opposite digits according to live dominance; 5 or more is rejected).</p>
+          <p className="mt-1 text-xs text-[var(--muted)]">Entry: exactly 3 or 4 consecutive opposite-parity digits, then the first digit on the locked side. Two, five or more are rejected.</p>
         </div>}
         {autoRunning && autoConfigRef.current?.everyTickEnabled && <p className="mt-2 text-xs font-semibold text-sky-300">Pending run · {autoConfigRef.current.strategyEntryTriggered ? "active run has started" : "no run active"} · {autoConfigRef.current.everyTickRunBuyLimit} purchases selected</p>}
       </div>
