@@ -1,11 +1,11 @@
 export type Parity = "EVEN" | "ODD" | "NEUTRAL";
 
-export type ParityEntrySignal = { side: "DIGITEVEN" | "DIGITODD"; oppositeRunLength: 2 | 3 | 4 };
-export type DominanceEntryPlan = { side: "EVEN" | "ODD"; triggerRunLength: 2 | 3 | 4; strength: "very_strong" | "strong" | "moderate" };
+export type ParityEntrySignal = { side: "DIGITEVEN" | "DIGITODD"; oppositeRunLength: 3 | 4 };
+export type DominanceEntryPlan = { side: "EVEN" | "ODD"; triggerRunLength: 3 | 4; strength: "very_strong" | "strong" | "moderate" };
 
 /** Uses the 200-tick window as the anchor and grades 100/50-tick evidence.
- * Strong, consistent evidence can authorize a 2-tick setup; partial support
- * uses 3 ticks; mixed evidence uses 4. Only jointly opposing 100/50 balance
+ * Strong, consistent evidence uses 3 ticks; mixed evidence uses 4.
+ * The approved 3/4-tick entry rule is never shortened. Only jointly opposing 100/50 balance
  * and momentum blocks the entry. Shorter windows never independently select
  * or reverse the session direction.
  */
@@ -39,7 +39,7 @@ export function classifyShortTermDominance(
   if (jointlyOpposing) return null;
 
   const bothStrong = short.every((window) => lead(window) >= 10 && momentumSupports(window));
-  if (bothStrong) return { side, triggerRunLength: 2, strength: "very_strong" };
+  if (bothStrong) return { side, triggerRunLength: 3, strength: "very_strong" };
 
   const supporting = short.filter((window) => lead(window) > 0 && (momentumSupports(window) || window.momentum === "NEUTRAL")).length;
   if (supporting >= 1) return { side, triggerRunLength: 3, strength: "strong" };
@@ -48,7 +48,7 @@ export function classifyShortTermDominance(
   return { side, triggerRunLength: 4, strength: "moderate" };
 }
 
-/** Accepts the plan's 2/3/4-tick threshold; five or more is rejected. */
+/** Accepts exactly 3 or 4 opposite-parity ticks; two and five or more are rejected. */
 export function detectExactParityEntry(
   ticks: ReadonlyArray<{ digit: number }>,
   dominancePlan: DominanceEntryPlan | null,
@@ -64,7 +64,7 @@ export function detectExactParityEntry(
     if (!Number.isInteger(digit) || digit < 0 || digit > 9 || digit % 2 !== oppositeParity) break;
     oppositeRunLength += 1;
   }
-  if (oppositeRunLength < dominancePlan.triggerRunLength || oppositeRunLength > 4) return null;
+  if (oppositeRunLength < 3 || oppositeRunLength < dominancePlan.triggerRunLength || oppositeRunLength > 4) return null;
   const entrySide = currentParity === 0 ? "EVEN" : "ODD";
   if (dominancePlan.side !== entrySide) return null;
   return { side: currentParity === 0 ? "DIGITEVEN" : "DIGITODD", oppositeRunLength: oppositeRunLength as 2 | 3 | 4 };
