@@ -40,6 +40,8 @@ export function useDerivMarket() {
   const [ticks, setTicks] = useState<TickPoint[]>([]);
   const [ticksSymbol, setTicksSymbol] = useState("");
   const ticksSymbolRef = useRef("");
+  const ticksRef = useRef<TickPoint[]>([]);
+  useEffect(() => { ticksRef.current = ticks; }, [ticks]);
   const [tickSequence, setTickSequence] = useState(0);
   const tickSequenceRef = useRef(0);
   const tickSnapshotRef = useRef({ sequence: 0, epoch: 0, digit: null as number | null, sampledAt: new Date().toISOString() });
@@ -71,7 +73,7 @@ export function useDerivMarket() {
     subscriptionIdRef.current = null;
     subscribedSocketRef.current = socket;
     subscribedSymbolRef.current = market.symbol;
-    const hasReusableHistory = ticksSymbolRef.current === market.symbol && ticks.length > 0;
+    const hasReusableHistory = ticksSymbolRef.current === market.symbol && ticksRef.current.length > 0;
     if (!hasReusableHistory) {
       setTicks([]);
       setTicksSymbol("");
@@ -82,7 +84,7 @@ export function useDerivMarket() {
     socket.send(JSON.stringify(hasReusableHistory
       ? { ticks: market.symbol, subscribe: 1, req_id: reqId }
       : { ticks_history: market.symbol, count: TICK_WINDOW_SIZE, end: "latest", style: "ticks", subscribe: 1, req_id: reqId }));
-  }, [ticks]);
+  }, []);
 
   const connect = useCallback(() => {
     if (typeof window === "undefined") return;
@@ -136,7 +138,14 @@ export function useDerivMarket() {
       let message: DerivMessage;
       try { message = JSON.parse(String(event.data)) as DerivMessage; } catch { return; }
       if (message.error) {
-        setError(message.error.message ?? message.error.code ?? "Deriv API error");
+        const apiMessage = message.error.message ?? message.error.code ?? "Deriv API error";
+        // An AlreadySubscribed response means the stream is already present on
+        // this socket. Keep the socket+symbol guard and avoid a false reconnect error.
+        if (/already\\s*subscribed/i.test(apiMessage) || /already.?subscribed/i.test(message.error.code ?? "")) {
+          setError("");
+          return;
+        }
+        setError(apiMessage);
         return;
       }
       if (message.msg_type === "active_symbols" || message.active_symbols || message.data?.active_symbols) {
