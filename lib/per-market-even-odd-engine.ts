@@ -16,7 +16,7 @@ export type LiveMarketEntryCandidate = {
   symbol: string;
   side: "DIGITEVEN" | "DIGITODD";
   lockedSide: MarketStrategySide;
-  oppositeRunLength: 2 | 3 | 4;
+  oppositeRunLength: 3 | 4;
   strength: "very_strong" | "strong" | "moderate";
   tickEpoch: number;
   latestDigit: number;
@@ -133,7 +133,7 @@ export class PerMarketEvenOddEngine {
       oppositeRunLength = this.oppositeRuns.get(symbol) ?? 0;
     }
     let candidate: LiveMarketEntryCandidate | null = null;
-    if (lockedSide && latestParity === lockedSide && ticks.length >= 200 && oppositeRunLength >= 2 && oppositeRunLength <= 4) {
+    if (lockedSide && latestParity === lockedSide && ticks.length >= 200 && oppositeRunLength >= 3 && oppositeRunLength <= 4) {
       const recent200 = summarizeParityWindow(ticks, 200);
       const recent100 = summarizeParityWindow(ticks, 100);
       const recent50 = summarizeParityWindow(ticks, 50);
