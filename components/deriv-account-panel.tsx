@@ -610,7 +610,7 @@ export function DerivAccountPanel({ symbol, stake, stake2, maxConsecutiveLosses,
       const config = autoConfigRef.current;
       const committedExposure = Array.from(openTradesRef.current.values()).reduce((total, trade) => total + trade.trade.stake, 0)
         + Array.from(everyTickReservedStakeRef.current.values()).reduce((total, reserved) => total + reserved, 0)
-        + (pendingBuyRef.current?.stake ?? 0);
+
       if (!config) { autoTradeInFlightRef.current = false; return; }
       const decision = evaluateBalancedTradeRisk({
         stake: amount, baseStake: config.baseStake, balance: balanceRef.current,
