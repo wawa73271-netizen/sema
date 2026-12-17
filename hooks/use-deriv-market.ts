@@ -141,7 +141,7 @@ export function useDerivMarket() {
         const apiMessage = message.error.message ?? message.error.code ?? "Deriv API error";
         // An AlreadySubscribed response means the stream is already present on
         // this socket. Keep the socket+symbol guard and avoid a false reconnect error.
-        if (/already\\s*subscribed/i.test(apiMessage) || /already.?subscribed/i.test(message.error.code ?? "")) {
+        if (/already\s*subscribed/i.test(apiMessage) || /already.?subscribed/i.test(message.error.code ?? "")) {
           setError("");
           return;
         }
