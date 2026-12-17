@@ -22,6 +22,7 @@ SEMA is a browser-based Deriv Volatility Indices analyzer and bot-builder worksp
 - Supabase Auth sessions persist in secure browser cookies and refresh automatically, so reconnecting a Deriv identity reuses the same SEMA profile.
 - The selected account's Demo/Real status and live balance stay visible in the header across Analyzer and Bot Builder tabs.
 - Supabase schema for profiles, linked Deriv accounts, bot configurations, bot sessions, trading contracts, trade transactions, strategy events and session performance reporting; all user-owned tables have RLS enabled.
+- Historical Even/Odd research reports actual settlement win rates, break-even rates, win-rate edge, net P/L, profit factor, average P/L and drawdown by market and saved entry context. Scanner scores are not win probabilities.
 
 ## Trading configuration
 
@@ -29,9 +30,9 @@ SEMA is a browser-based Deriv Volatility Indices analyzer and bot-builder worksp
 - Amount basis: stake.
 - Default/minimum configured stake: 0.35 (account currency is read from the connected Deriv account).
 - RUN repeatedly trades the selected Even/Odd side.
-- Strategy waits for a complete 1,000-tick window. The most frequent digit selects the candidate parity; that parity must have more strong digits (at least 10% frequency each) than the opposite parity. Ties wait, and an eligible signal is entered on the next tick.
-- Martingale doubles the stake after a loss, resets to the base stake after a win, and stops after two consecutive losses.
-- Target profit and stop loss are optional. Automation also stops if the next stake exceeds the live balance.
+- Strategy waits for the complete initial 1,000-tick direction assessment and uses 200/100/50-tick dominance plus shorter entry-timing windows. Entries require exactly 3 or 4 consecutive opposite-parity digits followed immediately by the locked side; 2 and 5+ are rejected. The direction lock remains authoritative until the separately confirmed extreme-imbalance reversal rule changes it.
+- Stake 1 is used first; configured Stake 2 follows a loss and Stake 1 resumes after a win. Balanced risk limits the next stake to at most 2x the base stake and enforces the selected consecutive-loss limit.
+- Target profit and stop loss are configurable. Before automated proposals and purchases, the balanced risk guard checks live balance, open and pending exposure, session P/L, the remaining stop-loss budget, and consecutive losses. These safeguards limit exposure; they do not guarantee profitability.
 
 Starting automation requires one explicit confirmation; real accounts clearly identify that real money will be traded. No per-trade confirmation is requested after start. Runs are browser-session only and stop when the authenticated connection is lost; they do not resume after reload or reconnect.
 
