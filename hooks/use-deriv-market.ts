@@ -88,6 +88,19 @@ export function useDerivMarket() {
 
   const connect = useCallback(() => {
     if (typeof window === "undefined") return;
+
+    // Idempotent connection acquisition: online/visibility events, React
+    // effects, and retry timers can all fire close together. Never replace a
+    // socket that is already opening or open; doing so creates duplicate
+    // Deriv sessions and "AlreadySubscribed" responses.
+    const activeSocket = socketRef.current;
+    if (activeSocket && (
+      activeSocket.readyState === WebSocket.CONNECTING ||
+      activeSocket.readyState === WebSocket.OPEN
+    )) {
+      return;
+    }
+
     if (reconnectTimerRef.current) {
       clearTimeout(reconnectTimerRef.current);
       reconnectTimerRef.current = null;
@@ -220,12 +233,14 @@ export function useDerivMarket() {
     connect();
     const onOnline = () => {
       const socket = socketRef.current;
-      if (!socket || socket.readyState !== WebSocket.OPEN) connect();
+      // A CONNECTING socket is a live session attempt too. Do not start
+      // another one merely because the browser reports itself online.
+      if (!socket || (socket.readyState !== WebSocket.OPEN && socket.readyState !== WebSocket.CONNECTING)) connect();
     };
     const onVisible = () => {
       if (document.visibilityState !== "visible") return;
       const socket = socketRef.current;
-      if (!socket || socket.readyState !== WebSocket.OPEN) connect();
+      if (!socket || (socket.readyState !== WebSocket.OPEN && socket.readyState !== WebSocket.CONNECTING)) connect();
     };
     window.addEventListener("online", onOnline);
     document.addEventListener("visibilitychange", onVisible);
