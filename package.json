@@ -17,7 +17,7 @@
     "test:market-balance": "node --experimental-strip-types scripts/test-market-balance-learning.mjs",
     "test:market-selection": "node --experimental-strip-types scripts/test-even-odd-market-assessment.mjs",
     "test:multi-market": "node --experimental-strip-types scripts/test-per-market-even-odd-engine.mjs",
-    "test:duration": "node --experimental-strip-types scripts/test-deriv-duration.mjs"
+    "test:duration": "node --experimental-strip-types scripts/test-deriv-duration.mjs",\n    "test:balanced-risk": "node --experimental-strip-types scripts/test-balanced-risk.mjs"
   },
   "dependencies": {
     "@supabase/ssr": "^0.12.7",
